@@ -348,6 +348,12 @@ class MainWindow(QMainWindow):
             self.restoreGeometry(carry["geometry"])
         if carry.get("result") is not None:            # building the window cleared it: the slice comes back
             self.result, self.result_cfg = carry["result"], carry.get("result_cfg")
+            try:
+                _w, n = self._show_result(self.result)   # its layers, slider and estimates, shown again
+                self._on_layer(n - 1)
+            except Exception:                            # still exportable as it is
+                import traceback
+                traceback.print_exc()
             self._update_export()
         cam = carry.get("camera")
         if cam is not None:
@@ -356,10 +362,14 @@ class MainWindow(QMainWindow):
             self.viewer.update()
         uids = {o.uid for o in self.objects}
         sel = [u for u in carry.get("selection") or [] if u in uids]
-        if sel:
-            self._refresh_objects(select=sel)
-        else:
-            self._select_uid(None)
+        self._keep_result = True                     # the same plate, selected again: the slice holds
+        try:
+            if sel:
+                self._refresh_objects(select=sel)
+            else:
+                self._select_uid(None)
+        finally:
+            self._keep_result = False
         if carry.get("mode") == "preview" and self.result is not None:
             self._later(0, lambda: self.set_mode("preview", slice_if_needed=False))
         again = set(carry.get("closing") or [])
@@ -6993,29 +7003,11 @@ class MainWindow(QMainWindow):
         if n or extra["pillars"]:
             self._slice_islands_note = (n, extra["pillars"])
 
-    def _on_sliced_body(self, result):
-        self.result = result
-        if self.__dict__.pop("_send_after_slice", False):
-            self._later(300, self.send_to_printer)       # One-click plate > Slice & send
-        pending = self.__dict__.pop("_cup_fix_pending", 0)
-        if pending and result[0] == "sla":
-            job, cfg = result[1], result[2]
-            left = [a for _i, a in job.cups if a >= self.CUP_BLOCK_AREA]
-            rounds = self.__dict__.get("_cup_fix_round", 1)
-            owners = self._cup_owners(job, cfg) if left else []
-            if left and owners and rounds < 3:
-                # a vent can uncover the next pocket up: vent that one too and slice again (at most 3 rounds)
-                for o, v, lift in owners:
-                    for row in sla.vent_hole_rows(v, cfg, lift):
-                        o.add_world_drain_hole(row[:3], row[3:], 0.0)
-                self._cup_fix_pending = len(owners)
-                self._cup_fix_round = rounds + 1
-                self._objects_changed(refresh_list=False)
-                self._later(400, self.slice)
-            else:
-                self.__dict__.pop("_cup_fix_round", None)
-                self._later(0, lambda: self.status.setText(
-                    tr("cup_fixed") if not left else tr("cup_still").format(len(left))))
+    def _show_result(self, result):
+        """Put a slice on the window: the layers in the 3D view, the layer slider and its heights, the
+        estimates. Returns (warnings, layer count). A theme / language switch hands the slice to a new window,
+        which shows it again with this - it only had the slice, not its layer heights, and moving the layer
+        slider then failed ("no attribute '_layer_z'")."""
         warnings = []
         if result[0] == "fdm":
             _, plan, text, stats, verts, cfg = result
@@ -7066,12 +7058,38 @@ class MainWindow(QMainWindow):
             self.island_fix_btn.setVisible(bool(self._islands))
         self._keep_checks = False
         self.result_cfg = cfg
-        if warnings:
-            self._show_warnings(warnings, result)
         self.layer_slider.blockSignals(True)
         self.layer_slider.setRange(0, max(0, n - 1))
         self.layer_slider.setValue(n - 1)
         self.layer_slider.blockSignals(False)
+        return warnings, n
+
+    def _on_sliced_body(self, result):
+        self.result = result
+        if self.__dict__.pop("_send_after_slice", False):
+            self._later(300, self.send_to_printer)       # One-click plate > Slice & send
+        pending = self.__dict__.pop("_cup_fix_pending", 0)
+        if pending and result[0] == "sla":
+            job, cfg = result[1], result[2]
+            left = [a for _i, a in job.cups if a >= self.CUP_BLOCK_AREA]
+            rounds = self.__dict__.get("_cup_fix_round", 1)
+            owners = self._cup_owners(job, cfg) if left else []
+            if left and owners and rounds < 3:
+                # a vent can uncover the next pocket up: vent that one too and slice again (at most 3 rounds)
+                for o, v, lift in owners:
+                    for row in sla.vent_hole_rows(v, cfg, lift):
+                        o.add_world_drain_hole(row[:3], row[3:], 0.0)
+                self._cup_fix_pending = len(owners)
+                self._cup_fix_round = rounds + 1
+                self._objects_changed(refresh_list=False)
+                self._later(400, self.slice)
+            else:
+                self.__dict__.pop("_cup_fix_round", None)
+                self._later(0, lambda: self.status.setText(
+                    tr("cup_fixed") if not left else tr("cup_still").format(len(left))))
+        warnings, n = self._show_result(result)
+        if warnings:
+            self._show_warnings(warnings, result)
         self._fixing = False                     # the slice after a Fix is here: export what it made
         self._update_export()
         from .. import memory

@@ -12732,3 +12732,47 @@ def test_island_pillars_merge_each_layer_once_with_the_same_result():
             ref[j] = sla._add_disk(ref[j], disk)
             j -= 1
     assert all(a.equals(b) and a.is_valid for a, b in zip(out, ref))
+
+
+def test_layer_slider_works_after_a_theme_switch_with_a_slice(tmp_path):
+    """A lab switched the theme with a slice shown and moved the layer slider: "'MainWindow' object has no
+    attribute '_layer_z'" (1.0.519). The new window had the slice but not its layer heights, slider or
+    estimates; it now shows the carried slice in full."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os, time, faulthandler, sys
+        faulthandler.dump_traceback_later(200, exit=True, file=sys.stderr)
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtCore import Qt
+        app = QApplication([])
+        from unislicer import primitives
+        from unislicer.gui.main_window import MainWindow
+        w = MainWindow(); w.show(); app.processEvents()
+        w.store.setValue("preslice", "false")
+        w.settings.select_printer("phrozen_sonic_ls_plus"); app.processEvents()
+        w.add_mesh(primitives.box(10, 10, 4)); app.processEvents()
+        w.slice()
+        t0 = time.time()
+        while not (w.result is not None and not w.task.isRunning()) and time.time() - t0 < 240:
+            app.processEvents(); time.sleep(0.02)
+        n = w.layer_slider.maximum() + 1
+        assert w.result is not None and n > 10, n
+        w._select_uid(w.objects[0].uid); app.processEvents()      # a part selected, as on the lab's screen
+        carry = w.handover(); carry["direction"] = Qt.LeftToRight
+        w2 = MainWindow(w.objects, carry=carry); w2.show(); w.close(); app.processEvents()
+        for _ in range(20):
+            app.processEvents(); time.sleep(0.01)
+        assert w2.result is not None and w2.layer_slider.maximum() + 1 == n, (w2.result is None, w2.layer_slider.maximum(), n, carry.get("result") is None)
+        for v in (0, n // 2, n - 1):
+            w2.layer_slider.setValue(v); app.processEvents()
+            w2._on_layer(v)
+        assert w2.layer_z.text().endswith("mm") and w2.layer_label.text() == f"{n} / {n}"
+        assert w2.preview_btn.isChecked() and w2.export_btn.isEnabled()
+        w2._stop_preslice()
+        print("OK", flush=True)
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300,
+                       env=dict(os.environ, HOME=str(tmp_path / "home"), USERPROFILE=str(tmp_path / "home")), encoding="utf-8", errors="replace")
+    assert r.returncode == 0 and "OK" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
