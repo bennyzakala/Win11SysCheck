@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# Asiga templates: Material.ini is signed by Asiga (a checksum over its bytes) - never change line endings
+slicer/unislicer/profiles/asiga/** -text

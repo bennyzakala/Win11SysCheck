@@ -12830,6 +12830,8 @@ def test_asiga_build_zip_and_upload_to_the_printer_queue(tmp_path):
             assert n in names
         tpl = asiga_build.load_template("Ultra")
         assert zf.read("Material.ini") == tpl["material_raw"]               # Asiga's checksum stays valid
+        import hashlib                                                      # the bundled file byte for byte as
+        assert hashlib.sha1(tpl["material_raw"]).hexdigest() == "0e5eab1bc528f7327f3e360d804d297581458caf"  # Asiga's
         ini = zf.read("Build.ini").decode()
         assert 'Name="case-1"' in ini and "Slice Count=2" in ini
         pic = np.asarray(Image.open(io.BytesIO(zf.read("slice010.png"))))
