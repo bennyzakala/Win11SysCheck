@@ -58,6 +58,11 @@ def _sections(text: str) -> list[tuple[str, list[tuple[str, str]]]]:
     return out
 
 
+def _class_list(v: str) -> list[str]:
+    """``["Max 2", Ultra, MAX]`` -> its names (Asiga writes some unquoted)."""
+    return [x.strip().strip('"').strip() for x in v.strip().strip("[]").split(",") if x.strip()]
+
+
 def material_values(text: str, printer_class: str) -> dict:
     """The material's values for one printer class (e.g. "Ultra"): the plain sections, then every
     ``[:/<group>/...]`` section whose group lists the class (later ones override earlier ones, as Composer
@@ -68,7 +73,7 @@ def material_values(text: str, printer_class: str) -> dict:
         m = re.match(r":/([^/]+)/General$", name)
         if m:
             for k, v in items:
-                if k == "Printer Classes" and printer_class in re.findall(r'"([^"]+)"', v):
+                if k == "Printer Classes" and printer_class in _class_list(v):
                     groups.add(m.group(1))
     out: dict = {"General": {}, "Curing": {}, "Delays": {}, "Mechanics": {}, "table": []}
     table_from = None
@@ -88,13 +93,37 @@ def material_values(text: str, printer_class: str) -> dict:
         for k, v in items:
             if k != "Z":
                 out[kind][k] = v
+    curves: dict = {}
     for _k, v in table_from or []:
         parts = [_num(p) for p in v.strip("[]").split(",")]
         if len(parts) >= 2 and parts[0] is not None and parts[1]:
-            out["table"].append((parts[1], parts[0]))
-    out["table"].sort()
+            level = round(parts[2], 2) if len(parts) > 2 and parts[2] is not None else None
+            curves.setdefault(level, []).append((parts[1], parts[0]))
+    for rows in curves.values():
+        rows.sort()
+    out["curves"] = curves
+    li = _num(out["Curing"].get("Light Intensity"))
+    if len(curves) == 1:
+        out["table"] = next(iter(curves.values()))
+    elif curves and li is not None:                # the curve measured at the light the material prints with
+        level = min((k for k in curves if k is not None), key=lambda k: abs(k - li), default=None)
+        if level is not None and abs(level - li) <= 0.15:
+            out["table"] = curves[level]
     out["name"] = out["General"].get("Name", "").strip('"')
     return out
+
+
+def computable(mat: dict) -> str:
+    """'' when the build can be worked out from the material file the way it was checked against Composer
+    (one curing curve, or one at the stated light intensity; no exposure multiplier) - else why not."""
+    c = mat["Curing"]
+    if _num(c.get("Light Intensity")) is None:
+        return "no light intensity in the file (Composer chooses it)"
+    if any(k.lower().startswith("multiplier") for k in c):
+        return "an exposure multiplier"
+    if not mat["table"]:
+        return "no curing curve at its light intensity"
+    return ""
 
 
 def energy(mat: dict, depth: float) -> float:
@@ -192,6 +221,11 @@ def load_template(model: str, material: str | None = None) -> dict:
     """{"folder", "material_text", "material", "build": ConfigParser, "burn_in": {section: {k: v}},
     "normal": {...}, "printer_class"} for a printer model and material (the first one when not named)."""
     found = templates(model)
+    if material and material not in found and material != CHECKED:
+        path = material_files().get(material)
+        if path:                                       # worked out from Asiga's material file
+            with open(path, "rb") as fh:
+                return computed_template(model, fh.read())
     if not found:
         raise LookupError(f"no Asiga template for the {model}: import a build of it (downloaded from the "
                           "printer's web page) first")
@@ -214,6 +248,117 @@ def load_template(model: str, material: str | None = None) -> dict:
     mat = material_values(mtext_raw.decode("utf-8-sig", "replace"), model_name)
     return {"folder": folder, "material_raw": mtext_raw, "material": mat, "build": build,
             "burn_in": ranges[0] if len(ranges) > 1 else None, "normal": ranges[-1], "printer_class": model_name}
+
+
+# ---------------------------------------------------------------- templates worked out from a material file
+
+MATERIAL_DIR = os.path.join(TEMPLATE_DIR, "materials")
+CHECKED = "Asiga DentaFORM Beige"                  # the base: the printer's own Composer build of it
+
+
+def _canon(keys, key: str) -> str | None:
+    low = key.lower().replace("hardstop", "hard stop")
+    return next((k for k in keys if k.lower() == low), None)
+
+
+def _fmt(value: str, like: str) -> str:
+    """A material's value written the way Build.ini writes the key (300 -> 300.0, 1 -> true)."""
+    v = value.strip().strip('"')
+    if like.lower() in ("true", "false"):
+        return "true" if v.lower() in ("1", "true", "yes") else "false"
+    n = _num(v)
+    if n is None:
+        return v
+    return repr(float(n)) if "." in like or "e" in like.lower() else str(int(n)) if n == int(n) else repr(float(n))
+
+
+def computed_template(model: str, material_raw: bytes) -> dict:
+    """A template for a material with no Composer build of its own: the printer's checked build (its
+    mechanics, tray, extents) with the material's own values put in as Composer does - burn-in and normal
+    exposure from its curve (energy / light intensity / tray transmittance), the burn-in light no lower than
+    the printer's own (the Ultra burns in at 2 mW/cm2 where the file says 1), its layer counts, waits, heater
+    and mechanics for this printer's class. Checked on DentaFORM Beige: it gives back Composer's own Build.ini
+    on the Ultra and the MAX 2. Raises ValueError when the material is not of that kind (see computable)."""
+    base = load_template(model, CHECKED)
+    if base["folder"] is None or _read_material_name(base["folder"]) != CHECKED:
+        raise LookupError(f"no checked {CHECKED} build for the {model}")
+    cls = base["printer_class"]
+    mat = material_values(material_raw.decode("utf-8-sig", "replace"), cls)
+    why = computable(mat)
+    if why:
+        raise ValueError(why)
+    build = configparser.ConfigParser(strict=False, interpolation=None)
+    build.optionxform = str
+    build.read_dict({s: dict(base["build"].items(s)) for s in base["build"].sections()})
+    build.set("General", "Material", '"' + mat["name"] + '"')
+    burn = {s: dict(v) for s, v in (base["burn_in"] or base["normal"]).items()}
+    normal = {s: dict(v) for s, v in base["normal"].items()}
+    c, d, g = mat["Curing"], mat["Delays"], mat["General"]
+    tray = (_num(normal["Curing"].get("Build Tray Transmittance"), 100.0) or 100.0) / 100.0
+    li = _num(c.get("Light Intensity"))
+    li_burn = max(_num(c.get("Burn-In Light Intensity"), 1.0) or 1.0,
+                  _num(base["burn_in"]["Curing"].get("Light Intensity"), 1.0) if base["burn_in"] else 1.0)
+    for sec, light, energy_mj in ((burn, li_burn, burn_in_energy(mat)), (normal, li, layer_energy(mat, 0.05))):
+        sec["Curing"]["Light Intensity"] = repr(float(light))
+        sec["Curing"]["Exposure Time"] = _f(energy_mj / light / tray)
+        sec["General"]["Slice Thickness"] = "0.05"
+    burn["General"]["Slice Count"] = str(int(_num(c.get("Burn-In Layers"), 1) or 1))
+    for sec, prefix in ((burn, "Burn-In"), (normal, "Normal")):
+        for what in ("After Exposure", "After Separation", "After Approach"):
+            v = d.get(f"{prefix} Wait Time ({what})")
+            sec["Delays"][f"Wait Time ({what})"] = repr(float(_num(v, 0.0) or 0.0))
+        for k in ("Heater Temperature", "Minimum Temperature", "Heater Enable"):
+            have = _canon(sec["General"], k)
+            if have and k in g:
+                sec["General"][have] = _fmt(g[k], sec["General"][have])
+        for k, v in mat["Mechanics"].items():
+            have = _canon(sec["Mechanics"], k)
+            if have:
+                sec["Mechanics"][have] = _fmt(v, sec["Mechanics"][have])
+    return {"folder": None, "material_raw": material_raw, "material": mat, "build": build,
+            "burn_in": burn if base["burn_in"] else None, "normal": normal, "printer_class": cls,
+            "calculated": True}
+
+
+def material_files() -> dict[str, str]:
+    """Asiga's material files shipped (and the lab's own, in the user folder): name -> path."""
+    from . import profiles
+    out: dict = {}
+    for d in (os.path.join(profiles.USER_DIR, "asiga", "materials"), MATERIAL_DIR):
+        if not os.path.isdir(d):
+            continue
+        for n in sorted(os.listdir(d)):
+            if n.lower().endswith(".ini"):
+                p = os.path.join(d, n)
+                out.setdefault(_read_material_name_file(p) or os.path.splitext(n)[0], p)
+    return out
+
+
+def _read_material_name_file(path: str) -> str:
+    try:
+        with open(path, encoding="utf-8-sig", errors="replace") as fh:
+            m = re.search(r'^\s*Name\s*=\s*"?([^"\r\n]+)"?', fh.read(), re.M)
+        return m.group(1).strip() if m else ""
+    except OSError:
+        return ""
+
+
+def calculated_materials(model: str) -> dict[str, str]:
+    """Materials of the shipped files that can be worked out for this printer model and have no Composer build
+    of their own here: name -> path."""
+    have = templates(model)
+    out = {}
+    for name, path in material_files().items():
+        if name in have:
+            continue
+        try:
+            with open(path, "rb") as fh:
+                raw = fh.read()
+            computed_template(model, raw)
+        except (ValueError, LookupError, OSError, KeyError, configparser.Error):
+            continue
+        out[name] = path
+    return out
 
 
 # ---------------------------------------------------------------- Build.ini

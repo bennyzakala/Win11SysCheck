@@ -408,7 +408,7 @@ SCHEMA: list[Setting] = [
       tip_he="שרפים עם טבלה מהיצרן (למשל Phrozen): ערכי החשיפה והתנועה של מצב יציב או מהיר, לפי המדפסת ועובי השכבה",
       tip_en="Resins with a maker's table (e.g. Phrozen): the Stable or Fast exposure and motion values for the printer and layer height"),
     S("exposure_time", "float", 2.5, "exposure", "sla", "זמן חשיפה", "Exposure time", "s", 0.1, 120, 0.1),
-    S("bottom_exposure_time", "float", 30.0, "exposure", "sla", "זמן חשיפה לשכבות תחתונות", "Bottom exposure time", "s", 1, 300, 1),
+    S("bottom_exposure_time", "float", 30.0, "exposure", "sla", "זמן חשיפה לשכבות תחתונות", "Bottom exposure time", "s", 1, 600, 1),
     S("bottom_layers", "int", 5, "exposure", "sla", "מספר שכבות תחתונות", "Bottom layer count", "", 0, 100, 1),
     S("lift_height", "float", 6.0, "exposure", "sla", "גובה הרמה", "Lift height", "mm", 0.5, 30, 0.5),
     S("lift_speed", "float", 60.0, "exposure", "sla", "מהירות הרמה", "Lift speed", "mm/min", 5, 600, 5),

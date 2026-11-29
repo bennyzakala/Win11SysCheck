@@ -116,7 +116,8 @@ def _asiga_materials() -> dict:
             if m:
                 models.setdefault(m, []).append(pid)
         for model, pids in models.items():
-            for name in asiga_build.templates(model):
+            checked = list(asiga_build.templates(model))
+            for name in checked + sorted(asiga_build.calculated_materials(model)):
                 try:
                     tpl = asiga_build.load_template(model, name)
                 except (LookupError, ValueError, OSError):
@@ -127,9 +128,18 @@ def _asiga_materials() -> dict:
                         "bottom_exposure_time": float(burn["Curing"].get("Exposure Time", 0) or 0),
                         "bottom_layers": int(float(burn["General"].get("Slice Count", 2) or 2)) if tpl["burn_in"] else 0}
                 slug = "".join(ch if ch.isalnum() else "_" for ch in f"{model}_{name}".lower())
-                out["asigabuild_" + slug] = {"name": name, "vendor": "Asiga", "technology": "sla", "family": "dental",
-                                        "processes": ["dlp"], "printers": list(pids), "printers_only": True,
-                                        "values": vals}
+                entry = {"name": name, "vendor": "Asiga", "technology": "sla", "family": "dental",
+                         "processes": ["dlp"], "printers": list(pids), "printers_only": True, "values": vals}
+                if tpl.get("calculated"):
+                    # worked out from Asiga's material file as Composer does it (checked on DentaFORM Beige),
+                    # not yet against a Composer build of this material: said so in the list
+                    short = name[6:] if name.startswith("Asiga ") else name
+                    entry.update({"name_he": f"{short} (מחושב)", "name_en": f"{short} (calculated)",
+                                  "calculated": True,
+                                  "note": "Worked out from Asiga's material file as Composer does (checked on "
+                                          "DentaFORM Beige); not yet compared with a Composer build of this "
+                                          "material - make a test print first, or import a build of it."})
+                out["asigabuild_" + slug] = entry
     except Exception:
         out = {}
     _ASIGA_CACHE[0], _ASIGA_CACHE[1] = stamp, out

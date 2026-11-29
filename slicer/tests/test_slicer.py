@@ -12933,7 +12933,8 @@ def test_asiga_materials_are_in_the_resin_list_of_asiga_printers(tmp_path):
         p = SettingsPanel("asiga_ultra_50", None, None, {}, False)
         ids = [p.material_combo.itemData(i) for i in range(p.material_combo.count())]
         ids = [i for i in ids if i]
-        assert ids == ["asigabuild_ultra_asiga_dentaform_beige"], ids
+        assert ids[0] == "asigabuild_ultra_asiga_dentaform_beige" and all(i.startswith("asigabuild_ultra_") for i in ids), ids
+        assert "asigabuild_ultra_asiga_dentaguide" in ids and "asigabuild_ultra_asiga_dentamodel" not in ids
         cfg = p.config()
         assert cfg["asiga_material"] == "Asiga DentaFORM Beige" and cfg["sla_format"] == "asiga"
         assert abs(cfg["exposure_time"] - 2.329) < 1e-9 and cfg["bottom_layers"] == 2
@@ -12972,3 +12973,47 @@ def test_asiga_max2_build_ini_matches_composer():
     assert diff == [("Parameters/2/Print Range", "End")], diff
     mats = profiles.load("materials")
     assert mats["asigabuild_max_2_asiga_dentaform_beige"]["printers"] == ["asiga_max2_53"]
+
+
+
+def test_asiga_materials_worked_out_from_their_files():
+    """Asiga's 25 material files: those of DentaFORM Beige's kind (one curing curve, or one at the stated
+    light; no multiplier) are worked out as Composer does - checked by working DentaFORM Beige out of its file
+    alone and getting Composer's own Build.ini back on the Ultra AND the MAX 2. The others (Composer picks the
+    light itself, or multiplies) are left out rather than guessed; the worked-out ones say so in the list."""
+    import configparser, zipfile
+    from unislicer import asiga_build as ab, primitives, profiles, sla
+
+    def secs(text):
+        c = configparser.ConfigParser(strict=False, interpolation=None)
+        c.optionxform = str
+        c.read_string(text)
+        return {s: dict(c.items(s)) for s in c.sections()}
+    files = ab.material_files()
+    assert len(files) == 25
+    with open(files["Asiga DentaFORM Beige"], "rb") as fh:
+        raw = fh.read()
+    for model, n in (("Ultra", 335), ("Max 2", 421)):
+        calc = ab.computed_template(model, raw)
+        real = ab.load_template(model)
+        assert secs(ab.build_ini(calc, "x", [0.05] * n, 1.0)) == secs(ab.build_ini(real, "x", [0.05] * n, 1.0))
+        ok = ab.calculated_materials(model)
+        assert len(ok) == 11 and "Asiga DentaGUIDE" in ok and "Asiga SuperCAST X" in ok
+        for left_out in ("Asiga DentaMODEL", "Asiga PlasGRAY v2", "Asiga SuperWAX v2", "Asiga DentaTRY"):
+            assert left_out not in ok
+    guide = ab.load_template("Ultra", "Asiga DentaGUIDE")
+    assert guide["calculated"] and guide["material"]["name"] == "Asiga DentaGUIDE"
+    # 15 mW/cm2 at 0.05 + 0.1 mm offset on the Ultra's 92 % tray
+    assert abs(float(guide["normal"]["Curing"]["Exposure Time"]) - ab.layer_energy(guide["material"], 0.05) / 15 / 0.92) < 0.001
+    mats = profiles.load("materials")
+    g = mats["asigabuild_ultra_asiga_dentaguide"]
+    assert g["calculated"] and "(calculated)" in g["name_en"] and g["printers"] == ["asiga_ultra_50"]
+    assert "calculated" not in mats["asigabuild_ultra_asiga_dentaform_beige"]
+    cfg = profiles.build_config("asiga_ultra_50", "asigabuild_ultra_asiga_dentaguide", None, {"support_enable": False})
+    job = sla.prepare([primitives.box(6, 6, 1).translated([20, 20, 0])], cfg)
+    import tempfile, os as _os
+    with tempfile.TemporaryDirectory() as d:
+        path = sla.export(job, cfg, _os.path.join(d, "g.zip"), "guide")
+        with zipfile.ZipFile(path) as zf:
+            assert zf.read("Material.ini") == raw.__class__(open(files["Asiga DentaGUIDE"], "rb").read())
+            assert 'Material="Asiga DentaGUIDE"' in zf.read("Build.ini").decode()
