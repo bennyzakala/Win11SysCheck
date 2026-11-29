@@ -1200,7 +1200,11 @@ class SettingsPanel(QWidget):
                 current = (same or firsts or [combo.itemData(0)])[0]
                 setattr(self, attr, current)
             if current not in available:
-                linked_ids = [k for k, v in available.items() if self.printer_id in v.get("printers", [])]
+                # the first resin made for this printer among those LISTED: one linked but hidden here (the
+                # generic DLP resin on an Asiga printer, which lists only Asiga's) was taken, out of sight,
+                # while the list showed another
+                linked_ids = [k for k, v in available.items() if self.printer_id in v.get("printers", [])
+                              and (k in shown or not shown)]
                 current = linked_ids[0] if linked_ids else next(iter(available), None)
                 if kind == "qualities":
                     current = "standard" if "standard" in available else ("sla_normal" if "sla_normal" in available else current)

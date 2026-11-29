@@ -87,12 +87,64 @@ def _files_stamp() -> tuple:
     return tuple(out)
 
 
+_ASIGA_CACHE: list = [None, {}]
+
+
+def _asiga_materials() -> dict:
+    """A resin for every Asiga template (asiga_build: bundled, or imported from a build downloaded from the
+    printer), linked to the Asiga printers of its model - what the resin list shows on them. Its values name
+    the template (``asiga_material``) and show its exposures; the build itself takes them from the template."""
+    roots = [os.path.join(USER_DIR, "asiga"), os.path.join(BUILTIN_DIR, "asiga")]
+    stamp = []
+    for r in roots:
+        try:
+            for model in sorted(os.listdir(r)):
+                d = os.path.join(r, model)
+                stamp.append((d, os.path.getmtime(d), tuple(sorted(os.listdir(d)))))
+        except OSError:
+            continue
+    stamp = tuple(stamp)
+    if _ASIGA_CACHE[0] == stamp:
+        return dict(_ASIGA_CACHE[1])
+    out = {}
+    try:
+        from . import asiga_build
+        printers = _load(os.path.join(BUILTIN_DIR, "printers.json"))
+        models = {}
+        for pid, prof in printers.items():
+            m = (prof.get("values") or {}).get("asiga_model")
+            if m:
+                models.setdefault(m, []).append(pid)
+        for model, pids in models.items():
+            for name in asiga_build.templates(model):
+                try:
+                    tpl = asiga_build.load_template(model, name)
+                except (LookupError, ValueError, OSError):
+                    continue
+                burn, normal = tpl["burn_in"] or tpl["normal"], tpl["normal"]
+                vals = {"material_name": name, "asiga_material": name,
+                        "exposure_time": float(normal["Curing"].get("Exposure Time", 0) or 0),
+                        "bottom_exposure_time": float(burn["Curing"].get("Exposure Time", 0) or 0),
+                        "bottom_layers": int(float(burn["General"].get("Slice Count", 2) or 2)) if tpl["burn_in"] else 0}
+                slug = "".join(ch if ch.isalnum() else "_" for ch in f"{model}_{name}".lower())
+                out["asigabuild_" + slug] = {"name": name, "vendor": "Asiga", "technology": "sla", "family": "dental",
+                                        "processes": ["dlp"], "printers": list(pids), "printers_only": True,
+                                        "values": vals}
+    except Exception:
+        out = {}
+    _ASIGA_CACHE[0], _ASIGA_CACHE[1] = stamp, out
+    return dict(out)
+
+
 def load(kind: str) -> dict:
     """All profiles of a kind; user profiles (marked ``user``) override built-in ones."""
     assert kind in KINDS
     out = _load(os.path.join(BUILTIN_DIR, f"{kind}.json"))
     for pid, prof in _builtin_extras(kind).items():
         out.setdefault(pid, prof)
+    if kind == "materials":
+        for pid, prof in _asiga_materials().items():
+            out.setdefault(pid, prof)
     for pid, prof in _load(os.path.join(USER_DIR, f"{kind}.json")).items():
         prof["user"] = True
         out[pid] = prof
@@ -132,6 +184,9 @@ def hidden_on(printer_id: str | None, material: dict) -> bool:
     if material.get("user"):
         return False
     printer = load("printers").get(printer_id or "")
+    if printer and (printer.get("values") or {}).get("sla_format") == "asiga":
+        # an Asiga printer prints with Asiga's own materials (their signed files go into the build): only those
+        return not (material.get("values") or {}).get("asiga_material")
     if not (is_dental_printer(printer) and str(printer.get("vendor") or "").lower().startswith("phrozen")):
         return False
     return material.get("vendor") in NON_DENTAL_VENDORS or printer_id not in material.get("printers", [])

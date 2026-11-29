@@ -12901,3 +12901,32 @@ def test_asiga_build_downloaded_from_the_printer_becomes_a_template(tmp_path, mo
         zf.writestr("a.txt", "x")
     with pytest.raises(ValueError):
         asiga_build.import_build(str(bad))
+
+
+def test_asiga_materials_are_in_the_resin_list_of_asiga_printers(tmp_path):
+    """The lab looked for DentaFORM in the resin list of the Asiga Ultra and it was not there: the Asiga
+    templates (bundled and imported) are resins of their printer model, and an Asiga printer lists only them
+    (it prints with Asiga's own signed material files) - on other printers they are not offered."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer.gui.settings_panel import SettingsPanel
+        p = SettingsPanel("asiga_ultra_50", None, None, {}, False)
+        ids = [p.material_combo.itemData(i) for i in range(p.material_combo.count())]
+        ids = [i for i in ids if i]
+        assert ids == ["asigabuild_ultra_asiga_dentaform_beige"], ids
+        cfg = p.config()
+        assert cfg["asiga_material"] == "Asiga DentaFORM Beige" and cfg["sla_format"] == "asiga"
+        assert abs(cfg["exposure_time"] - 2.329) < 1e-9 and cfg["bottom_layers"] == 2
+        assert p.select_printer("phrozen_sonic_xl_4k_plus")
+        ids = [p.material_combo.itemData(i) for i in range(p.material_combo.count())]
+        assert not any(i and i.startswith("asigabuild_") for i in ids)
+        print("ok")
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
