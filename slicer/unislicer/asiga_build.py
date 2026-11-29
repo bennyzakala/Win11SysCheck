@@ -486,6 +486,44 @@ def build_ini(tpl: dict, name: str, thickness: list[float], volume_ml: float, mo
     return text
 
 
+# Seconds a layer takes on the printer besides its exposure and waits (separation, approach, taring), per model
+# and mode - worked back from Composer's own build-time estimates:
+#   Ultra, fast + Separation Detect: 335 layers 48 min 54 s (5.8 s) - Ultra, regular: 496 layers 2 h 21 min 35 s
+#   (13.9 s) - MAX 2, regular: 421 layers 2 h 13 min 38 s (16.1 s). The other pairs are estimated with the
+#   Ultra's ratio between the modes ("fast" without Separation Detect: halfway, not yet seen) until Composer's
+#   times for them are in.
+MOTION_S = {"Ultra": {"fast_sep": 5.8, "regular": 13.9},
+            "Max 2": {"regular": 16.1}}
+
+
+def motion_per_layer(model: str, mode: str) -> float:
+    known = MOTION_S.get(model, {})
+    ultra = MOTION_S["Ultra"]
+    ratio = ultra["fast_sep"] / ultra["regular"]
+    if mode in known:
+        return known[mode]
+    regular = known.get("regular") or (known["fast_sep"] / ratio if "fast_sep" in known else ultra["regular"])
+    fast_sep = known.get("fast_sep") or regular * ratio
+    return fast_sep if mode == "fast_sep" else (regular + fast_sep) / 2 if mode == "fast" else regular
+
+
+def estimate_time(cfg, thickness: list[float]) -> float:
+    """Seconds the printer will take, as Composer estimates it: each range's layers x (exposure + its three
+    waits + the mode's motion per layer)."""
+    tpl = load_template(cfg["asiga_model"], cfg["asiga_material"] or None)
+    mode = cfg["asiga_mode"] if cfg["asiga_mode"] in MODES else template_mode(tpl)
+    ini = _ini(build_ini(tpl, "x", thickness, 0.0, mode))
+    motion = motion_per_layer(tpl["printer_class"], mode)
+    total = 0.0
+    for k in range(1, int(ini.get("Parameters", "size")) + 1):
+        n = int(ini.get(f"Parameters/{k}/General", "Slice Count"))
+        exp = float(ini.get(f"Parameters/{k}/Curing", "Exposure Time"))
+        waits = sum(float(ini.get(f"Parameters/{k}/Delays", f"Wait Time ({w})", fallback="0") or 0)
+                    for w in ("After Exposure", "After Separation", "After Approach"))
+        total += n * (exp + waits + motion)
+    return total
+
+
 def exposure_times(tpl: dict, thickness: list[float], mode: str | None = None) -> list[float]:
     """The exposure of every layer, as the Build.ini made from this template gives them."""
     text = build_ini(tpl, "x", thickness, 0.0, mode)

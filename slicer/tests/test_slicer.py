@@ -13101,3 +13101,28 @@ def test_asiga_resins_show_asiga_bottles():
     assert pi.photo_path("asigabuild_ultra_asiga_supercast_x", "materials") is None
     listed = [k for k, v in profiles.load("materials").items() if k.startswith("asigabuild_")]
     assert listed and all(pi.photo_path(k, "materials") for k in listed if "supercast" not in k and "superwax" not in k)
+
+
+def test_only_the_labs_max2_is_offered():
+    """The lab picked a MAX 2 and found generic resins: two MAX 2 profiles estimated from Asiga's pages
+    (62 / 50 µm, SLC export) stood beside the lab's own (53 µm, from its Composer builds, Asiga build + send).
+    The estimates are hidden; the real one lists Asiga's materials."""
+    from unislicer import profiles
+    pr = profiles.load("printers")
+    assert pr["asiga_max2_62"].get("hidden") and pr["asiga_max2_50"].get("hidden")
+    assert not pr["asiga_max2_53"].get("hidden") and pr["asiga_max2_53"]["values"]["sla_format"] == "asiga"
+    shown = [k for k, v in pr.items() if k.startswith("asiga_max2") and not v.get("hidden")]
+    assert shown == ["asiga_max2_53"]
+
+
+def test_asiga_print_time_follows_the_mode_as_composer_estimates_it():
+    """The time shown for an Asiga plate follows its print mode as Composer's own estimates do (the LCD motion
+    model gave the same time in every mode): Ultra fast + Separation Detect 335 layers 48:54, MAX 2 regular
+    421 layers 2:13:38 - within a minute; regular takes about three times the motion of fast."""
+    from unislicer import profiles, asiga_build as ab
+    def t(pid, mat, n, mode):
+        return ab.estimate_time(profiles.build_config(pid, mat, None, {"asiga_mode": mode}), [0.05] * n)
+    ultra = "asigabuild_ultra_asiga_dentaform_beige"
+    assert abs(t("asiga_ultra_50", ultra, 335, "fast_sep") - (48 * 60 + 54)) < 60
+    assert abs(t("asiga_max2_53", "asigabuild_max_2_asiga_dentaform_beige", 421, "regular") - (2 * 3600 + 13 * 60 + 38)) < 60
+    assert t("asiga_ultra_50", ultra, 400, "fast_sep") < t("asiga_ultra_50", ultra, 400, "fast") < t("asiga_ultra_50", ultra, 400, "regular")

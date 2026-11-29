@@ -1782,6 +1782,13 @@ def prepare(meshes: list[Mesh], cfg: Config, progress: Callable[[str, float], No
                          + layer_motion_time(i, cfg) for i, g in enumerate(layers))
     else:
         job.time_s = print_time(n, cfg, job.exposures)
+        if cfg["sla_format"] == "asiga":
+            # the printer moves as the Asiga mode says (Composer's own times): not the LCD motion model
+            try:
+                from . import asiga_build
+                job.time_s = asiga_build.estimate_time(cfg, list(job.layer_thickness) or [job.layer_height] * n)
+            except (LookupError, ValueError, OSError, KeyError):
+                pass
     return job
 
 

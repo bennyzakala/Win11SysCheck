@@ -677,7 +677,7 @@
  "asiga_max2_62": {
   "name": "Asiga MAX 2 (62 µm)",
   "vendor": "Asiga",
-  "note": "Asiga DLP, 385 nm. Asiga printers take builds from Asiga Composer only: export SLC here (contours incl. supports) and import it into Composer, or export 3MF/STL. Build sizes from Asiga's product pages; 62 µm native pixel (1920 x 1080).",
+  "note": "Asiga DLP, 385 nm. Asiga printers take builds from Asiga Composer only: export SLC here (contours incl. supports) and import it into Composer, or export 3MF/STL. Build sizes from Asiga's product pages; 62 µm native pixel (1920 x 1080). Hidden: an estimate from Asiga's product pages; the lab's MAX 2 is asiga_max2_53 (its own Composer builds).",
   "values": {
    "technology": "sla",
    "sla_process": "dlp",
@@ -690,12 +690,13 @@
    "sla_layer_height": 0.05,
    "bottom_layers": 4,
    "material_name": "Asiga material"
-  }
+  },
+  "hidden": true
  },
  "asiga_max2_50": {
   "name": "Asiga MAX 2 (50 µm)",
   "vendor": "Asiga",
-  "note": "Asiga DLP, 385 nm. Asiga printers take builds from Asiga Composer only: export SLC here (contours incl. supports) and import it into Composer, or export 3MF/STL. Build sizes from Asiga's product pages; 50 µm variant per reseller listings (96 x 54 mm); Z assumed as the 62 µm model.",
+  "note": "Asiga DLP, 385 nm. Asiga printers take builds from Asiga Composer only: export SLC here (contours incl. supports) and import it into Composer, or export 3MF/STL. Build sizes from Asiga's product pages; 50 µm variant per reseller listings (96 x 54 mm); Z assumed as the 62 µm model. Hidden: an estimate from Asiga's product pages; the lab's MAX 2 is asiga_max2_53 (its own Composer builds).",
   "values": {
    "technology": "sla",
    "sla_process": "dlp",
@@ -708,7 +709,8 @@
    "sla_layer_height": 0.05,
    "bottom_layers": 4,
    "material_name": "Asiga material"
-  }
+  },
+  "hidden": true
  },
  "asiga_max2_53": {
   "name": "Asiga MAX 2 (53 µm)",
