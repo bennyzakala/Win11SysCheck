@@ -1574,5 +1574,9 @@
  "Asiga build (ZIP - sent straight to an Asiga printer)": "ملف طباعة Asiga (ZIP - يُرسل مباشرة إلى طابعة Asiga)",
  "Asiga model (as Composer names it)": "طراز Asiga (كما يسمّيه Composer)",
  "Asiga material (empty = the first there is)": "مادة Asiga (فارغ = أول مادة متوفرة)",
- "Asiga - the printer's build queue (Ultra, MAX, PRO 4K)": "Asiga - قائمة انتظار الطباعة في الطابعة (Ultra وMAX وPRO 4K)"
+ "Asiga - the printer's build queue (Ultra, MAX, PRO 4K)": "Asiga - قائمة انتظار الطباعة في الطابعة (Ultra وMAX وPRO 4K)",
+ "Asiga curing unit: every build sent to an Asiga printer is also sent to it (without the layer pictures), as Composer does - so it knows how to cure it (temperature, dose, vacuum from the material file). Address: its IP (e.g. 192.168.10.185).": "جهاز المعالجة من Asiga: كل ملف طباعة يُرسل إلى طابعة Asiga يُرسل إليه أيضًا (بدون صور الطبقات) كما يفعل Composer - فيعرف كيف يعالجه (الحرارة والجرعة والتفريغ من ملف المادة). العنوان: عنوان IP الخاص به (مثل 192.168.10.185).",
+ "Also sent to the curing unit: {0}": "أُرسل أيضًا إلى جهاز المعالجة: {0}",
+ "Not sent to the curing unit {0}: {1}": "لم يُرسل إلى جهاز المعالجة {0}: {1}",
+ "Asiga - curing unit (Flash)": "Asiga - جهاز المعالجة (Flash)"
 }

@@ -8632,7 +8632,7 @@ class MainWindow(QMainWindow):
         if res is None:
             return
         while True:
-            items = network.load_printers()
+            items = [p for p in network.load_printers() if p.kind != "asiga_cure"]   # a curing unit prints nothing
             if not items:
                 if NetworkDialog(self.settings.printer_id, self).exec() != QDialog.Accepted:
                     return
@@ -8670,8 +8670,9 @@ class MainWindow(QMainWindow):
                     job, cfg = result[1], result[2]
                     sla.export(job, cfg, path, os.path.splitext(name)[0], lambda f: progress("export", f), cancelled)
                 progress("upload", 0.0)
+                network.CURE_RESULTS.clear()
                 network.send(target, path, name, start, lambda f: progress("upload", f), cancelled)
-                return ("ok", name)
+                return ("ok", name, list(network.CURE_RESULTS))
             except network.NetworkError as e:
                 return ("err", network.explain(e, lang()))
             finally:
@@ -8679,9 +8680,11 @@ class MainWindow(QMainWindow):
                 shutil.rmtree(folder, ignore_errors=True)
 
         def done(r):
-            kind, text = r
+            kind, text = r[0], r[1]
             if kind == "ok":
                 msg = tr("net_sent_started" if start else "net_sent").format(text, target.name)
+                for unit, err in (r[2] if len(r) > 2 else []):     # Asiga: the curing unit's copy too
+                    msg += "\n" + (tr("net_cure_failed").format(unit, err) if err else tr("net_cure_sent").format(unit))
                 self.status.setText(msg)
                 QMessageBox.information(self, tr("net_send"), msg)
                 self._ask_print_feedback()

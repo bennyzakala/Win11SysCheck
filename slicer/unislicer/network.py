@@ -11,6 +11,8 @@ Supported connections (standard library only, no extra packages):
 - ``asiga``     Asiga printers (Ultra, MAX, PRO 4K...): the build ZIP UniSlicer writes (see asiga_build) is
                 uploaded as Composer does it, ``POST http://<printer>:42512/upload`` (multipart field ``file``);
                 it waits in the printer's build queue and is started on the printer.
+- ``asiga_cure`` the Asiga curing unit (Flash): every build sent to an Asiga printer is also sent to it, without
+                its layer pictures (asiga_build.cure_copy), as Composer does - it then knows how to cure it.
 - ``folder``    a shared network folder, a mapped drive or a USB stick: the file is copied there.
 
 Printers whose makers only allow their own app or cloud (Formlabs, Stratasys, Anycubic cloud...)
@@ -36,8 +38,9 @@ from typing import Callable
 from . import profiles
 
 FILE_NAME = "network_printers.json"
-KINDS = ("sdcp", "creality", "prusalink", "octoprint", "moonraker", "asiga", "folder")
+KINDS = ("sdcp", "creality", "prusalink", "octoprint", "moonraker", "asiga", "asiga_cure", "folder")
 DEFAULT_PORT = {"sdcp": 3030, "creality": 80, "prusalink": 80, "octoprint": 80, "moonraker": 7125, "asiga": 42512,
+                "asiga_cure": 42512,
                 "folder": 0}
 SDCP_UDP_PORT = 3000
 SDCP_CHUNK = 1024 * 1024
@@ -921,7 +924,7 @@ class _Asiga:
 
     def test(self):
         _open(self.p, "HEAD", "/", timeout=6)
-        return f"Asiga build queue ({self.p.host})"
+        return f"Asiga {'curing unit' if self.p.kind == 'asiga_cure' else 'build queue'} ({self.p.host})"
 
     def upload(self, path, name, progress=None, cancelled=None, start=False):
         if not name.lower().endswith(".zip"):
@@ -990,7 +993,7 @@ class _Folder:
 
 def client(p: NetPrinter):
     return {"sdcp": _Sdcp, "creality": _Creality, "octoprint": _OctoPrint, "moonraker": _Moonraker,
-            "prusalink": _PrusaLink, "asiga": _Asiga, "folder": _Folder}[p.kind](p)
+            "prusalink": _PrusaLink, "asiga": _Asiga, "asiga_cure": _Asiga, "folder": _Folder}[p.kind](p)
 
 
 def test_connection(p: NetPrinter) -> str:
@@ -1008,7 +1011,32 @@ def send(p: NetPrinter, path: str, name: str | None = None, start: bool = False,
             c.start(name)
     else:
         c.upload(path, name, progress, cancelled, start=start)
+    if p.kind == "asiga":
+        CURE_RESULTS[:] = send_to_cure_units(path, name)
     return name
+
+
+CURE_RESULTS: list = []      # (curing unit, error or "") for the last build sent to an Asiga printer
+
+
+def send_to_cure_units(path: str, name: str, folder: str | None = None) -> list:
+    """The build's copy without layer pictures to every Asiga curing unit set up (as Composer does). A unit
+    that does not answer does not undo the print sent: returns [(unit name, error text or "")]."""
+    units = [u for u in load_printers(folder) if u.kind == "asiga_cure"]
+    if not units:
+        return []
+    import tempfile
+    from . import asiga_build
+    out = []
+    with tempfile.TemporaryDirectory(prefix="unislicer_cure_") as d:
+        copy = asiga_build.cure_copy(path, os.path.join(d, name if name.lower().endswith(".zip") else name + ".zip"))
+        for u in units:
+            try:
+                client(u).upload(copy, os.path.basename(copy))
+                out.append((u.name, ""))
+            except (NetworkError, OSError) as e:
+                out.append((u.name, str(e) or e.__class__.__name__))
+    return out
 
 
 def printer_status(p: NetPrinter) -> dict:
@@ -1026,11 +1054,11 @@ def control(p: NetPrinter, action: str) -> None:
 
 
 def can_control(kind: str) -> bool:
-    return kind not in ("folder", "asiga")
+    return kind not in ("folder", "asiga", "asiga_cure")
 
 
 def can_start(kind: str) -> bool:
-    return kind not in ("folder", "asiga")           # an Asiga build waits in the printer's queue
+    return kind not in ("folder", "asiga", "asiga_cure")   # an Asiga build waits in the printer's queue
 
 
 def explain(err: Exception, lang: str = "he") -> str:

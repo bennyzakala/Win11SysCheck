@@ -1574,5 +1574,9 @@
  "Asiga build (ZIP - sent straight to an Asiga printer)": "Задание Asiga (ZIP — отправляется прямо на принтер Asiga)",
  "Asiga model (as Composer names it)": "Модель Asiga (как её называет Composer)",
  "Asiga material (empty = the first there is)": "Материал Asiga (пусто = первый имеющийся)",
- "Asiga - the printer's build queue (Ultra, MAX, PRO 4K)": "Asiga — очередь печати принтера (Ultra, MAX, PRO 4K)"
+ "Asiga - the printer's build queue (Ultra, MAX, PRO 4K)": "Asiga — очередь печати принтера (Ultra, MAX, PRO 4K)",
+ "Asiga curing unit: every build sent to an Asiga printer is also sent to it (without the layer pictures), as Composer does - so it knows how to cure it (temperature, dose, vacuum from the material file). Address: its IP (e.g. 192.168.10.185).": "Устройство полимеризации Asiga: каждое задание, отправленное на принтер Asiga, отправляется и на него (без изображений слоёв), как это делает Composer, — так оно знает, как его полимеризовать (температура, доза, вакуум из файла материала). Адрес: его IP (например, 192.168.10.185).",
+ "Also sent to the curing unit: {0}": "Также отправлено на устройство полимеризации: {0}",
+ "Not sent to the curing unit {0}: {1}": "Не отправлено на устройство полимеризации {0}: {1}",
+ "Asiga - curing unit (Flash)": "Asiga — устройство полимеризации (Flash)"
 }

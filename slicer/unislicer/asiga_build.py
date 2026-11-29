@@ -410,6 +410,23 @@ def write(job, cfg, path: str, name: str, progress=None, cancelled=None) -> str:
     return path
 
 
+CURE_FILES = ("BuildInfo.json", "Build.ini", "Material.ini", "Sprite.png")
+
+
+def cure_copy(build_path: str, out_path: str) -> str:
+    """What Composer sends the Asiga curing unit (Flash) with each build - the same build without its layer
+    pictures: BuildInfo.json, Build.ini, Material.ini (with the material's [Cure] temperature, dose and
+    vacuum) and Sprite.png, byte for byte as in the printer's build (seen in a capture)."""
+    with zipfile.ZipFile(build_path) as src, zipfile.ZipFile(out_path, "w") as dst:
+        names = set(src.namelist())
+        for n in CURE_FILES:
+            if n in names:
+                zi = zipfile.ZipInfo(n, src.getinfo(n).date_time)
+                zi.compress_type = zipfile.ZIP_DEFLATED
+                dst.writestr(zi, src.read(n))
+    return out_path
+
+
 def _now_tuple():
     return _dt.datetime.now().timetuple()[:6]
 

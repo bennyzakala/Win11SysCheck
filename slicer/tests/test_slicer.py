@@ -12872,6 +12872,22 @@ def test_asiga_build_zip_and_upload_to_the_printer_queue(tmp_path):
         assert b'name="file"; filename="case-1.zip"' in got["body"]
         with open(path, "rb") as fh:
             assert fh.read() in got["body"]
+        # the curing unit (Flash) gets the same build without its layer pictures, as Composer sends it
+        unit = network.NetPrinter(name="Flash", kind="asiga_cure", host="127.0.0.1", port=srv.server_address[1])
+        orig = network.load_printers
+        network.load_printers = lambda folder=None: [p, unit]
+        try:
+            got.clear()
+            network.send(p, path, "case-1.zip")
+        finally:
+            network.load_printers = orig
+        assert network.CURE_RESULTS == [("Flash", "")]
+        body = got["body"]                                   # the last upload: the curing unit's
+        start, end = body.find(b"PK\x03\x04"), body.rfind(b"PK\x05\x06")
+        with zipfile.ZipFile(io.BytesIO(body[start:end + 22])) as cz, zipfile.ZipFile(path) as full:
+            assert cz.namelist() == ["BuildInfo.json", "Build.ini", "Material.ini", "Sprite.png"]
+            assert all(cz.read(n) == full.read(n) for n in cz.namelist())
+        assert not network.can_start("asiga_cure") and "curing unit" in network.test_connection(unit)
     finally:
         srv.shutdown()
 

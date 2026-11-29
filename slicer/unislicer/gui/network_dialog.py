@@ -18,6 +18,7 @@ KIND_LABEL = {
     "octoprint": ("OctoPrint", "OctoPrint"),
     "moonraker": ("Klipper / Moonraker (Mainsail, Fluidd, Creality K1, Neptune 4)", "Klipper / Moonraker (Mainsail, Fluidd, Creality K1, Neptune 4)"),
     "asiga": ("Asiga - תור ההדפסות של המדפסת (Ultra, MAX, PRO 4K)", "Asiga - the printer's build queue (Ultra, MAX, PRO 4K)"),
+    "asiga_cure": ("Asiga - מכשיר האשפרה (Flash)", "Asiga - curing unit (Flash)"),
     "folder": ("תיקייה ברשת / כונן משותף / USB", "Network folder / shared drive / USB"),
 }
 
