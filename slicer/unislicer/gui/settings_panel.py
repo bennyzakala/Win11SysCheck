@@ -760,12 +760,18 @@ class SettingsPanel(QWidget):
             self.printer_combo.setCurrentIndex(idx)
         return True
 
+    def _mode_key(self) -> str:
+        """What the mode list under the quality chooses: the Asiga print mode on an Asiga printer (fast +
+        Separation Detect / fast / regular, as Composer's print window), else the resin's Stable / Fast row."""
+        return "asiga_mode" if self.config()["sla_format"] == "asiga" else "exposure_mode"
+
     def _on_mode(self, index):
         if self._building or index < 0:
             return
         mode = self.mode_combo.itemData(index)
-        if mode and mode != self.config()["exposure_mode"]:
-            self.set_value("exposure_mode", mode)
+        key = getattr(self.mode_combo, "_key", "exposure_mode")
+        if mode and mode != self.config()[key]:
+            self.set_value(key, mode)
             self.rebuild()
             self.changed.emit()
 
@@ -777,11 +783,22 @@ class SettingsPanel(QWidget):
         combo.setVisible(sla)
         if not sla:
             return
-        table = (profiles.load("materials").get(self.material_id or "", {}).get("layer_table", {}).get(self.printer_id))
-        combo.setEnabled(bool(table))
-        combo.setToolTip(tr("mode_tip") if table else tr("mode_no_table"))
+        key = self._mode_key()
         combo.blockSignals(True)
-        i = combo.findData(self.config()["exposure_mode"])
+        if getattr(combo, "_key", "exposure_mode") != key:          # the options of what it chooses now
+            combo.clear()
+            for opt in SCHEMA_BY_KEY[key].options:
+                combo.addItem(option_label(opt), opt[0])
+            combo._key = key
+        if key == "asiga_mode":
+            combo.setEnabled(True)
+            combo.setToolTip(tip(SCHEMA_BY_KEY["asiga_mode"]))
+        else:
+            table = (profiles.load("materials").get(self.material_id or "", {}).get("layer_table", {})
+                     .get(self.printer_id))
+            combo.setEnabled(bool(table))
+            combo.setToolTip(tr("mode_tip") if table else tr("mode_no_table"))
+        i = combo.findData(self.config()[key])
         combo.setCurrentIndex(max(0, i))
         combo.blockSignals(False)
 

@@ -654,7 +654,8 @@ def raft_key_applies(key: str, cfg) -> bool:
 
 
 # set by the printer and resin chosen, never typed: kept out of the settings window
-INTERNAL_KEYS = {"asiga_model", "asiga_material"}
+INTERNAL_KEYS = {"asiga_model", "asiga_material",
+                 "asiga_mode"}              # chosen in the mode list under the quality, as Stable / Fast elsewhere
 
 
 def visible_settings(category: str, technology: str, show_advanced: bool) -> list[Setting]:

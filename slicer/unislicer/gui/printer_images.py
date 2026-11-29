@@ -39,13 +39,26 @@ def _safe_id(pid: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]", "_", pid or "")
 
 
+def _shipped_ids(pid: str, kind: str) -> list:
+    """The ids a shipped photo may be kept under: the resin's own, then - for an Asiga material, one id per printer
+    model (asigabuild_ultra_asiga_dentamodel, asigabuild_max_2_..., asiga_asiga_... imported for Phrozen) - the
+    material's shared one (asiga_dentamodel)."""
+    out = [pid]
+    m = re.match(r"^asiga(?:build_.+?)?_(asiga_.+)$", pid or "") if kind == "materials" else None
+    if m:
+        out.append(m.group(1))
+    return out
+
+
 def photo_path(pid: str, kind: str = "printers") -> str | None:
     """The photo set for this printer / resin (the lab's own first, then one shipped with the program), or None."""
-    for folder in _folders(kind):
-        for ext in PHOTO_EXTENSIONS:
-            p = os.path.join(folder, _safe_id(pid) + ext)
-            if os.path.isfile(p):
-                return p
+    own, shipped = _folders(kind)
+    for folder, ids in ((own, [pid]), (shipped, _shipped_ids(pid, kind))):
+        for one in ids:
+            for ext in PHOTO_EXTENSIONS:
+                p = os.path.join(folder, _safe_id(one) + ext)
+                if os.path.isfile(p):
+                    return p
     return None
 
 
@@ -56,10 +69,11 @@ def large_photo_path(mid: str) -> str | None:
         p = os.path.join(photo_dir("materials"), _safe_id(mid) + ext)
         if os.path.isfile(p):
             return p
-    for ext in (".jpg", ".png"):
-        p = os.path.join(MATERIAL_LARGE_DIR, _safe_id(mid) + ext)
-        if os.path.isfile(p):
-            return p
+    for one in _shipped_ids(mid, "materials"):
+        for ext in (".jpg", ".png"):
+            p = os.path.join(MATERIAL_LARGE_DIR, _safe_id(one) + ext)
+            if os.path.isfile(p):
+                return p
     return photo_path(mid, "materials")
 
 

@@ -146,3 +146,26 @@ phrozen_ds_id_print_duranite_a1: ID PRINT 3D product photo (sent by the lab)
 phrozen_ds_id_print_phrozen_sonic_cs_duranite_a1: ID PRINT 3D product photo (sent by the lab)
 phrozen_ds_id3dprint_flex: the ID PRINT 3D DuraNite bottle, its label reading FLEX (made at the lab's request)
 phrozen_ds_id3dprint_flex_direct: the same, reading FLEX DIRECT
+
+Asiga (one photo per material, shared by its resins on every Asiga printer - asigabuild_<printer>_asiga_<name> -> asiga_<name>;
+the Plas / FusionGRAY photos cut to the bottle, the part printed beside it left out; SuperCAST / SuperWAX: Asiga shows only
+printed parts, no bottle - drawn bottles):
+asiga_audiaform: https://www.asiga.com/materials-hearing/
+asiga_dentabase: https://www.asiga.com/materials-dental/
+asiga_dentacast_green: https://www.asiga.com/materials-dental/
+asiga_dentaform_beige: https://www.asiga.com/materials-dental/
+asiga_dentaform_grey: https://www.asiga.com/materials-dental/
+asiga_dentaguide: https://www.asiga.com/materials-dental/
+asiga_dentagum: https://www.asiga.com/materials-dental/
+asiga_dentaibt: https://www.asiga.com/materials-dental/
+asiga_dentamodel: https://www.asiga.com/materials-dental/
+asiga_dentastudy: https://www.asiga.com/materials-dental/
+asiga_dentatooth: https://www.asiga.com/materials-dental/
+asiga_dentatray: https://www.asiga.com/materials-dental/
+asiga_dentatray_orange: https://www.asiga.com/materials-dental/
+asiga_dentatry: https://www.asiga.com/materials-dental/
+asiga_fusiongray_v2: https://www.asiga.com/materials-industrial/
+asiga_plasclear_v2: https://www.asiga.com/materials-industrial/
+asiga_plasgray_v2: https://www.asiga.com/materials-industrial/
+asiga_plaspink_v2: https://www.asiga.com/materials-industrial/
+asiga_plaswhite_v2: https://www.asiga.com/materials-industrial/

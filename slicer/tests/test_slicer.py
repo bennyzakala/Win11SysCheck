@@ -12377,8 +12377,11 @@ def test_resin_bottle_photos_shipped_for_the_labs_resins():
     mats = profiles.load("materials")
     names = [n for n in os.listdir(pi.MATERIAL_BUILTIN_DIR) if n.endswith(".png")]
     assert len(names) >= 40
+    from unislicer import asiga_build
+    asiga = {"asiga_" + "".join(ch if ch.isalnum() else "_" for ch in name.lower()[6:])
+             for name in asiga_build.material_files()}           # one photo per Asiga material, for every printer
     for n in names:
-        assert n[:-4] in mats, n
+        assert n[:-4] in mats or n[:-4] in asiga, n
         img = QImage(os.path.join(pi.MATERIAL_BUILTIN_DIR, n))
         assert (img.width(), img.height()) == (166, 256) and img.hasAlphaChannel(), n
     for pid in ("fgm_voxelprint_ceramic_lt", "fgm_voxelprint_temp", "fgm_voxelprint_splint_tough",
@@ -13063,15 +13066,38 @@ def test_asiga_print_mode_is_offered_on_asiga_printers_only(tmp_path):
         from unislicer.gui.settings_panel import SettingsPanel
         for adv in (False, True):
             p = SettingsPanel("asiga_ultra_50", None, None, {}, adv)
-            assert [k for k in p._rows if k.startswith("asiga_")] == ["asiga_mode"], list(p._rows)
-            assert p.config()["asiga_mode"] == "fast_sep"
+            c = p.mode_combo
+            items = lambda: [c.itemData(i) for i in range(c.count())]
+            # the mode list under the quality (Stable / Fast elsewhere) holds the three Asiga modes here
+            assert items() == ["fast_sep", "fast", "regular"] and c.currentData() == "fast_sep" and c.isEnabled()
+            assert not [k for k in p._rows if k.startswith("asiga_")]          # not twice: no separate field
+            c.setCurrentIndex(2)
+            assert p.config()["asiga_mode"] == "regular"
             assert p.select_printer("asiga_max2_53")
-            assert "asiga_mode" in p._rows
+            assert items() == ["fast_sep", "fast", "regular"]
             assert p.select_printer("phrozen_sonic_xl_4k_plus")
-            assert not [k for k in p._rows if k.startswith("asiga_")]
+            assert "fast_sep" not in items() and "stable" in items()
         print("ok")
     ''')
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def test_asiga_resins_show_asiga_bottles():
+    """Each Asiga material has one bottle photo (Asiga's own) shown for its resin on every Asiga printer and for
+    an Asiga file imported for a Phrozen printer; Asiga shows no bottle for SuperCAST / SuperWAX: drawn."""
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    from unislicer import profiles
+    from unislicer.gui import printer_images as pi
+    for mid in ("asigabuild_ultra_asiga_dentaform_beige", "asigabuild_max_2_asiga_dentaform_beige", "asiga_asiga_dentamodel"):
+        p = pi.photo_path(mid, "materials")
+        assert p and p.endswith("asiga_dentaform_beige.png" if "beige" in mid else "asiga_dentamodel.png")
+        assert pi.large_photo_path(mid).endswith(".jpg")
+    assert pi.photo_path("asigabuild_ultra_asiga_supercast_x", "materials") is None
+    listed = [k for k, v in profiles.load("materials").items() if k.startswith("asigabuild_")]
+    assert listed and all(pi.photo_path(k, "materials") for k in listed if "supercast" not in k and "superwax" not in k)
