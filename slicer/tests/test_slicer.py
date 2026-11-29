@@ -12930,3 +12930,29 @@ def test_asiga_materials_are_in_the_resin_list_of_asiga_printers(tmp_path):
     env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def test_asiga_max2_build_ini_matches_composer():
+    """The lab's MAX 2 (1920 x 1080 px over 101.83 x 57.279 mm): its Composer build as the template gives the
+    same Build.ini back for the same layers (no tray transmittance loss on the MAX: 15 mJ / 7 mW = 2.143 s),
+    and DentaFORM Beige is in the MAX 2's resin list only."""
+    import configparser
+    from unislicer import asiga_build as ab, profiles
+    tpl = ab.load_template("Max 2")
+    cfg = profiles.build_config("asiga_max2_53", "asigabuild_max_2_asiga_dentaform_beige", None, {})
+    assert (cfg["resolution_x"], cfg["resolution_y"], cfg["bed_x"], cfg["bed_y"]) == (1920, 1080, 101.83, 57.279)
+    assert cfg["asiga_material"] == "Asiga DentaFORM Beige" and abs(cfg["exposure_time"] - 2.143) < 1e-9
+
+    def secs(text):
+        c = configparser.ConfigParser(strict=False, interpolation=None)
+        c.optionxform = str
+        c.read_string(text)
+        return {s: dict(c.items(s)) for s in c.sections()}
+    mine = secs(ab.build_ini(tpl, "20261129-1556", [0.05] * 421, 0.343))
+    with open(os.path.join(tpl["folder"], "Build.ini"), encoding="utf-8-sig") as fh:
+        ref = secs(fh.read())
+    diff = [(s, k) for s in set(mine) | set(ref) for k in set(mine.get(s, {})) | set(ref.get(s, {}))
+            if mine.get(s, {}).get(k) != ref.get(s, {}).get(k)]
+    assert diff == [("Parameters/2/Print Range", "End")], diff
+    mats = profiles.load("materials")
+    assert mats["asigabuild_max_2_asiga_dentaform_beige"]["printers"] == ["asiga_max2_53"]

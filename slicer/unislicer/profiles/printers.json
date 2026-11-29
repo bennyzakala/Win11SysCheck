@@ -710,6 +710,25 @@
    "material_name": "Asiga material"
   }
  },
+ "asiga_max2_53": {
+  "name": "Asiga MAX 2 (53 µm)",
+  "vendor": "Asiga",
+  "note": "Asiga MAX 2 as the lab's printer reports it in its Composer 2.1.7 builds: 1920 x 1080 px over 101.83 x 57.279 mm (53 µm), 76 mm Z. UniSlicer writes the Asiga build itself and sends it to the printer's queue over the network (port 42512), no Composer.",
+  "values": {
+   "technology": "sla",
+   "sla_process": "dlp",
+   "bed_x": 101.83,
+   "bed_y": 57.279,
+   "max_z": 76,
+   "resolution_x": 1920,
+   "resolution_y": 1080,
+   "sla_format": "asiga",
+   "asiga_model": "Max 2",
+   "sla_layer_height": 0.05,
+   "bottom_layers": 2,
+   "material_name": "Asiga DentaFORM Beige"
+  }
+ },
  "asiga_pro4k_45": {
   "name": "Asiga PRO 4K45",
   "vendor": "Asiga",
