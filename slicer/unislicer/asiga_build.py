@@ -385,10 +385,60 @@ def height_ranges(thickness: list[float], burn_in: int) -> list[tuple[int, int, 
     return out
 
 
-def build_ini(tpl: dict, name: str, thickness: list[float], volume_ml: float) -> str:
-    """Build.ini for these layers: the template's sections per range, with its own heights and layer counts,
-    and the exposure for the range's layer height (the template's own when the height is the same)."""
+# Composer's three print modes (its print window: FAST PRINT MODE, which ticks Separation Detect with it).
+# Read from Composer's build summaries of one DentaFORM Beige plate on the Ultra in each mode; only these
+# values differ. A material's own separation velocity for the printer's class (the MAX's 4.3) stays its own.
+MODES = ("fast_sep", "fast", "regular")
+MODE_MECHANICS = {
+    "regular": {"Separation Velocity": 4.3, "Separation Deceleration": 0.0, "Separation Detect Window": 0,
+                "Separation Detect Window Time": 0.0, "Approach Acceleration": 0.0, "Approach Deceleration": 0.0,
+                "Tare Interval": 0.001},
+    "fast": {"Separation Velocity": 4.3, "Separation Deceleration": 18.0, "Separation Detect Window": 0,
+             "Separation Detect Window Time": 0.0, "Approach Acceleration": 18.0, "Approach Deceleration": 18.0,
+             "Tare Interval": 0.3},
+    "fast_sep": {"Separation Velocity": 2.475, "Separation Deceleration": 18.0, "Separation Detect Window": 100,
+                 "Separation Detect Window Time": 0.5, "Approach Acceleration": 18.0, "Approach Deceleration": 18.0,
+                 "Tare Interval": 0.3},
+}
+
+
+def template_mode(tpl: dict) -> str:
+    """The mode the template's own build was made in, read from its mechanics."""
+    m = tpl["normal"].get("Mechanics", {})
+    fast = (_num(m.get("Tare Interval"), 0.0) or 0.0) >= 0.1
+    sep = (_num(m.get("Separation Detect Window"), 0.0) or 0.0) > 0
+    return "fast_sep" if fast and sep else "fast" if fast else "regular"
+
+
+def _mode_exposures(tpl: dict, mode: str) -> tuple[float | None, float | None]:
+    """(burn-in, normal) exposure of the template's layer height in ``mode``. Fast mode counts the build
+    tray's light loss and burns in at the printer's burn-in light; regular counts neither (the summaries:
+    81.522 s / 2.717 s fast, 150 s / 2.500 s regular on the Ultra's 92 % tray - the same energies)."""
     mat = tpl["material"]
+    tray = (_num(tpl["normal"]["Curing"].get("Build Tray Transmittance"), 100.0) or 100.0) / 100.0
+    li_b_mat = _num(mat["Curing"].get("Burn-In Light Intensity"), 1.0) or 1.0
+    n0 = _num(tpl["normal"]["Curing"].get("Exposure Time"))
+    b0 = _num(tpl["burn_in"]["Curing"].get("Exposure Time")) if tpl["burn_in"] else None
+    li_b = _num(tpl["burn_in"]["Curing"].get("Light Intensity"), 1.0) if tpl["burn_in"] else 1.0
+    if template_mode(tpl) == "regular":         # to fast first
+        n_fast = n0 / tray if n0 is not None else None
+        b_fast = b0 * li_b_mat / (li_b * tray) if b0 is not None else None
+    else:
+        n_fast, b_fast = n0, b0
+    if mode == "regular":
+        return (b_fast * li_b * tray / li_b_mat if b_fast is not None else None,
+                n_fast * tray if n_fast is not None else None)
+    return b_fast, n_fast
+
+
+def build_ini(tpl: dict, name: str, thickness: list[float], volume_ml: float, mode: str | None = None) -> str:
+    """Build.ini for these layers: the template's sections per range, with its own heights and layer counts,
+    the exposure for the range's layer height (the template's own when the height and mode are the same)
+    and the print mode's mechanics (``mode`` None: the template's own)."""
+    mat = tpl["material"]
+    mode = mode if mode in MODES else template_mode(tpl)
+    burn_exp, normal_exp = _mode_exposures(tpl, mode)
+    own_velocity = "Separation Velocity" in mat.get("Mechanics", {})
     burn = 0
     if tpl["burn_in"]:                             # as many first layers as Composer gave them
         burn = int(_num(tpl["burn_in"]["General"].get("Slice Count"),
@@ -409,11 +459,20 @@ def build_ini(tpl: dict, name: str, thickness: list[float], volume_ml: float) ->
         sec["General"]["Slice Thickness"] = _f(t)
         sec["General"]["Slice Count"] = str(b - a)
         cur = sec["Curing"]
-        if not is_burn:
+        if is_burn:
+            if burn_exp is not None:
+                cur["Exposure Time"] = _f(burn_exp)
+        elif normal_exp is not None:
             t0 = _num(src["General"].get("Slice Thickness"), t)
-            if abs(t0 - t) > 1e-9:
-                exp0 = _num(cur.get("Exposure Time"), 0.0)
-                cur["Exposure Time"] = _f(exp0 * layer_energy(mat, t) / layer_energy(mat, t0))
+            scale = layer_energy(mat, t) / layer_energy(mat, t0) if abs(t0 - t) > 1e-9 else 1.0
+            cur["Exposure Time"] = _f(normal_exp * scale)
+        mech = sec.get("Mechanics", {})
+        for key, val in MODE_MECHANICS[mode].items():
+            have = _canon(mech, key)
+            if have is None or (key == "Separation Velocity" and own_velocity):
+                continue
+            like = mech[have]
+            mech[have] = str(int(val)) if "." not in like and float(val) == int(val) else repr(float(val))
         for s in ("Print Range", "General", "Curing", "Mechanics", "Delays", "Build Extents"):
             if s in sec:
                 text += _section_text(f"Parameters/{k}/{s}", sec[s])
@@ -427,9 +486,9 @@ def build_ini(tpl: dict, name: str, thickness: list[float], volume_ml: float) ->
     return text
 
 
-def exposure_times(tpl: dict, thickness: list[float]) -> list[float]:
+def exposure_times(tpl: dict, thickness: list[float], mode: str | None = None) -> list[float]:
     """The exposure of every layer, as the Build.ini made from this template gives them."""
-    text = build_ini(tpl, "x", thickness, 0.0)
+    text = build_ini(tpl, "x", thickness, 0.0, mode)
     ini = _ini(text)
     out = []
     for k in range(1, int(ini.get("Parameters", "size")) + 1):
@@ -549,7 +608,7 @@ def write(job, cfg, path: str, name: str, progress=None, cancelled=None) -> str:
         zf.writestr(_zi("Preview.png", False), buf.getvalue())
         zf.writestr(_zi("Sprite.png", False), _sprite(preview if isinstance(preview, Image.Image) else
                                                       Image.new("RGB", (320, 320))))
-        zf.writestr(_zi("Build.ini", True), build_ini(tpl, name, thickness, job.volume_ml))
+        zf.writestr(_zi("Build.ini", True), build_ini(tpl, name, thickness, job.volume_ml, cfg["asiga_mode"]))
     if progress:
         progress(1.0)
     return path

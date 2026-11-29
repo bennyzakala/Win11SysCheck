@@ -113,6 +113,12 @@ SCHEMA: list[Setting] = [
                ("asiga", "Asiga build (ZIP - נשלח ישירות למדפסת Asiga)", "Asiga build (ZIP - sent straight to an Asiga printer)"))),
     S("asiga_model", "text", "", "printer", "sla", "דגם Asiga (כפי ש-Composer קורא לו)", "Asiga model (as Composer names it)"),
     S("asiga_material", "text", "", "printer", "sla", "חומר Asiga (ריק = הראשון שיש)", "Asiga material (empty = the first there is)"),
+    S("asiga_mode", "enum", "fast_sep", "printer", "sla", "מצב הדפסה של Asiga", "Asiga print mode",
+      options=(("fast_sep", "מהיר (FAST PRINT MODE + זיהוי הפרדה) - כמו Composer", "Fast (FAST PRINT MODE + Separation Detect) - as Composer"),
+               ("fast", "מהיר בלי זיהוי הפרדה", "Fast without Separation Detect"),
+               ("regular", "רגיל", "Regular")),
+      tip_he="כמו בחלון ההדפסה של Composer. סימון FAST PRINT MODE שם מדליק איתו גם Separation Detect. מהיר: תנועת המגש חלקה (תאוצה והאטה) ושכבות ראשונות קצרות בערך פי 2. זיהוי הפרדה: חיישן מזהה מתי השכבה התנתקה ומאט את ההפרדה.",
+      tip_en="As in Composer's print window, where ticking FAST PRINT MODE also turns on Separation Detect. Fast: smooth tray motion (acceleration, deceleration) and about half as long first layers. Separation Detect: a sensor sees when the layer has come off and the separation is slower."),
 
     # ---------------------------------------------------------------- quality
     S("layer_height", "float", 0.2, "quality", "fdm", "גובה שכבה", "Layer height", "mm", 0.04, 1.2, 0.02),
@@ -647,9 +653,13 @@ def raft_key_applies(key: str, cfg) -> bool:
     return True
 
 
+# set by the printer and resin chosen, never typed: kept out of the settings window
+INTERNAL_KEYS = {"asiga_model", "asiga_material"}
+
+
 def visible_settings(category: str, technology: str, show_advanced: bool) -> list[Setting]:
     return [s for s in SCHEMA if s.category == category and s.tech in (technology, "both")
-            and (show_advanced or not s.advanced)]
+            and (show_advanced or not s.advanced) and s.key not in INTERNAL_KEYS]
 
 
 # keys a model type keeps over a value set by hand for the whole plate (only one set on the part itself wins)

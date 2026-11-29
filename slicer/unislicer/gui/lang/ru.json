@@ -1578,5 +1578,10 @@
  "Asiga curing unit: every build sent to an Asiga printer is also sent to it (without the layer pictures), as Composer does - so it knows how to cure it (temperature, dose, vacuum from the material file). Address: its IP (e.g. 192.168.10.185).": "Устройство полимеризации Asiga: каждое задание, отправленное на принтер Asiga, отправляется и на него (без изображений слоёв), как это делает Composer, — так оно знает, как его полимеризовать (температура, доза, вакуум из файла материала). Адрес: его IP (например, 192.168.10.185).",
  "Also sent to the curing unit: {0}": "Также отправлено на устройство полимеризации: {0}",
  "Not sent to the curing unit {0}: {1}": "Не отправлено на устройство полимеризации {0}: {1}",
- "Asiga - curing unit (Flash)": "Asiga — устройство полимеризации (Flash)"
+ "Asiga - curing unit (Flash)": "Asiga — устройство полимеризации (Flash)",
+ "Asiga print mode": "Режим печати Asiga",
+ "As in Composer's print window, where ticking FAST PRINT MODE also turns on Separation Detect. Fast: smooth tray motion (acceleration, deceleration) and about half as long first layers. Separation Detect: a sensor sees when the layer has come off and the separation is slower.": "Как в окне печати Composer, где отметка FAST PRINT MODE включает и Separation Detect. Быстрый: плавное движение ванны (ускорение, замедление) и примерно вдвое более короткие первые слои. Separation Detect: датчик видит, когда слой отделился, а отделение медленнее.",
+ "Fast (FAST PRINT MODE + Separation Detect) - as Composer": "Быстрый (FAST PRINT MODE + Separation Detect) — как в Composer",
+ "Fast without Separation Detect": "Быстрый без Separation Detect",
+ "Regular": "Обычный"
 }

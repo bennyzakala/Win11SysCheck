@@ -1578,5 +1578,10 @@
  "Asiga curing unit: every build sent to an Asiga printer is also sent to it (without the layer pictures), as Composer does - so it knows how to cure it (temperature, dose, vacuum from the material file). Address: its IP (e.g. 192.168.10.185).": "جهاز المعالجة من Asiga: كل ملف طباعة يُرسل إلى طابعة Asiga يُرسل إليه أيضًا (بدون صور الطبقات) كما يفعل Composer - فيعرف كيف يعالجه (الحرارة والجرعة والتفريغ من ملف المادة). العنوان: عنوان IP الخاص به (مثل 192.168.10.185).",
  "Also sent to the curing unit: {0}": "أُرسل أيضًا إلى جهاز المعالجة: {0}",
  "Not sent to the curing unit {0}: {1}": "لم يُرسل إلى جهاز المعالجة {0}: {1}",
- "Asiga - curing unit (Flash)": "Asiga - جهاز المعالجة (Flash)"
+ "Asiga - curing unit (Flash)": "Asiga - جهاز المعالجة (Flash)",
+ "Asiga print mode": "وضع الطباعة في Asiga",
+ "As in Composer's print window, where ticking FAST PRINT MODE also turns on Separation Detect. Fast: smooth tray motion (acceleration, deceleration) and about half as long first layers. Separation Detect: a sensor sees when the layer has come off and the separation is slower.": "كما في نافذة الطباعة في Composer، حيث يؤدي تحديد FAST PRINT MODE إلى تشغيل Separation Detect أيضًا. السريع: حركة سلسة للحوض (تسارع وتباطؤ) وطبقات أولى أقصر بنحو النصف. Separation Detect: مستشعر يرى متى انفصلت الطبقة ويكون الفصل أبطأ.",
+ "Fast (FAST PRINT MODE + Separation Detect) - as Composer": "سريع (FAST PRINT MODE + Separation Detect) - كما في Composer",
+ "Fast without Separation Detect": "سريع بدون Separation Detect",
+ "Regular": "عادي"
 }

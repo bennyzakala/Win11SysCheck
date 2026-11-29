@@ -1663,7 +1663,8 @@ class SettingsPanel(QWidget):
             cfg = self.config()
             items = [x for x in visible_settings(cat[0], self.technology, True) if x.key != "technology"]
             if self.technology == "sla":
-                items = [x for x in items if applies_to_process(x, cfg["sla_process"])]
+                items = [x for x in items if applies_to_process(x, cfg["sla_process"])
+                         and (not x.key.startswith("asiga_") or cfg["sla_format"] == "asiga")]
             text = search.text().strip().lower()
             if text:
                 items = [x for x in items if text in label(x).lower() or text in x.key or text in x.en.lower()]
@@ -1781,7 +1782,8 @@ class SettingsPanel(QWidget):
                 items = [s for s in items if s.key in SIMPLE_KEYS[cat[0]]]
             items = [s for s in items if s.key != "technology"]
             if tech == "sla":
-                items = [s for s in items if applies_to_process(s, cfg["sla_process"])]
+                items = [s for s in items if applies_to_process(s, cfg["sla_process"])
+                         and (not s.key.startswith("asiga_") or cfg["sla_format"] == "asiga")]
             if self.filter_text:
                 items = [s for s in items if self.filter_text in label(s).lower() or self.filter_text in s.key
                          or self.filter_text in s.en.lower()]
