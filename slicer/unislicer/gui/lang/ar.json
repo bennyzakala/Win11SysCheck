@@ -1566,5 +1566,13 @@
  "Checking for islands after Auto-generate - slicing starts by itself as soon as it is done…": "جارٍ التحقق من الجزر بعد التوليد التلقائي — سيبدأ التقطيع تلقائيًا فور انتهائه…",
  "✓ {} supports added under islands while slicing": "✓ أضيفت {} دعامات تحت الجزر أثناء التقطيع",
  "thin pillars under the islands no support reaches": "أعمدة رفيعة تحت الجزر التي لا تصلها دعامة",
- "Closing holes in the model just opened - slicing starts as soon as it is done…": "إغلاق الثقوب في النموذج المفتوح — يبدأ التقطيع فور الانتهاء…"
+ "Closing holes in the model just opened - slicing starts as soon as it is done…": "إغلاق الثقوب في النموذج المفتوح — يبدأ التقطيع فور الانتهاء…",
+ "Copies to a shared network folder, a mapped drive or USB. Also for printers that only work with their maker's software or cloud (Formlabs, Anycubic, Phrozen) - save to the folder they read from.": "ينسخ إلى مجلد شبكة مشترك أو محرك أقراص معيّن أو USB. مناسب أيضًا للطابعات التي تعمل فقط مع برنامج الشركة المصنّعة أو سحابتها (Formlabs وAnycubic وPhrozen) - احفظ في المجلد الذي تقرأ منه.",
+ "{0} was added for Asiga {1} printers. Choose it in the printer settings under 'Asiga material' (empty = the first there is).": "تمت إضافة {0} لطابعات Asiga {1}. اختره في إعدادات الطابعة في حقل 'مادة Asiga' (فارغ = أول مادة متوفرة).",
+ "This is not an Asiga build (Build.ini / Material.ini missing).": "هذا ليس ملف طباعة Asiga (Build.ini / Material.ini غير موجود).",
+ "Asiga printer (Ultra, MAX, PRO 4K): UniSlicer writes the build itself and sends it to the printer's build queue, as Composer does (port 42512). Address: the printer's name (e.g. prodentix1) or its IP. The print is started on the printer's screen.": "طابعة Asiga (Ultra وMAX وPRO 4K): يُعدّ UniSlicer ملف الطباعة بنفسه ويرسله إلى قائمة انتظار الطابعة كما يفعل Composer (المنفذ 42512). العنوان: اسم الطابعة (مثل prodentix1) أو عنوان IP الخاص بها. تبدأ الطباعة من شاشة الطابعة.",
+ "Asiga build (ZIP - sent straight to an Asiga printer)": "ملف طباعة Asiga (ZIP - يُرسل مباشرة إلى طابعة Asiga)",
+ "Asiga model (as Composer names it)": "طراز Asiga (كما يسمّيه Composer)",
+ "Asiga material (empty = the first there is)": "مادة Asiga (فارغ = أول مادة متوفرة)",
+ "Asiga - the printer's build queue (Ultra, MAX, PRO 4K)": "Asiga - قائمة انتظار الطباعة في الطابعة (Ultra وMAX وPRO 4K)"
 }

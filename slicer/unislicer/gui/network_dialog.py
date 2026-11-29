@@ -17,6 +17,7 @@ KIND_LABEL = {
     "prusalink": ("Prusa - PrusaLink (SL1, SL1S, MK4, XL, Core One)", "Prusa - PrusaLink (SL1, SL1S, MK4, XL, Core One)"),
     "octoprint": ("OctoPrint", "OctoPrint"),
     "moonraker": ("Klipper / Moonraker (Mainsail, Fluidd, Creality K1, Neptune 4)", "Klipper / Moonraker (Mainsail, Fluidd, Creality K1, Neptune 4)"),
+    "asiga": ("Asiga - תור ההדפסות של המדפסת (Ultra, MAX, PRO 4K)", "Asiga - the printer's build queue (Ultra, MAX, PRO 4K)"),
     "folder": ("תיקייה ברשת / כונן משותף / USB", "Network folder / shared drive / USB"),
 }
 
@@ -220,7 +221,8 @@ class NetworkDialog(QDialog):
         self._store_form()
         prof = profiles.load("printers").get(self.current_printer) or {}
         kind = (info or {}).get("kind") or ("sdcp" if "elegoo" in self.current_printer else "prusalink"
-                                            if "prusa" in self.current_printer else "sdcp")
+                                            if "prusa" in self.current_printer else "asiga"
+                                            if "asiga" in self.current_printer else "sdcp")
         p = network.NetPrinter(name=(info or {}).get("name") or profiles.display_name(prof) or tr("net_new"),
                                kind=kind, host=(info or {}).get("host", ""),
                                mainboard_id=(info or {}).get("mainboard_id", ""),

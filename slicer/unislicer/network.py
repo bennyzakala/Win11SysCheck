@@ -8,9 +8,12 @@ Supported connections (standard library only, no extra packages):
 - ``prusalink`` Prusa SL1/SL1S, MK4/XL/Core One: ``PUT /api/v1/files/<storage>/<name>``, API key or digest login.
 - ``octoprint`` OctoPrint: ``POST /api/files/local`` with select/print.
 - ``moonraker`` Klipper / Moonraker (Mainsail, Fluidd, Creality K1, Neptune 4...): ``POST /server/files/upload``.
+- ``asiga``     Asiga printers (Ultra, MAX, PRO 4K...): the build ZIP UniSlicer writes (see asiga_build) is
+                uploaded as Composer does it, ``POST http://<printer>:42512/upload`` (multipart field ``file``);
+                it waits in the printer's build queue and is started on the printer.
 - ``folder``    a shared network folder, a mapped drive or a USB stick: the file is copied there.
 
-Printers whose makers only allow their own app or cloud (Formlabs, Asiga, Stratasys, Anycubic cloud...)
+Printers whose makers only allow their own app or cloud (Formlabs, Stratasys, Anycubic cloud...)
 are not reachable this way; for them use ``folder`` or export the file."""
 from __future__ import annotations
 
@@ -33,8 +36,9 @@ from typing import Callable
 from . import profiles
 
 FILE_NAME = "network_printers.json"
-KINDS = ("sdcp", "creality", "prusalink", "octoprint", "moonraker", "folder")
-DEFAULT_PORT = {"sdcp": 3030, "creality": 80, "prusalink": 80, "octoprint": 80, "moonraker": 7125, "folder": 0}
+KINDS = ("sdcp", "creality", "prusalink", "octoprint", "moonraker", "asiga", "folder")
+DEFAULT_PORT = {"sdcp": 3030, "creality": 80, "prusalink": 80, "octoprint": 80, "moonraker": 7125, "asiga": 42512,
+                "folder": 0}
 SDCP_UDP_PORT = 3000
 SDCP_CHUNK = 1024 * 1024
 
@@ -909,6 +913,32 @@ class _PrusaLink:
             _open(self.p, "PUT", f"/api/v1/job/{job['id']}/{action}", b"")
 
 
+class _Asiga:
+    """An Asiga printer's build queue (port 42512), as Composer 2.1.7 uses it: HEAD / to see it is there,
+    POST /upload with the build ZIP; the printer answers 'Received "<name>" as "<name>" (<bytes> bytes)'."""
+    def __init__(self, p):
+        self.p = p
+
+    def test(self):
+        _open(self.p, "HEAD", "/", timeout=6)
+        return f"Asiga build queue ({self.p.host})"
+
+    def upload(self, path, name, progress=None, cancelled=None, start=False):
+        if not name.lower().endswith(".zip"):
+            name += ".zip"
+        body, ctype = _multipart({}, "file", name, (path, 0, os.path.getsize(path)), progress, cancelled)
+        _, raw = _open(self.p, "POST", "/upload", body, {"Content-Type": ctype}, timeout=300)
+        text = raw.decode("utf-8", "replace")
+        if "Received" not in text:
+            raise NetworkError("the printer did not take the build: " + (text.strip()[:200] or "no answer"))
+
+    def status(self):
+        return {"state": "queue", "file": "", "percent": None}
+
+    def control(self, action):
+        raise NetworkError("not supported: an Asiga print is started, paused and stopped on the printer")
+
+
 class _Folder:
     def __init__(self, p):
         self.p = p
@@ -960,7 +990,7 @@ class _Folder:
 
 def client(p: NetPrinter):
     return {"sdcp": _Sdcp, "creality": _Creality, "octoprint": _OctoPrint, "moonraker": _Moonraker,
-            "prusalink": _PrusaLink, "folder": _Folder}[p.kind](p)
+            "prusalink": _PrusaLink, "asiga": _Asiga, "folder": _Folder}[p.kind](p)
 
 
 def test_connection(p: NetPrinter) -> str:
@@ -996,11 +1026,11 @@ def control(p: NetPrinter, action: str) -> None:
 
 
 def can_control(kind: str) -> bool:
-    return kind != "folder"
+    return kind not in ("folder", "asiga")
 
 
 def can_start(kind: str) -> bool:
-    return kind != "folder"
+    return kind not in ("folder", "asiga")           # an Asiga build waits in the printer's queue
 
 
 def explain(err: Exception, lang: str = "he") -> str:

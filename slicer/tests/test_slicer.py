@@ -12776,3 +12776,126 @@ def test_layer_slider_works_after_a_theme_switch_with_a_slice(tmp_path):
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300,
                        env=dict(os.environ, HOME=str(tmp_path / "home"), USERPROFILE=str(tmp_path / "home")), encoding="utf-8", errors="replace")
     assert r.returncode == 0 and "OK" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def test_asiga_build_ini_matches_composer_and_follows_the_layer_height():
+    """The Asiga build's Build.ini is the template's (a lab's Composer 2.1.7 build for an Ultra with DentaFORM
+    Beige) with the plate's own ranges: 335 layers of 0.05 mm give Composer's file back value for value
+    (its range End is the model's top, here the layers' top). At 0.1 mm the exposure follows the material's
+    curve as Composer computes it: (0.1 + 0.08 offset) -> 27.5 mJ/cm2 / 7 mW/cm2 / 0.92 = 4.27 s."""
+    import configparser
+    from unislicer import asiga_build as ab
+    tpl = ab.load_template("Ultra")
+    assert tpl["material"]["name"] == "Asiga DentaFORM Beige"
+    assert abs(ab.layer_energy(tpl["material"], 0.05) - 15.0) < 1e-9
+    assert abs(ab.burn_in_energy(tpl["material"]) - 150.0) < 1e-6
+    assert ab.xy_scale(tpl["material"]) == (1.0065, 1.0065)
+
+    def secs(text):
+        c = configparser.ConfigParser(strict=False, interpolation=None)
+        c.optionxform = str
+        c.read_string(text)
+        return {s: dict(c.items(s)) for s in c.sections()}
+    mine = secs(ab.build_ini(tpl, "20261129-1052", [0.05] * 335, 4.88))
+    with open(os.path.join(tpl["folder"], "Build.ini"), encoding="utf-8-sig") as fh:
+        ref = secs(fh.read())
+    diff = [(s, k) for s in set(mine) | set(ref) for k in set(mine.get(s, {})) | set(ref.get(s, {}))
+            if mine.get(s, {}).get(k) != ref.get(s, {}).get(k)]
+    assert diff == [("Parameters/2/Print Range", "End")], diff
+    times = ab.exposure_times(tpl, [0.05, 0.05] + [0.1] * 10)
+    assert times[:2] == [81.522, 81.522] and abs(times[2] - 4.27) < 0.005
+    assert ab.down_layers(tpl["material"], [0.05] * 5) == [0, 1, 2, 2, 2]
+    assert ab.height_ranges([0.05] * 4 + [0.1] * 3, 2) == [(0, 2, 0.05, True), (2, 4, 0.05, False), (4, 7, 0.1, False)]
+
+
+def test_asiga_build_zip_and_upload_to_the_printer_queue(tmp_path):
+    """The whole way to an Asiga printer without Composer: the build ZIP (layer pictures turned over both
+    ways, Asiga's signed Material.ini unchanged, Build.ini, BuildInfo, previews) and its upload to the
+    printer's queue as Composer sends it - POST /upload on port 42512, answered 'Received ...'."""
+    import http.server, io, threading, zipfile
+    import numpy as np
+    from PIL import Image
+    from unislicer import network, primitives, profiles, sla, asiga_build
+    cfg = profiles.build_config("asiga_ultra_50", None, None, {"support_enable": False})
+    assert cfg["sla_format"] == "asiga" and (cfg["resolution_x"], cfg["resolution_y"]) == (3840, 2160)
+    block = primitives.box(10, 6, 2).translated([5, 5, 0])            # near the plate's (0, 0) corner
+    job = sla.prepare([block], cfg)
+    path = str(tmp_path / "b.zip")
+    sla.export(job, cfg, path, "case-1")
+    with zipfile.ZipFile(path) as zf:
+        names = zf.namelist()
+        slices = [n for n in names if n.startswith("slice")]
+        assert len(slices) == job.layer_count and slices[0] == "slice001.png"
+        for n in ("Material.ini", "BuildInfo.json", "Preview.png", "Sprite.png", "Build.ini"):
+            assert n in names
+        tpl = asiga_build.load_template("Ultra")
+        assert zf.read("Material.ini") == tpl["material_raw"]               # Asiga's checksum stays valid
+        ini = zf.read("Build.ini").decode()
+        assert 'Name="case-1"' in ini and "Slice Count=2" in ini
+        pic = np.asarray(Image.open(io.BytesIO(zf.read("slice010.png"))))
+        assert pic.shape == (2160, 3840) and pic.dtype == np.uint8
+        ys, xs = np.nonzero(pic > 127)
+        # drawn turned over both ways (as Composer's own pictures of the same plate, compared pixel by pixel):
+        # the part near the plate's (0, 0) is at the picture's top right - bottom left in other formats
+        assert xs.min() > 3840 - 400 and ys.max() < 400
+        plain = np.asarray(sla.render_layer(job.layers[9], cfg.copy().update({"mirror_x": False, "mirror_y": False})))
+        pys, pxs = np.nonzero(plain > 127)
+        assert pxs.max() < 400 and pys.min() > 2160 - 400
+        # 10 mm x 1.0065 (the material's shrinkage) over 189.664 mm / 3840 px
+        assert abs((xs.max() - xs.min() + 1) - 10 * 1.0065 * 3840 / 189.664) < 3
+
+    got = {}
+
+    class Printer(http.server.BaseHTTPRequestHandler):
+        def do_HEAD(self):
+            self.send_response(200); self.send_header("Content-Length", "0"); self.end_headers()
+
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            got["path"], got["type"], got["body"] = self.path, self.headers["Content-Type"], body
+            reply = b'Received "x.zip" as "x.zip" (1 bytes)\n'
+            self.send_response(200); self.send_header("Content-Length", str(len(reply))); self.end_headers()
+            self.wfile.write(reply)
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.HTTPServer(("127.0.0.1", 0), Printer)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        p = network.NetPrinter(name="prodentix1", kind="asiga", host="127.0.0.1", port=srv.server_address[1])
+        assert "Asiga" in network.test_connection(p)
+        assert not network.can_start("asiga") and not network.can_control("asiga")
+        network.send(p, path, "case-1.zip")
+        assert got["path"] == "/upload" and got["type"].startswith("multipart/form-data")
+        assert b'name="file"; filename="case-1.zip"' in got["body"]
+        with open(path, "rb") as fh:
+            assert fh.read() in got["body"]
+    finally:
+        srv.shutdown()
+
+
+def test_asiga_build_downloaded_from_the_printer_becomes_a_template(tmp_path, monkeypatch):
+    """A build downloaded from the Asiga printer's web page (Build.ini + Material.ini inside) is kept as the
+    template for that printer model and material; it is listed before the bundled ones."""
+    import zipfile
+    from unislicer import asiga_build, profiles
+    monkeypatch.setattr(profiles, "USER_DIR", str(tmp_path))
+    src = os.path.join(asiga_build.TEMPLATE_DIR, "Ultra", "Asiga DentaFORM Beige")
+    with open(os.path.join(src, "Build.ini"), encoding="utf-8-sig") as fh:
+        build = fh.read().replace('Material="Asiga DentaFORM Beige"', 'Material="Lab Test Resin"')
+    with open(os.path.join(src, "Material.ini"), "rb") as fh:
+        material = fh.read().replace(b'Name="Asiga DentaFORM Beige"', b'Name="Lab Test Resin"')
+    z = tmp_path / "20261129-1052.zip"
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("slice001.png", b"")
+        zf.writestr("Build.ini", build)
+        zf.writestr("Material.ini", material)
+    assert asiga_build.import_build(str(z)) == ("Ultra", "Lab Test Resin")
+    found = asiga_build.templates("Ultra")
+    assert list(found)[:1] == ["Lab Test Resin"] and "Asiga DentaFORM Beige" in found
+    assert asiga_build.load_template("Ultra", "Lab Test Resin")["material"]["name"] == "Lab Test Resin"
+    bad = tmp_path / "other.zip"
+    with zipfile.ZipFile(bad, "w") as zf:
+        zf.writestr("a.txt", "x")
+    with pytest.raises(ValueError):
+        asiga_build.import_build(str(bad))

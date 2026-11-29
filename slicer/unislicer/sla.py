@@ -1940,6 +1940,9 @@ def _export_file(job: SlaJob, cfg: Config, path: str, job_name: str = "print",
 
     if fmt in ("slc", "cli", "3mf"):
         return _export_vector(job, cfg, path, fmt, progress, job_name)
+    if fmt == "asiga":
+        from . import asiga_build
+        return asiga_build.write(job, cfg, path, job_name, progress, cancelled)
     ranges = parallel.chunk_ranges(n, 8, parallel.workers() * 4)
     values = dict(cfg.values)
     if fmt in PRINT_FLIPPED:

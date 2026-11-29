@@ -109,7 +109,10 @@ SCHEMA: list[Setting] = [
                ("png_zip", "ZIP של תמונות PNG", "ZIP of PNG images"),
                ("slc", "SLC (קווי מתאר: Asiga Composer, SLA תעשייתי)", "SLC (contours: Asiga Composer, industrial SLA)"),
                ("cli", "CLI (קווי מתאר וקווי סריקה ללייזר)", "CLI (contours and hatches for laser SLA)"),
-               ("3mf", "3MF (GrabCAD Print / PreForm / תוכנת היצרן)", "3MF (GrabCAD Print / PreForm / vendor software)"))),
+               ("3mf", "3MF (GrabCAD Print / PreForm / תוכנת היצרן)", "3MF (GrabCAD Print / PreForm / vendor software)"),
+               ("asiga", "Asiga build (ZIP - נשלח ישירות למדפסת Asiga)", "Asiga build (ZIP - sent straight to an Asiga printer)"))),
+    S("asiga_model", "text", "", "printer", "sla", "דגם Asiga (כפי ש-Composer קורא לו)", "Asiga model (as Composer names it)"),
+    S("asiga_material", "text", "", "printer", "sla", "חומר Asiga (ריק = הראשון שיש)", "Asiga material (empty = the first there is)"),
 
     # ---------------------------------------------------------------- quality
     S("layer_height", "float", 0.2, "quality", "fdm", "גובה שכבה", "Layer height", "mm", 0.04, 1.2, 0.02),

@@ -287,12 +287,23 @@ class ProfileManager(QDialog):
     def _import(self):
         filters = "UniSlicer profiles (*.json)"
         if self.kind == "materials":
-            filters = ("UniSlicer / Asiga Composer / Phrozen DS Slicer (*.json *.ini *.xml);;UniSlicer profiles (*.json);;"
-                       "Asiga Composer (*.ini);;Phrozen DS Slicer (*.xml)")
+            filters = ("UniSlicer / Asiga Composer / Phrozen DS Slicer (*.json *.ini *.xml *.zip);;UniSlicer profiles (*.json);;"
+                       "Asiga Composer (*.ini);;Asiga build - downloaded from the printer (*.zip);;Phrozen DS Slicer (*.xml)")
         path, _ = QFileDialog.getOpenFileName(self, tr("pm_import"), "", filters)
         if not path:
             return
         from .. import asiga_import, phrozen_ds
+        if self.kind == "materials" and path.lower().endswith(".zip"):
+            # a build downloaded from an Asiga printer's web page: its Build.ini + Material.ini become the
+            # template UniSlicer writes that printer's builds with, for that material
+            from .. import asiga_build
+            try:
+                model, material = asiga_build.import_build(path)
+            except (ValueError, OSError, KeyError) as e:
+                QMessageBox.warning(self, tr("pm_import"), f"{tr('asiga_build_bad')}\n{e}")
+                return
+            QMessageBox.information(self, tr("pm_import"), tr("asiga_build_added").format(material, model))
+            return
         if self.kind == "materials" and asiga_import.is_build_file(path):
             QMessageBox.information(self, tr("pm_import"), tr("asiga_build_file"))
             return

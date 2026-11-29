@@ -785,19 +785,20 @@
  "asiga_ultra_50": {
   "name": "Asiga ULTRA 50",
   "vendor": "Asiga",
-  "note": "Asiga DLP, 385 nm. Asiga printers take builds from Asiga Composer only: export SLC here (contours incl. supports) and import it into Composer, or export 3MF/STL. Build sizes from Asiga's product pages; 50 µm pixel; pixel count derived from build size / pixel size.",
+  "note": "Asiga Ultra (DLP, 385 nm): 3840 x 2160 px over 189.664 x 106.707 mm, 130 mm Z - from the lab's Composer 2.1.7 build. UniSlicer writes the Asiga build itself (layer pictures + Build.ini from an Asiga template of the material) and sends it to the printer's queue over the network (port 42512), no Composer.",
   "values": {
    "technology": "sla",
    "sla_process": "dlp",
-   "bed_x": 189.0,
-   "bed_y": 106.0,
+   "bed_x": 189.664,
+   "bed_y": 106.707,
    "max_z": 130,
-   "resolution_x": 3780,
-   "resolution_y": 2120,
-   "sla_format": "slc",
+   "resolution_x": 3840,
+   "resolution_y": 2160,
+   "sla_format": "asiga",
    "sla_layer_height": 0.05,
-   "bottom_layers": 4,
-   "material_name": "Asiga material"
+   "bottom_layers": 2,
+   "material_name": "Asiga DentaFORM Beige",
+   "asiga_model": "Ultra"
   }
  },
  "formlabs_form3_plus": {
