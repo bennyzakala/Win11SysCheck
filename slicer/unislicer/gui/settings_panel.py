@@ -42,6 +42,8 @@ _RESIN_TYPE_WORDS = (("castable", ("castable", "wax", "cast ")), ("gingiva", ("g
 
 
 def resin_type(prof: dict) -> str:
+    if prof.get("resin_type") in RESIN_TYPES:          # set by its maker's own use (Asiga's names say nothing)
+        return prof["resin_type"]
     name = " " + str(prof.get("name") or "").lower() + " "
     for kind, words in _RESIN_TYPE_WORDS:
         if any(w in name for w in words):
@@ -62,6 +64,17 @@ def offered(printer_id: str, printers: dict | None = None) -> bool:
     printers = printers if printers is not None else profiles.load("printers")
     p = printers.get(printer_id)
     return p is not None and (FDM_ENABLED or profiles.technology_of(p) != "fdm")
+
+
+def current_printer(pid: str, printers: dict | None = None) -> str:
+    """The profile to use for ``pid``: one that was replaced (an estimate - the lab's two MAX 2 guesses, kept
+    for old projects) gives its successor, so the lab is not left on it."""
+    printers = printers if printers is not None else profiles.load("printers")
+    seen = set()
+    while pid in printers and printers[pid].get("replaced_by") in printers and pid not in seen:
+        seen.add(pid)
+        pid = printers[pid]["replaced_by"]
+    return pid
 
 
 def default_printer() -> str:
@@ -424,10 +437,13 @@ class SettingsPanel(QWidget):
 
     def __init__(self, printer: str, material: str | None, quality: str | None, overrides: dict, show_advanced: bool):
         super().__init__()
+        replaced = current_printer(printer) != printer
+        printer = current_printer(printer)
         self.printer_id = printer if offered(printer) else default_printer()
         self.material_id = material
         self.quality_id = quality
-        self.overrides = {k: v for k, v in (overrides or {}).items() if k in SCHEMA_BY_KEY}
+        self.overrides = {k: v for k, v in (overrides or {}).items()
+                          if k in SCHEMA_BY_KEY and not (replaced and k in PLATE_KEYS)}
         self.show_advanced = show_advanced
         self.filter_text = ""
         self._building = False
@@ -1176,7 +1192,8 @@ class SettingsPanel(QWidget):
             def linked(prof):
                 return self.printer_id in prof.get("printers", [])
             ordered = sorted(available.items(), key=lambda kv: (not linked(kv[1]), kv[1].get("vendor", "Generic") != "Generic",
-                                                                kv[1].get("vendor", ""), profiles.display_name(kv[1])))
+                                                                kv[1].get("vendor", ""), bool(kv[1].get("calculated")),
+                                                                profiles.display_name(kv[1])))   # checked ones first
             if kind == "qualities":            # by layer thickness, thickest first: 100, 50, 32, 25 µm
                 ordered = sorted(available.items(), key=lambda kv: -float((kv[1].get("values") or {}).get(
                     "sla_layer_height" if tech == "sla" else "layer_height", 0) or 0))
@@ -1205,15 +1222,16 @@ class SettingsPanel(QWidget):
                 if p.get("note"):
                     combo.setItemData(combo.count() - 1, p["note"], Qt.ToolTipRole)
             current = getattr(self, attr)
-            shown = {combo.itemData(i) for i in range(combo.count())} - {None}
+            shown_order = [combo.itemData(i) for i in range(combo.count()) if combo.itemData(i) is not None]
+            shown = set(shown_order)
             if current in available and current not in shown and shown:
                 # a resin made for other printers only (e.g. "Phrozen · Washable Dental Model" chosen on the XL,
                 # then the LS+): it is not in the list here, but it stayed in use behind it - with the generic
                 # values it has off its own printers (6 s exposure instead of 1 s). The same-named resin made for
                 # this printer is taken instead (Phrozen Dental · Washable Dental Model), else the first one for it
                 name = profiles.display_name(available[current])
-                same = [k for k in shown if linked(available[k]) and profiles.display_name(available[k]) == name]
-                firsts = [k for k in shown if linked(available[k])]
+                same = [k for k in shown_order if linked(available[k]) and profiles.display_name(available[k]) == name]
+                firsts = [k for k in shown_order if linked(available[k])]       # the list's first, not any
                 current = (same or firsts or [combo.itemData(0)])[0]
                 setattr(self, attr, current)
             if current not in available:
@@ -1461,12 +1479,14 @@ class SettingsPanel(QWidget):
     def load_state(self, state: dict):
         printers = profiles.load("printers")
         old_tech = self.technology
-        if offered(state.get("printer") or "", printers):
-            self.printer_id = state["printer"]
+        wanted = state.get("printer") or ""
+        replaced = current_printer(wanted, printers) != wanted
+        if offered(current_printer(wanted, printers), printers):
+            self.printer_id = current_printer(wanted, printers)
         self.material_id = state.get("material")
         self.quality_id = state.get("quality")
         self.overrides = {k: v for k, v in self.migrate_overrides(state.get("overrides"), state.get("settings_rev")).items()
-                          if k in SCHEMA_BY_KEY}
+                          if k in SCHEMA_BY_KEY and not (replaced and k in PLATE_KEYS)}   # the estimate's plate went with it
         self._fill_printers()
         self._fill_dependent()
         self.rebuild()

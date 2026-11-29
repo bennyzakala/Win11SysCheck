@@ -691,7 +691,8 @@
    "bottom_layers": 4,
    "material_name": "Asiga material"
   },
-  "hidden": true
+  "hidden": true,
+  "replaced_by": "asiga_max2_53"
  },
  "asiga_max2_50": {
   "name": "Asiga MAX 2 (50 µm)",
@@ -710,7 +711,8 @@
    "bottom_layers": 4,
    "material_name": "Asiga material"
   },
-  "hidden": true
+  "hidden": true,
+  "replaced_by": "asiga_max2_53"
  },
  "asiga_max2_53": {
   "name": "Asiga MAX 2 (53 µm)",

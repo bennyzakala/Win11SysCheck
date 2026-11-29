@@ -88,6 +88,19 @@ def _files_stamp() -> tuple:
 
 
 _ASIGA_CACHE: list = [None, {}]
+# what each Asiga material is for (Asiga's pages): its section in the resin list - the names (DentaFORM, DentaBASE,
+# DentaTRAY...) carry none of the words the list sorts by, so every one of them fell under "Other / engineering"
+ASIGA_RESIN_TYPES = {
+    "dentaform": "model", "dentamodel": "model", "dentastudy": "model",
+    "dentatooth": "crown", "dentaguide": "guide", "dentagum": "gingiva",
+    "dentabase": "denture", "dentatry": "denture", "dentaibt": "splint",
+    "dentacast": "castable", "supercast": "castable", "superwax": "castable",
+}
+
+
+def _asiga_resin_type(name: str) -> str:
+    low = name.lower().replace("asiga ", "")
+    return next((t for k, t in ASIGA_RESIN_TYPES.items() if low.startswith(k)), "other")
 
 
 def _asiga_materials() -> dict:
@@ -128,12 +141,13 @@ def _asiga_materials() -> dict:
                         "bottom_exposure_time": float(burn["Curing"].get("Exposure Time", 0) or 0),
                         "bottom_layers": int(float(burn["General"].get("Slice Count", 2) or 2)) if tpl["burn_in"] else 0}
                 slug = "".join(ch if ch.isalnum() else "_" for ch in f"{model}_{name}".lower())
-                entry = {"name": name, "vendor": "Asiga", "technology": "sla", "family": "dental",
+                short = name[6:] if name.startswith("Asiga ") else name     # shown after "Asiga ·": not twice
+                entry = {"name": name, "name_he": short, "name_en": short, "vendor": "Asiga", "technology": "sla",
+                         "family": "dental", "resin_type": _asiga_resin_type(name),
                          "processes": ["dlp"], "printers": list(pids), "printers_only": True, "values": vals}
                 if tpl.get("calculated"):
                     # worked out from Asiga's material file as Composer does it (checked on DentaFORM Beige),
                     # not yet against a Composer build of this material: said so in the list
-                    short = name[6:] if name.startswith("Asiga ") else name
                     entry.update({"name_he": f"{short} (מחושב)", "name_en": f"{short} (calculated)",
                                   "calculated": True,
                                   "note": "Worked out from Asiga's material file as Composer does (checked on "

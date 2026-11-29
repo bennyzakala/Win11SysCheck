@@ -13113,6 +13113,8 @@ def test_only_the_labs_max2_is_offered():
     assert not pr["asiga_max2_53"].get("hidden") and pr["asiga_max2_53"]["values"]["sla_format"] == "asiga"
     shown = [k for k, v in pr.items() if k.startswith("asiga_max2") and not v.get("hidden")]
     assert shown == ["asiga_max2_53"]
+    from unislicer.gui import printer_images as pi
+    assert (pi.photo_path("asiga_max2_53") or "").endswith("asiga_max2_53.png")       # its picture, not a drawn box
 
 
 def test_asiga_print_time_follows_the_mode_as_composer_estimates_it():
@@ -13126,3 +13128,47 @@ def test_asiga_print_time_follows_the_mode_as_composer_estimates_it():
     assert abs(t("asiga_ultra_50", ultra, 335, "fast_sep") - (48 * 60 + 54)) < 60
     assert abs(t("asiga_max2_53", "asigabuild_max_2_asiga_dentaform_beige", 421, "regular") - (2 * 3600 + 13 * 60 + 38)) < 60
     assert t("asiga_ultra_50", ultra, 400, "fast_sep") < t("asiga_ultra_50", ultra, 400, "fast") < t("asiga_ultra_50", ultra, 400, "regular")
+
+
+def test_asiga_resins_sorted_by_use_and_named_once():
+    """Asiga's names carry none of the words the resin list sorts by: every Asiga resin was under "Other /
+    engineering", and the checked one read "Asiga · Asiga DentaFORM Beige". Each is now in its section by
+    Asiga's own use, named once."""
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from unislicer import profiles
+    from unislicer.gui.settings_panel import resin_type
+    mats = profiles.load("materials")
+    for pid in ("asigabuild_ultra_asiga_dentaform_beige", "asigabuild_max_2_asiga_dentaform_beige"):
+        assert resin_type(mats[pid]) == "model" and profiles.display_name(mats[pid], "en") == "DentaFORM Beige"
+    expect = {"dentabase": "denture", "dentaguide": "guide", "dentagum": "gingiva", "dentatooth": "crown",
+              "dentacast_green": "castable", "supercast_x": "castable", "dentaform_grey": "model"}
+    for slug, kind in expect.items():
+        assert resin_type(mats[f"asigabuild_ultra_asiga_{slug}"]) == kind, slug
+
+
+def test_a_hidden_max2_estimate_moves_to_the_labs_max2(tmp_path):
+    """The lab was on "Asiga MAX 2 (50 µm)" (an estimate, generic resins, a 96 x 54 mm plate): hiding it left
+    it in place while chosen. A replaced profile now opens as the lab's MAX 2, with its Asiga resins and plate."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer.gui.settings_panel import SettingsPanel
+        for old in ("asiga_max2_50", "asiga_max2_62"):
+            p = SettingsPanel(old, "dlp385_generic", None, {"plate_width": 96.0, "plate_depth": 54.0}, False)
+            assert p.printer_id == "asiga_max2_53", p.printer_id
+            assert p.material_id == "asigabuild_max_2_asiga_dentaform_beige", p.material_id
+            assert abs(p.config()["bed_x"] - 101.83) < 1e-6 and "plate_width" not in p.overrides
+            q = SettingsPanel("phrozen_sonic_xl_4k_plus", None, None, {}, False)
+            q.load_state({"printer": old, "material": "dlp385_generic", "quality": None,
+                          "overrides": {"plate_width": 96.0, "plate_depth": 54.0}})
+            assert q.printer_id == "asiga_max2_53" and "plate_width" not in q.overrides
+        print("ok")
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
