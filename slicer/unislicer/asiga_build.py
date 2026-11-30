@@ -406,9 +406,9 @@ def height_ranges(thickness: list[float], burn_in: int) -> list[tuple[int, int, 
 #    Separation Detect: a detect window (Ultra 100 g / 0.5 s at 2.475 mm/s, over the material's speed; MAX 10 g /
 #    0.4 s); off, no window.
 #  - the exposure: fast counts the build tray's light loss and burns in at the printer's burn-in light (Ultra
-#    2 mW/cm2); regular counts neither (VoxelPrint A1-LT on the Ultra: 19.605 s / 2.019 s fast, 36.073 s /
-#    1.857 s regular; the same energies). One summary of DentaFORM regular on the Ultra showed the fast exposures
-#    - taken as stale (Composer's generic Ultra and VoxelPrint agree on regular); to be confirmed.
+#    2 mW/cm2); regular counts neither for VoxelPrint A1-LT on the Ultra (19.605 s / 2.019 s fast, 36.073 s /
+#    1.857 s regular; the same energies) but does for DentaFORM Beige (two regular summaries, both as fast) -
+#    see _mode_exposures.
 MODES = ("fast_sep", "fast", "regular")
 PRINTER_MECHANICS = {        # Composer's defaults (Ultra.ini, MAX.ini)
     "Ultra": {"Separation Velocity": 4.3, "Separation Deceleration": 0.0, "Approach Acceleration": 0.0,
@@ -437,6 +437,11 @@ def mode_mechanics(model: str, mat: dict, mode: str) -> dict:
     return out
 
 
+def material_version(raw: bytes) -> int:
+    m = re.search(rb"^\s*Version\s*=\s*(\d+)", raw.lstrip(b"\xef\xbb\xbf"), re.M)
+    return int(m.group(1)) if m else 0
+
+
 def template_mode(tpl: dict) -> str:
     """The mode the template's own build was made in, read from its mechanics."""
     m = tpl["normal"].get("Mechanics", {})
@@ -454,7 +459,11 @@ def _mode_exposures(tpl: dict, mode: str) -> tuple[float | None, float | None]:
     t0 = _num(normal["General"].get("Slice Thickness"), 0.05) or 0.05
     li_b_mat = _num(mat["Curing"].get("Burn-In Light Intensity"), 1.0) or 1.0
     li_b = max(li_b_mat, PRINTER_BURN_IN.get(tpl["printer_class"], {}).get("light", li_b_mat))
-    fast = mode in ("fast", "fast_sep")
+    # regular mode leaves out the tray loss and the printer's burn-in light - on the lab's Ultra for VoxelPrint
+    # (a version-5 material file), but not for DentaFORM Beige (version 7: twice the fast exposures in regular).
+    # Taken as: files of version 7 and on are exposed as in fast mode whatever the mode (to be confirmed with
+    # another version-7 and version-5 material's regular summary)
+    fast = mode in ("fast", "fast_sep") or material_version(tpl.get("material_raw") or b"") >= 7
     n = layer_energy(mat, t0) / li / (tray if fast else 1.0) if li > 0 else _num(normal["Curing"].get("Exposure Time"))
     b = None
     if tpl["burn_in"]:

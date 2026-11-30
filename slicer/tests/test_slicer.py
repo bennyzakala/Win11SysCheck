@@ -13041,10 +13041,10 @@ def test_asiga_print_modes_as_composer_summaries():
     for tpl, n in ((ultra, 335), (max2, 421)):
         own = secs(ab.build_ini(tpl, "x", [0.05] * n, 1.0))
         assert secs(ab.build_ini(tpl, "x", [0.05] * n, 1.0, ab.template_mode(tpl))) == own
-    # fast counts the Ultra's 92 % tray and burns in at 2 mW/cm2, regular neither (VoxelPrint's summaries); the
-    # MAX 2's tray passes all, so its exposures are the same in every mode
+    # fast counts the Ultra's 92 % tray and burns in at 2 mW/cm2; regular neither for VoxelPrint (a version-5
+    # file) but as fast for DentaFORM Beige (version 7, two summaries); the MAX 2's tray passes all
     want = {("Ultra", "fast_sep"): ("81.522", "2.329"), ("Ultra", "fast"): ("81.522", "2.329"),
-            ("Ultra", "regular"): ("150.0", "2.143")}
+            ("Ultra", "regular"): ("81.522", "2.329")}           # DentaFORM (version 7): as fast, twice seen
     for mode in ab.MODES:
         for tpl, model in ((ultra, "Ultra"), (max2, "Max 2")):
             got = secs(ab.build_ini(tpl, "x", [0.05] * 50, 1.0, mode))
