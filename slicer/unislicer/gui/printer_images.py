@@ -47,7 +47,20 @@ def _shipped_ids(pid: str, kind: str) -> list:
     m = re.match(r"^asiga(?:build_.+?)?_(asiga_.+)$", pid or "") if kind == "materials" else None
     if m:
         out.append(m.group(1))
+    if kind == "materials" and (pid or "").startswith("asigabuild_"):
+        # open-library materials for Asiga: the maker's bottle the program already has for the same resin
+        for key, photo in _ASIGA_OPEN_PHOTOS:
+            if key in pid:
+                out.append(photo)
+                break
     return out
+
+
+_ASIGA_OPEN_PHOTOS = (("rodin_titan", "phrozen_ds_pacdent_rodin_titan"),
+                      ("rodin_sculpture_2_0", "phrozen_ds_pacdent_rodin_sculpture_2_0"),
+                      ("denture_base_2_0", "phrozen_ds_pacdent_rodin_denture_base_2_0"),
+                      ("voxelprint_ceramic_a1_lt", "fgm_voxelprint_ceramic_lt"),
+                      ("voxelprint_ceramic_b1_ht", "fgm_voxelprint_ceramic_ht"))
 
 
 def photo_path(pid: str, kind: str = "printers") -> str | None:

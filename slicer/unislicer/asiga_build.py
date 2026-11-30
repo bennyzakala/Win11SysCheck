@@ -124,6 +124,12 @@ def computable(mat: dict) -> str:
         return "an exposure multiplier"
     if not mat["table"]:
         return "no curing curve at its light intensity"
+    top = mat["table"][-1][0]
+    burn = _num(c.get("Burn-In Exposure"), 0.3) or 0.3
+    if burn > top + 1e-9 or 0.05 + (_num(c.get("Offset"), 0.0) or 0.0) > top + 1e-9:
+        # past the curve's last row Composer's own extension is not known: a burn-in from the held last row
+        # would be far too short to hold to the plate (VoxelPrint: 0.67 mm against a curve ending at 0.4)
+        return "the burn-in / layer depth is beyond the curing curve"
     return ""
 
 
@@ -149,8 +155,13 @@ def burn_in_energy(mat: dict) -> float:
 
 
 def xy_scale(mat: dict) -> tuple[float, float]:
+    """The material's shrinkage scale: Asiga's own files write Scale=[x, y, z], the open-library ones (Pac-Dent,
+    FGM) XY Scale=1.005."""
     m = re.findall(r"[-+]?\d+(?:\.\d+)?", mat["Curing"].get("Scale", ""))
-    return (float(m[0]), float(m[1])) if len(m) >= 2 else (1.0, 1.0)
+    if len(m) >= 2:
+        return (float(m[0]), float(m[1]))
+    one = _num(mat["Curing"].get("XY Scale"))
+    return (one, one) if one else (1.0, 1.0)
 
 
 # ---------------------------------------------------------------- templates
@@ -614,7 +625,11 @@ def down_layers(mat: dict, thickness: list[float]) -> list[int]:
     than the layer (into the one below), so Composer leaves round(Offset / layer height) layers out under a
     surface facing down - 2 at 0.05 mm with DentaFORM's 0.08 mm (found against Composer's own pictures: the
     mismatch fell from 3.1 % to 1.7 %; 1 or 3 layers matched worse). The first layers on the plate keep all."""
-    off = _num(mat["Curing"].get("Offset"), 0.0) or 0.0
+    # a file's own Z Compensation says it (0: none - Rodin; 0.05: VoxelPrint); without one it is the Offset,
+    # as the material files note ("remove this value if Z Comp should be equal to the Offset") and Composer's
+    # summary of DentaFORM Beige shows (Z Compensation 0.080 = its Offset)
+    zc = _num(mat["Curing"].get("Z Compensation"))
+    off = zc if zc is not None else (_num(mat["Curing"].get("Offset"), 0.0) or 0.0)
     return [min(i, int(round(off / t))) if t > 0 else 0 for i, t in enumerate(thickness)]
 
 

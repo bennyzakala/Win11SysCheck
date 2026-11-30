@@ -91,11 +91,26 @@ _ASIGA_CACHE: list = [None, {}]
 # what each Asiga material is for (Asiga's pages): its section in the resin list - the names (DentaFORM, DentaBASE,
 # DentaTRAY...) carry none of the words the list sorts by, so every one of them fell under "Other / engineering"
 ASIGA_RESIN_TYPES = {
+    "rodin titan": "crown", "rodin sculpture": "crown", "pacdent denture": "denture", "rodin denture": "denture",
+    "voxelprint ceramic": "crown", "voxelprint temp": "crown", "voxelprint splint": "splint",
     "dentaform": "model", "dentamodel": "model", "dentastudy": "model",
     "dentatooth": "crown", "dentaguide": "guide", "dentagum": "gingiva",
     "dentabase": "denture", "dentatry": "denture", "dentaibt": "splint",
     "dentacast": "castable", "supercast": "castable", "superwax": "castable",
 }
+
+
+def _asiga_vendor(name: str) -> str:
+    low = name.lower()
+    return "Pacdent" if low.startswith(("rodin", "pacdent")) else "FGM" if low.startswith("voxelprint") else "Asiga"
+
+
+def _asiga_short(name: str) -> str:
+    """'Rodin Titan with Cure Settings_006' -> 'Rodin Titan'; 'Asiga DentaFORM Beige' -> 'DentaFORM Beige'."""
+    short = re.sub(r"(?i)\s+with cure settings", "", name)
+    short = re.sub(r"_\d{3}$", "", short).strip()
+    short = re.sub(r"(?i)^pacdent\s+", "Rodin ", short)
+    return short[6:] if short.startswith("Asiga ") else short
 
 
 def _asiga_resin_type(name: str) -> str:
@@ -141,8 +156,9 @@ def _asiga_materials() -> dict:
                         "bottom_exposure_time": float(burn["Curing"].get("Exposure Time", 0) or 0),
                         "bottom_layers": int(float(burn["General"].get("Slice Count", 2) or 2)) if tpl["burn_in"] else 0}
                 slug = "".join(ch if ch.isalnum() else "_" for ch in f"{model}_{name}".lower())
-                short = name[6:] if name.startswith("Asiga ") else name     # shown after "Asiga ·": not twice
-                entry = {"name": name, "name_he": short, "name_en": short, "vendor": "Asiga", "technology": "sla",
+                short = _asiga_short(name)                                   # shown after "Asiga ·": not twice
+                entry = {"name": name, "name_he": short, "name_en": short, "vendor": _asiga_vendor(name),
+                         "technology": "sla",
                          "family": "dental", "resin_type": _asiga_resin_type(name),
                          "processes": ["dlp"], "printers": list(pids), "printers_only": True, "values": vals}
                 if tpl.get("calculated"):

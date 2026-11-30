@@ -12993,7 +12993,7 @@ def test_asiga_materials_worked_out_from_their_files():
         c.read_string(text)
         return {s: dict(c.items(s)) for s in c.sections()}
     files = ab.material_files()
-    assert len(files) == 25
+    assert len(files) == 30                      # Asiga's 25 + the lab's 5 open-library files
     with open(files["Asiga DentaFORM Beige"], "rb") as fh:
         raw = fh.read()
     for model, n in (("Ultra", 335), ("Max 2", 421)):
@@ -13185,3 +13185,28 @@ def test_a_hidden_max2_estimate_moves_to_the_labs_max2(tmp_path):
     env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def test_asiga_open_library_materials_and_the_curve_limit():
+    """The lab's open-library Asiga files (Pac-Dent Rodin, FGM VoxelPrint): their XY Scale=1.005 is the
+    shrinkage (Asiga's own write Scale=[...]); their Z Compensation (0 for Rodin) holds down-facing surfaces back,
+    the Offset only when the file has none. A burn-in or layer depth past the curve's last row is not worked out
+    (Composer's extension of the curve is not known; the held last row gave VoxelPrint a 10 s burn-in), so
+    those materials wait for a Composer summary - DentaTRAY, SuperCAST S and Denture Base 2.0 among them."""
+    from unislicer import asiga_build as ab, profiles
+    files = ab.material_files()
+    titan = ab.load_template("Ultra", "Rodin Titan with Cure Settings_006")
+    assert ab.xy_scale(titan["material"]) == (1.005, 1.005)
+    assert ab.down_layers(titan["material"], [0.05] * 4) == [0, 0, 0, 0]
+    assert ab.down_layers(ab.load_template("Ultra")["material"], [0.05] * 4) == [0, 1, 2, 2]
+    ok = ab.calculated_materials("Ultra")
+    assert "Rodin Titan with Cure Settings_006" in ok and "Rodin Sculpture 2.0 with Cure Settings_004" in ok
+    for out in ("Voxelprint Ceramic A1-LT_003", "Voxelprint Ceramic B1-HT_003", "PacDent Denture Base 2.0_005",
+                "Asiga DentaTRAY", "Asiga SuperCAST S"):
+        assert out in files and out not in ok, out
+        m = ab.material_values(open(files[out], "rb").read().decode("utf-8-sig"), "Ultra")
+        assert "beyond the curing curve" in ab.computable(m)
+    mats = profiles.load("materials")
+    t = mats["asigabuild_ultra_rodin_titan_with_cure_settings_006"]
+    assert t["vendor"] == "Pacdent" and profiles.display_name(t, "en") == "Rodin Titan (calculated)"
+    assert "asigabuild_max_2_rodin_titan_with_cure_settings_006" in mats
