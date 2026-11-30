@@ -13001,7 +13001,7 @@ def test_asiga_materials_worked_out_from_their_files():
         real = ab.load_template(model)
         assert secs(ab.build_ini(calc, "x", [0.05] * n, 1.0)) == secs(ab.build_ini(real, "x", [0.05] * n, 1.0))
         ok = ab.calculated_materials(model)
-        assert len(ok) == 11 and "Asiga DentaGUIDE" in ok and "Asiga SuperCAST X" in ok
+        assert len(ok) == 16 and "Asiga DentaGUIDE" in ok          # 11 Asiga + 2 Rodin + Denture Base + 2 VoxelPrint and "Asiga SuperCAST X" in ok
         for left_out in ("Asiga DentaMODEL", "Asiga PlasGRAY v2", "Asiga SuperWAX v2", "Asiga DentaTRY"):
             assert left_out not in ok
     guide = ab.load_template("Ultra", "Asiga DentaGUIDE")
@@ -13041,13 +13041,25 @@ def test_asiga_print_modes_as_composer_summaries():
     for tpl, n in ((ultra, 335), (max2, 421)):
         own = secs(ab.build_ini(tpl, "x", [0.05] * n, 1.0))
         assert secs(ab.build_ini(tpl, "x", [0.05] * n, 1.0, ab.template_mode(tpl))) == own
-    for tpl, exp in ((ultra, ("81.522", "2.329")), (max2, ("150.0", "2.143"))):
-        for mode in ab.MODES:
+    # fast counts the Ultra's 92 % tray and burns in at 2 mW/cm2, regular neither (VoxelPrint's summaries); the
+    # MAX 2's tray passes all, so its exposures are the same in every mode
+    want = {("Ultra", "fast_sep"): ("81.522", "2.329"), ("Ultra", "fast"): ("81.522", "2.329"),
+            ("Ultra", "regular"): ("150.0", "2.143")}
+    for mode in ab.MODES:
+        for tpl, model in ((ultra, "Ultra"), (max2, "Max 2")):
             got = secs(ab.build_ini(tpl, "x", [0.05] * 50, 1.0, mode))
-            assert (got["Parameters/1/Curing"]["Exposure Time"], got["Parameters/2/Curing"]["Exposure Time"]) == exp
+            exp = want.get((model, mode), ("150.0", "2.143"))
+            assert (got["Parameters/1/Curing"]["Exposure Time"], got["Parameters/2/Curing"]["Exposure Time"]) == exp, (model, mode)
+    # on the Ultra, Separation Detect's 2.475 mm/s goes over a material's own speed; 2 burn-in layers always
+    vox = ab.load_template("Ultra", "Voxelprint Ceramic A1-LT_003")
+    v = secs(ab.build_ini(vox, "x", [0.05] * 240, 1.0, "fast_sep"))
+    assert v["Parameters/2/Mechanics"]["Separation Velocity"] == "2.475" and v["Parameters/1/General"]["Slice Count"] == "2"
+    assert secs(ab.build_ini(vox, "x", [0.05] * 240, 1.0, "fast"))["Parameters/2/Mechanics"]["Separation Velocity"] == "4.3"
+    r = secs(ab.build_ini(vox, "x", [0.05] * 240, 1.0, "regular"))
+    assert (r["Parameters/1/Curing"]["Exposure Time"], r["Parameters/2/Curing"]["Exposure Time"]) == ("36.073", "1.857")
     expect = {("Ultra", "regular"): ("4.3", "0.0", "0", "0.001"), ("Ultra", "fast"): ("4.3", "18.0", "0", "0.3"),
               ("Ultra", "fast_sep"): ("2.475", "18.0", "100", "0.3"), ("Max 2", "regular"): ("4.3", "0.0", "0", "0.001"),
-              ("Max 2", "fast"): ("4.3", "18.0", "10", "0.3"), ("Max 2", "fast_sep"): ("4.3", "18.0", "10", "0.3")}
+              ("Max 2", "fast"): ("4.3", "18.0", "0", "0.3"), ("Max 2", "fast_sep"): ("4.3", "18.0", "10", "0.3")}
     for (model, mode), want in expect.items():
         m = secs(ab.build_ini(ultra if model == "Ultra" else max2, "x", [0.05] * 50, 1.0, mode))["Parameters/2/Mechanics"]
         assert (m["Separation Velocity"], m["Separation Deceleration"], m["Separation Detect Window"],
@@ -13192,7 +13204,7 @@ def test_asiga_open_library_materials_and_the_curve_limit():
     shrinkage (Asiga's own write Scale=[...]); their Z Compensation (0 for Rodin) holds down-facing surfaces back,
     the Offset only when the file has none. A burn-in or layer depth past the curve's last row is not worked out
     (Composer's extension of the curve is not known; the held last row gave VoxelPrint a 10 s burn-in), so
-    those materials wait for a Composer summary - DentaTRAY, SuperCAST S and Denture Base 2.0 among them."""
+    those materials waited for a Composer summary: it showed the curve goes on along its last segment."""
     from unislicer import asiga_build as ab, profiles
     files = ab.material_files()
     titan = ab.load_template("Ultra", "Rodin Titan with Cure Settings_006")
@@ -13201,11 +13213,15 @@ def test_asiga_open_library_materials_and_the_curve_limit():
     assert ab.down_layers(ab.load_template("Ultra")["material"], [0.05] * 4) == [0, 1, 2, 2]
     ok = ab.calculated_materials("Ultra")
     assert "Rodin Titan with Cure Settings_006" in ok and "Rodin Sculpture 2.0 with Cure Settings_004" in ok
-    for out in ("Voxelprint Ceramic A1-LT_003", "Voxelprint Ceramic B1-HT_003", "PacDent Denture Base 2.0_005",
-                "Asiga DentaTRAY", "Asiga SuperCAST S"):
-        assert out in files and out not in ok, out
-        m = ab.material_values(open(files[out], "rb").read().decode("utf-8-sig"), "Ultra")
-        assert "beyond the curing curve" in ab.computable(m)
+    for name in ("Voxelprint Ceramic A1-LT_003", "Voxelprint Ceramic B1-HT_003", "PacDent Denture Base 2.0_005",
+                 "Asiga DentaTRAY", "Asiga SuperCAST S"):
+        assert name in ok, name                       # past the curve's end: on along its last segment
+    # Composer's own summaries of VoxelPrint Ceramic A1-LT on the MAX 2: burn-in 0.67 mm on a curve ending at
+    # 0.4 mm -> 36.073 s at 1 mW/cm2 (the last segment's line); 0.05 + 0.16 mm -> 1.857 s at 4.2 mW/cm2
+    vox = ab.load_template("Max 2", "Voxelprint Ceramic A1-LT_003")
+    assert abs(ab.burn_in_energy(vox["material"]) - 36.073) < 0.001
+    assert abs(float(vox["normal"]["Curing"]["Exposure Time"]) - 1.857) < 0.001
+    assert ab.down_layers(vox["material"], [0.05] * 3) == [0, 1, 1]          # its Z Compensation 0.05
     mats = profiles.load("materials")
     t = mats["asigabuild_ultra_rodin_titan_with_cure_settings_006"]
     assert t["vendor"] == "Pacdent" and profiles.display_name(t, "en") == "Rodin Titan (calculated)"

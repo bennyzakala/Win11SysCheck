@@ -124,27 +124,27 @@ def computable(mat: dict) -> str:
         return "an exposure multiplier"
     if not mat["table"]:
         return "no curing curve at its light intensity"
-    top = mat["table"][-1][0]
-    burn = _num(c.get("Burn-In Exposure"), 0.3) or 0.3
-    if burn > top + 1e-9 or 0.05 + (_num(c.get("Offset"), 0.0) or 0.0) > top + 1e-9:
-        # past the curve's last row Composer's own extension is not known: a burn-in from the held last row
-        # would be far too short to hold to the plate (VoxelPrint: 0.67 mm against a curve ending at 0.4)
-        return "the burn-in / layer depth is beyond the curing curve"
     return ""
 
 
 def energy(mat: dict, depth: float) -> float:
-    """mJ/cm2 to cure ``depth`` mm, along the material's curve (linear between its rows, ends held)."""
+    """mJ/cm2 to cure ``depth`` mm, along the material's curve: linear between its rows and, past either end,
+    on along the end segment's line - as Composer does: VoxelPrint Ceramic A1-LT's 0.67 mm burn-in on its curve
+    ending at 0.4 mm (0.29 -> 11.2, 0.40 -> 18.4) is 36.073 mJ/cm2, Composer's 36.073 s at 1 mW/cm2 on the MAX 2."""
     t = mat["table"]
     if not t:
         raise ValueError("the material has no curing table for this printer")
-    if depth <= t[0][0]:
+    if len(t) == 1:
         return t[0][1]
-    for (h0, e0), (h1, e1) in zip(t, t[1:]):
-        if h0 <= depth <= h1:
-            return e0 + (e1 - e0) * (depth - h0) / (h1 - h0)
-    return t[-1][1]
-
+    if depth <= t[0][0]:
+        (h0, e0), (h1, e1) = t[0], t[1]
+    elif depth >= t[-1][0]:
+        (h0, e0), (h1, e1) = t[-2], t[-1]
+    else:
+        (h0, e0), (h1, e1) = next(((a, b) for a, b in zip(t, t[1:]) if a[0] <= depth <= b[0]))
+    if h1 == h0:
+        return e1
+    return max(1e-6, e0 + (e1 - e0) * (depth - h0) / (h1 - h0))
 
 def layer_energy(mat: dict, layer: float) -> float:
     return energy(mat, layer + _num(mat["Curing"].get("Offset"), 0.0))
@@ -314,7 +314,8 @@ def computed_template(model: str, material_raw: bytes) -> dict:
         sec["Curing"]["Light Intensity"] = repr(float(light))
         sec["Curing"]["Exposure Time"] = _f(energy_mj / light / tray)
         sec["General"]["Slice Thickness"] = "0.05"
-    burn["General"]["Slice Count"] = str(int(_num(c.get("Burn-In Layers"), 1) or 1))
+    burn["General"]["Slice Count"] = str(PRINTER_BURN_IN.get(cls, {}).get("layers")
+                                         or int(_num(c.get("Burn-In Layers"), 1) or 1))   # the Ultra: always 2
     for sec, prefix in ((burn, "Burn-In"), (normal, "Normal")):
         for what in ("After Exposure", "After Separation", "After Approach"):
             v = d.get(f"{prefix} Wait Time ({what})")
@@ -397,30 +398,43 @@ def height_ranges(thickness: list[float], burn_in: int) -> list[tuple[int, int, 
     return out
 
 
-# Composer's three print modes (its print window: FAST PRINT MODE, which ticks Separation Detect with it).
-# Read from Composer's build summaries of one DentaFORM Beige plate on the lab's own printers (bennyrave,
-# prodentix1 = Ultra, prodentix2 = MAX 2) in each mode: only the tray's motion changes - the exposures and light
-# are the same in every mode. A material's own value for the printer class (the MAX's 4.3 mm/s) stays its own.
+# Composer's three print modes (its print window: FAST PRINT MODE, which ticks Separation Detect with it), as
+# Composer's printer files define them (SPS.ini / Ultra.ini, sent by the lab) and its build summaries on the lab's
+# prodentix1 (Ultra) and prodentix2 (MAX 2) show:
+#  - the tray motion: the printer's defaults, then the material's own values for the printer class, then the
+#    mode's presets - Fast Print Mode: approach ramps and separation deceleration 18 mm/s2, tare every 0.3 mm;
+#    Separation Detect: a detect window (Ultra 100 g / 0.5 s at 2.475 mm/s, over the material's speed; MAX 10 g /
+#    0.4 s); off, no window.
+#  - the exposure: fast counts the build tray's light loss and burns in at the printer's burn-in light (Ultra
+#    2 mW/cm2); regular counts neither (VoxelPrint A1-LT on the Ultra: 19.605 s / 2.019 s fast, 36.073 s /
+#    1.857 s regular; the same energies). One summary of DentaFORM regular on the Ultra showed the fast exposures
+#    - taken as stale (Composer's generic Ultra and VoxelPrint agree on regular); to be confirmed.
 MODES = ("fast_sep", "fast", "regular")
-_FAST = {"Separation Deceleration": 18.0, "Approach Acceleration": 18.0, "Approach Deceleration": 18.0,
-         "Tare Interval": 0.3}
-_REGULAR = {"Separation Deceleration": 0.0, "Approach Acceleration": 0.0, "Approach Deceleration": 0.0,
-            "Tare Interval": 0.001, "Separation Detect Window": 0, "Separation Detect Window Time": 0.0}
-MODE_MECHANICS = {
-    "Ultra": {
-        "regular": dict(_REGULAR, **{"Separation Velocity": 4.3}),
-        "fast": dict(_FAST, **{"Separation Velocity": 4.3, "Separation Detect Window": 0,
-                               "Separation Detect Window Time": 0.0}),
-        "fast_sep": dict(_FAST, **{"Separation Velocity": 2.475, "Separation Detect Window": 100,
-                                   "Separation Detect Window Time": 0.5}),
-    },
-    # the MAX 2: a 10 g / 0.4 s detect window in both fast modes (Composer's summaries of the two are the same)
-    "Max 2": {
-        "regular": dict(_REGULAR),
-        "fast": dict(_FAST, **{"Separation Detect Window": 10, "Separation Detect Window Time": 0.4}),
-        "fast_sep": dict(_FAST, **{"Separation Detect Window": 10, "Separation Detect Window Time": 0.4}),
-    },
+PRINTER_MECHANICS = {        # Composer's defaults (Ultra.ini, MAX.ini)
+    "Ultra": {"Separation Velocity": 4.3, "Separation Deceleration": 0.0, "Approach Acceleration": 0.0,
+              "Approach Deceleration": 0.0, "Tare Interval": 0.001},
+    "Max 2": {"Separation Velocity": 2.475, "Separation Deceleration": 0.0, "Approach Acceleration": 0.0,
+              "Approach Deceleration": 0.0, "Tare Interval": 0.001},
 }
+FAST_PRESET = {"Separation Deceleration": 18.0, "Approach Acceleration": 18.0, "Approach Deceleration": 18.0,
+               "Tare Interval": 0.3}
+DETECT_PRESET = {"Ultra": {"Separation Velocity": 2.475, "Separation Detect Window": 100,
+                           "Separation Detect Window Time": 0.5},
+                 "Max 2": {"Separation Detect Window": 10, "Separation Detect Window Time": 0.4}}
+NO_DETECT = {"Separation Detect Window": 0, "Separation Detect Window Time": 0.0}
+PRINTER_BURN_IN = {"Ultra": {"layers": 2, "light": 2.0}}     # Ultra.ini, its tray: over the material's
+
+
+def mode_mechanics(model: str, mat: dict, mode: str) -> dict:
+    """The motion values a mode sets, printer default <- material <- mode preset."""
+    own = {k.lower(): v for k, v in (mat.get("Mechanics") or {}).items()}
+    out = {}
+    for key, default in PRINTER_MECHANICS.get(model, PRINTER_MECHANICS["Ultra"]).items():
+        out[key] = _num(own.get(key.lower()), default)
+    if mode in ("fast", "fast_sep"):
+        out.update(FAST_PRESET)
+    out.update(DETECT_PRESET.get(model, DETECT_PRESET["Max 2"]) if mode == "fast_sep" else NO_DETECT)
+    return out
 
 
 def template_mode(tpl: dict) -> str:
@@ -432,12 +446,21 @@ def template_mode(tpl: dict) -> str:
 
 
 def _mode_exposures(tpl: dict, mode: str) -> tuple[float | None, float | None]:
-    """(burn-in, normal) exposure of the template's layer height: the same in every mode on the lab's printers
-    (a summary from a generic 'Ultra (50)' on another computer had shown regular differently - not the case on
-    prodentix1 / prodentix2)."""
-    n0 = _num(tpl["normal"]["Curing"].get("Exposure Time"))
-    b0 = _num(tpl["burn_in"]["Curing"].get("Exposure Time")) if tpl["burn_in"] else None
-    return b0, n0
+    """(burn-in, normal) exposure at the template's layer height in ``mode``, from the material's curve."""
+    mat = tpl["material"]
+    normal = tpl["normal"]
+    tray = (_num(normal["Curing"].get("Build Tray Transmittance"), 100.0) or 100.0) / 100.0
+    li = _num(normal["Curing"].get("Light Intensity"), 0.0) or 0.0
+    t0 = _num(normal["General"].get("Slice Thickness"), 0.05) or 0.05
+    li_b_mat = _num(mat["Curing"].get("Burn-In Light Intensity"), 1.0) or 1.0
+    li_b = max(li_b_mat, PRINTER_BURN_IN.get(tpl["printer_class"], {}).get("light", li_b_mat))
+    fast = mode in ("fast", "fast_sep")
+    n = layer_energy(mat, t0) / li / (tray if fast else 1.0) if li > 0 else _num(normal["Curing"].get("Exposure Time"))
+    b = None
+    if tpl["burn_in"]:
+        e = burn_in_energy(mat)
+        b = e / (li_b * tray) if fast else e / li_b_mat
+    return b, n
 
 
 def build_ini(tpl: dict, name: str, thickness: list[float], volume_ml: float, mode: str | None = None) -> str:
@@ -447,7 +470,7 @@ def build_ini(tpl: dict, name: str, thickness: list[float], volume_ml: float, mo
     mat = tpl["material"]
     mode = mode if mode in MODES else template_mode(tpl)
     burn_exp, normal_exp = _mode_exposures(tpl, mode)
-    own_velocity = "Separation Velocity" in mat.get("Mechanics", {})
+    motion = mode_mechanics(tpl["printer_class"], mat, mode)
     burn = 0
     if tpl["burn_in"]:                             # as many first layers as Composer gave them
         burn = int(_num(tpl["burn_in"]["General"].get("Slice Count"),
@@ -476,10 +499,9 @@ def build_ini(tpl: dict, name: str, thickness: list[float], volume_ml: float, mo
             scale = layer_energy(mat, t) / layer_energy(mat, t0) if abs(t0 - t) > 1e-9 else 1.0
             cur["Exposure Time"] = _f(normal_exp * scale)
         mech = sec.get("Mechanics", {})
-        table = MODE_MECHANICS.get(tpl["printer_class"], MODE_MECHANICS["Ultra"])
-        for key, val in table[mode].items():
+        for key, val in motion.items():
             have = _canon(mech, key)
-            if have is None or (key == "Separation Velocity" and own_velocity):
+            if have is None:
                 continue
             like = mech[have]
             mech[have] = str(int(val)) if "." not in like and float(val) == int(val) else repr(float(val))
