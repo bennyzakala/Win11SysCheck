@@ -12590,6 +12590,9 @@ def test_auto_generate_turns_island_pillars_on_for_an_island_no_support_reaches(
         import numpy as np
         sla.island_check = lambda meshes, cfg, kw: (1, np.array([[0.0, 0.0, 9.0]]))   # one island
         w.support_all_islands = lambda job=None, undo=True, points=None: 0       # no support reaches it
+        if w.settings.config()["sla_island_pillars"]:      # (on Windows it once started on: say so, start from off)
+            import sys; print("island pillars started on", file=sys.stderr)
+            w.settings.set_value("sla_island_pillars", False); app.processEvents()
         assert not w.settings.config()["sla_island_pillars"]
         w._auto_islands(0, 2)
         t0 = time.time()
@@ -12626,6 +12629,9 @@ def test_islands_left_after_a_slice_are_fixed_without_pressing_fix(tmp_path):
             return cond()
         w = MainWindow(); w.resize(1400, 900); w.show(); app.processEvents()
         w.settings.select_printer("phrozen_sonic_cs_plus"); app.processEvents()
+        if w.settings.config()["sla_island_pillars"]:      # pillars on would hold the island before Fix
+            import sys; print("island pillars started on", file=sys.stderr)
+            w.settings.set_value("sla_island_pillars", False); app.processEvents()
         # a base and, beside it, a cube floating 4 mm up: an island once its supports are taken away
         base = primitives.box(10, 10, 3)
         cube = primitives.box(6, 6, 6); cube = Mesh(cube.vertices + [16, 2, 4], cube.faces)
