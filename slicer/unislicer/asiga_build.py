@@ -386,19 +386,28 @@ def height_ranges(thickness: list[float], burn_in: int) -> list[tuple[int, int, 
 
 
 # Composer's three print modes (its print window: FAST PRINT MODE, which ticks Separation Detect with it).
-# Read from Composer's build summaries of one DentaFORM Beige plate on the Ultra in each mode; only these
-# values differ. A material's own separation velocity for the printer's class (the MAX's 4.3) stays its own.
+# Read from Composer's build summaries of one DentaFORM Beige plate on the lab's own printers (bennyrave,
+# prodentix1 = Ultra, prodentix2 = MAX 2) in each mode: only the tray's motion changes - the exposures and light
+# are the same in every mode. A material's own value for the printer class (the MAX's 4.3 mm/s) stays its own.
 MODES = ("fast_sep", "fast", "regular")
+_FAST = {"Separation Deceleration": 18.0, "Approach Acceleration": 18.0, "Approach Deceleration": 18.0,
+         "Tare Interval": 0.3}
+_REGULAR = {"Separation Deceleration": 0.0, "Approach Acceleration": 0.0, "Approach Deceleration": 0.0,
+            "Tare Interval": 0.001, "Separation Detect Window": 0, "Separation Detect Window Time": 0.0}
 MODE_MECHANICS = {
-    "regular": {"Separation Velocity": 4.3, "Separation Deceleration": 0.0, "Separation Detect Window": 0,
-                "Separation Detect Window Time": 0.0, "Approach Acceleration": 0.0, "Approach Deceleration": 0.0,
-                "Tare Interval": 0.001},
-    "fast": {"Separation Velocity": 4.3, "Separation Deceleration": 18.0, "Separation Detect Window": 0,
-             "Separation Detect Window Time": 0.0, "Approach Acceleration": 18.0, "Approach Deceleration": 18.0,
-             "Tare Interval": 0.3},
-    "fast_sep": {"Separation Velocity": 2.475, "Separation Deceleration": 18.0, "Separation Detect Window": 100,
-                 "Separation Detect Window Time": 0.5, "Approach Acceleration": 18.0, "Approach Deceleration": 18.0,
-                 "Tare Interval": 0.3},
+    "Ultra": {
+        "regular": dict(_REGULAR, **{"Separation Velocity": 4.3}),
+        "fast": dict(_FAST, **{"Separation Velocity": 4.3, "Separation Detect Window": 0,
+                               "Separation Detect Window Time": 0.0}),
+        "fast_sep": dict(_FAST, **{"Separation Velocity": 2.475, "Separation Detect Window": 100,
+                                   "Separation Detect Window Time": 0.5}),
+    },
+    # the MAX 2: a 10 g / 0.4 s detect window in both fast modes (Composer's summaries of the two are the same)
+    "Max 2": {
+        "regular": dict(_REGULAR),
+        "fast": dict(_FAST, **{"Separation Detect Window": 10, "Separation Detect Window Time": 0.4}),
+        "fast_sep": dict(_FAST, **{"Separation Detect Window": 10, "Separation Detect Window Time": 0.4}),
+    },
 }
 
 
@@ -411,24 +420,12 @@ def template_mode(tpl: dict) -> str:
 
 
 def _mode_exposures(tpl: dict, mode: str) -> tuple[float | None, float | None]:
-    """(burn-in, normal) exposure of the template's layer height in ``mode``. Fast mode counts the build
-    tray's light loss and burns in at the printer's burn-in light; regular counts neither (the summaries:
-    81.522 s / 2.717 s fast, 150 s / 2.500 s regular on the Ultra's 92 % tray - the same energies)."""
-    mat = tpl["material"]
-    tray = (_num(tpl["normal"]["Curing"].get("Build Tray Transmittance"), 100.0) or 100.0) / 100.0
-    li_b_mat = _num(mat["Curing"].get("Burn-In Light Intensity"), 1.0) or 1.0
+    """(burn-in, normal) exposure of the template's layer height: the same in every mode on the lab's printers
+    (a summary from a generic 'Ultra (50)' on another computer had shown regular differently - not the case on
+    prodentix1 / prodentix2)."""
     n0 = _num(tpl["normal"]["Curing"].get("Exposure Time"))
     b0 = _num(tpl["burn_in"]["Curing"].get("Exposure Time")) if tpl["burn_in"] else None
-    li_b = _num(tpl["burn_in"]["Curing"].get("Light Intensity"), 1.0) if tpl["burn_in"] else 1.0
-    if template_mode(tpl) == "regular":         # to fast first
-        n_fast = n0 / tray if n0 is not None else None
-        b_fast = b0 * li_b_mat / (li_b * tray) if b0 is not None else None
-    else:
-        n_fast, b_fast = n0, b0
-    if mode == "regular":
-        return (b_fast * li_b * tray / li_b_mat if b_fast is not None else None,
-                n_fast * tray if n_fast is not None else None)
-    return b_fast, n_fast
+    return b0, n0
 
 
 def build_ini(tpl: dict, name: str, thickness: list[float], volume_ml: float, mode: str | None = None) -> str:
@@ -467,7 +464,8 @@ def build_ini(tpl: dict, name: str, thickness: list[float], volume_ml: float, mo
             scale = layer_energy(mat, t) / layer_energy(mat, t0) if abs(t0 - t) > 1e-9 else 1.0
             cur["Exposure Time"] = _f(normal_exp * scale)
         mech = sec.get("Mechanics", {})
-        for key, val in MODE_MECHANICS[mode].items():
+        table = MODE_MECHANICS.get(tpl["printer_class"], MODE_MECHANICS["Ultra"])
+        for key, val in table[mode].items():
             have = _canon(mech, key)
             if have is None or (key == "Separation Velocity" and own_velocity):
                 continue

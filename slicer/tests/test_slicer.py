@@ -13023,10 +13023,11 @@ def test_asiga_materials_worked_out_from_their_files():
 
 
 def test_asiga_print_modes_as_composer_summaries():
-    """Composer's three print modes, read from its build summaries of one DentaFORM Beige plate on the Ultra:
-    regular 150 s / 2.5 s, fast 81.522 s / 2.717 s (same energies: fast counts the tray's 92 % and burns in at
-    2 mW/cm2), fast + Separation Detect also 2.475 mm/s and a 100 g / 0.5 s detect window. The template's own
-    mode gives its build back; the lab prints fast (FAST PRINT MODE ticks Separation Detect too): the default."""
+    """Composer's three print modes, from its build summaries of one DentaFORM Beige plate on the lab's own
+    printers (bennyrave; prodentix1 = Ultra, prodentix2 = MAX 2): only the tray's motion changes - the same
+    exposures and light in every mode. Ultra: fast + Separation Detect 2.475 mm/s with a 100 g / 0.5 s window,
+    fast 4.3 mm/s, smooth motion (18 mm/s2, tare 0.3) in both; regular no ramps, tare 0.001. MAX 2: its own
+    4.3 mm/s throughout and a 10 g / 0.4 s window in both fast modes. Every value matched (33 per summary)."""
     import configparser
     from unislicer import asiga_build as ab, profiles
 
@@ -13040,19 +13041,18 @@ def test_asiga_print_modes_as_composer_summaries():
     for tpl, n in ((ultra, 335), (max2, 421)):
         own = secs(ab.build_ini(tpl, "x", [0.05] * n, 1.0))
         assert secs(ab.build_ini(tpl, "x", [0.05] * n, 1.0, ab.template_mode(tpl))) == own
-    got = {m: secs(ab.build_ini(ultra, "x", [0.05] * 50, 1.0, m)) for m in ab.MODES}
-    r, f, fs = got["regular"], got["fast"], got["fast_sep"]
-    assert (r["Parameters/1/Curing"]["Exposure Time"], f["Parameters/1/Curing"]["Exposure Time"]) == ("150.0", "81.522")
-    assert abs(float(r["Parameters/2/Curing"]["Exposure Time"]) / float(f["Parameters/2/Curing"]["Exposure Time"]) - 0.92) < 0.002
-    for mode, vel, dec, win, tare in (("regular", "4.3", "0.0", "0", "0.001"), ("fast", "4.3", "18.0", "0", "0.3"),
-                                      ("fast_sep", "2.475", "18.0", "100", "0.3")):
-        m = got[mode]["Parameters/2/Mechanics"]
+    for tpl, exp in ((ultra, ("81.522", "2.329")), (max2, ("150.0", "2.143"))):
+        for mode in ab.MODES:
+            got = secs(ab.build_ini(tpl, "x", [0.05] * 50, 1.0, mode))
+            assert (got["Parameters/1/Curing"]["Exposure Time"], got["Parameters/2/Curing"]["Exposure Time"]) == exp
+    expect = {("Ultra", "regular"): ("4.3", "0.0", "0", "0.001"), ("Ultra", "fast"): ("4.3", "18.0", "0", "0.3"),
+              ("Ultra", "fast_sep"): ("2.475", "18.0", "100", "0.3"), ("Max 2", "regular"): ("4.3", "0.0", "0", "0.001"),
+              ("Max 2", "fast"): ("4.3", "18.0", "10", "0.3"), ("Max 2", "fast_sep"): ("4.3", "18.0", "10", "0.3")}
+    for (model, mode), want in expect.items():
+        m = secs(ab.build_ini(ultra if model == "Ultra" else max2, "x", [0.05] * 50, 1.0, mode))["Parameters/2/Mechanics"]
         assert (m["Separation Velocity"], m["Separation Deceleration"], m["Separation Detect Window"],
-                m["Tare Interval"]) == (vel, dec, win, tare), mode
-    # the MAX keeps DentaFORM's own MAX separation velocity in every mode
-    assert secs(ab.build_ini(max2, "x", [0.05] * 50, 1.0, "fast_sep"))["Parameters/2/Mechanics"]["Separation Velocity"] == "4.3"
+                m["Tare Interval"]) == want, (model, mode)
     assert profiles.build_config("asiga_ultra_50", None, None, {})["asiga_mode"] == "fast_sep"
-
 
 def test_asiga_print_mode_is_offered_on_asiga_printers_only(tmp_path):
     """The print mode (fast + Separation Detect, fast, regular) is an Asiga setting: shown on the Asiga
