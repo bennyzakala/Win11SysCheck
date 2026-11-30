@@ -193,6 +193,222 @@ def _min_part_points(mesh: Mesh, cfg: Config) -> int:
     return int(max(DIE_MIN_POINTS, min(DIE_MAX_POINTS, round(span / DIE_POINT_SPAN))))
 
 
+# Crowns and bridges (Supports > Model type "Crown / bridge"): the lab's own hand-placed pattern (a 4-unit bridge
+# 23-26 supported by hand, 2026-11-30) - every tooth of the bridge held as a unit of its own: a ring of points
+# about 1-2 mm in from that tooth's edge (cusps, marginal ridges, the contact with the next tooth), a point every
+# ~1.4 mm along it, and a few points inside, ~2.6 mm apart. A grid by area had put 34 points on the molar and 7 in
+# one line on the canine; by hand each tooth gets about the same (16 / 13 / 12 / 13).
+CROWN_CELL = 0.25          # mm: the underside is mapped on this grid
+CROWN_RING = (1.0, 2.0)    # mm in from the tooth's edge: the ring
+CROWN_RING_STEP = 0.7      # x the support spacing: points along the ring (2.0 mm spacing: 1.4 mm)
+CROWN_INNER_STEP = 1.3     # x the support spacing: points inside the ring (2.6 mm)
+CROWN_STEEP = -0.25        # a surface steeper than this (normal z) is a wall, not something to stand on
+CROWN_PERSIST = 0.4        # mm: a tooth is a bulge of the outline at least this much wider than its neck
+CROWN_LOW_BAND = 0.3     # mm over a tooth's lowest point: where it starts, held as closely as its ring
+CROWN_MINIMA_NEAR = 1.0  # mm: a cusp tip starting in mid-air further than this from the pattern gets its own point
+
+
+def _is_crown(cfg: Config) -> bool:
+    return cfg.get("sla_model_type") == "cb" and bool(cfg.get("sla_support_overhangs", True)) \
+        and not (0.0 < float(cfg.get("sla_support_base", 0.0) or 0.0) < 100.0)
+
+
+def _underside_map(mesh: Mesh, g: float):
+    """The part seen from below on a ``g`` grid: for every cell the lowest surface's height and its normal's z
+    (inf where nothing is), and the grid's origin."""
+    tris = np.asarray(mesh.triangles, dtype=np.float64)
+    n = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
+    n /= np.linalg.norm(n, axis=1)[:, None] + 1e-12
+    lo = tris.reshape(-1, 3).min(axis=0)
+    hi = tris.reshape(-1, 3).max(axis=0)
+    shape = (int((hi[0] - lo[0]) / g) + 2, int((hi[1] - lo[1]) / g) + 2)
+    edge = np.max(np.linalg.norm(tris - np.roll(tris, 1, axis=1), axis=2), axis=1)
+    steps = np.clip(np.ceil(edge / (0.7 * g)).astype(int), 1, 80)
+    spots, owner = [], []
+    for k in np.unique(steps):
+        idx = np.flatnonzero(steps == k)
+        i, j = np.meshgrid(np.arange(k + 1), np.arange(k + 1), indexing="ij")
+        keep = (i + j) <= k
+        a, b = i[keep] / k, j[keep] / k
+        w = np.stack([1 - a - b, a, b], axis=1)
+        for c0 in range(0, len(idx), max(1, 400000 // len(w))):
+            part = idx[c0:c0 + max(1, 400000 // len(w))]
+            spots.append(np.einsum("kw,fwc->fkc", w, tris[part]).reshape(-1, 3))
+            owner.append(np.repeat(part, len(w)))
+    spots, owner = np.vstack(spots), np.concatenate(owner)
+    ix = np.clip(((spots[:, 0] - lo[0]) / g).astype(np.int64), 0, shape[0] - 1)
+    iy = np.clip(((spots[:, 1] - lo[1]) / g).astype(np.int64), 0, shape[1] - 1)
+    cell = ix * shape[1] + iy
+    order = np.lexsort((spots[:, 2], cell))
+    cell, first = cell[order], np.ones(len(order), dtype=bool)
+    first[1:] = cell[1:] != cell[:-1]
+    pick = order[first]
+    z = np.full(shape, np.inf)
+    nz = np.zeros(shape)
+    z.flat[cell[first]] = spots[pick, 2]
+    nz.flat[cell[first]] = n[owner[pick], 2]
+    return z, nz, lo[:2], g
+
+
+def _erode(m: np.ndarray) -> np.ndarray:
+    o = m.copy()
+    o[1:] &= m[:-1]
+    o[:-1] &= m[1:]
+    o[:, 1:] &= m[:, :-1]
+    o[:, :-1] &= m[:, 1:]
+    return o
+
+
+def _close(m: np.ndarray) -> np.ndarray:
+    """Fill one-cell gaps of the map (a sparse spot can miss a cell)."""
+    d = m.copy()
+    d[1:] |= m[:-1]
+    d[:-1] |= m[1:]
+    d[:, 1:] |= m[:, :-1]
+    d[:, :-1] |= m[:, 1:]
+    return _erode(d) | m
+
+
+def _label(m: np.ndarray) -> tuple[np.ndarray, int]:
+    """Connected regions of a mask (4-neighbour): a label per cell (-1 outside) and their count."""
+    from collections import deque
+    lab = -np.ones(m.shape, dtype=np.int64)
+    n = 0
+    w, h = m.shape
+    for s in zip(*np.nonzero(m)):
+        if lab[s] >= 0:
+            continue
+        lab[s] = n
+        q = deque([s])
+        while q:
+            i, j = q.popleft()
+            for a, b in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)):
+                if 0 <= a < w and 0 <= b < h and m[a, b] and lab[a, b] < 0:
+                    lab[a, b] = n
+                    q.append((a, b))
+        n += 1
+    return lab, n
+
+
+def _teeth(fp: np.ndarray, g: float) -> tuple[np.ndarray, int]:
+    """Split a bridge's outline seen from below into its teeth: each tooth is a bulge of the outline, the
+    contacts between them its narrow necks. Eroded step by step, the outline falls apart into one core per
+    tooth; the step that leaves the most cores still at least CROWN_PERSIST wider than the neck wins, and every
+    cell then goes to the nearest core (inside the outline). A single crown is one tooth."""
+    from collections import deque
+    depth = np.zeros(fp.shape, dtype=np.int64)
+    cur, k = fp.copy(), 0
+    while cur.any():
+        depth[cur] = k
+        cur = _erode(cur)
+        k += 1
+    best = (0, None, [])
+    persist = max(1, int(round(CROWN_PERSIST / g)))
+    for k in range(max(1, int(1.0 / g)), int(depth.max()) + 1):
+        lab, n = _label(depth >= k)
+        if n <= len(best[2]):
+            continue
+        top = np.full(n, -1)
+        np.maximum.at(top, lab[lab >= 0], depth[lab >= 0])
+        keep = [i for i in range(n) if top[i] >= k + persist]
+        if len(keep) > len(best[2]):
+            best = (k, lab, keep)
+    teeth = -np.ones(fp.shape, dtype=np.int64)
+    if best[1] is None:
+        teeth[fp] = 0
+        return teeth, int(fp.any())
+    for t, i in enumerate(best[2]):
+        teeth[best[1] == i] = t
+    q = deque(zip(*np.nonzero(teeth >= 0)))
+    w, h = fp.shape
+    while q:
+        i, j = q.popleft()
+        for a, b in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)):
+            if 0 <= a < w and 0 <= b < h and fp[a, b] and teeth[a, b] < 0:
+                teeth[a, b] = teeth[i, j]
+                q.append((a, b))
+    return teeth, len(best[2])
+
+
+def _edge_distance(m: np.ndarray, g: float) -> np.ndarray:
+    """For every cell of mask ``m``: how far (mm) it is from the mask's edge."""
+    out = np.zeros(m.shape)
+    inner = np.argwhere(m)
+    if not len(inner):
+        return out
+    pad = np.pad(m, 1)
+    edge = np.argwhere(pad & ~_erode(pad)) - 1      # the mask's own rim cells: half a cell from the edge
+    for c0 in range(0, len(inner), 2000):
+        c = inner[c0:c0 + 2000]
+        d = np.sqrt(((c[:, None, :] - edge[None, :, :]) ** 2).sum(-1)).min(axis=1)
+        out[c[:, 0], c[:, 1]] = (d + 0.5) * g
+    return out
+
+
+def _crown_points(mesh: Mesh, cfg: Config, spacing: float, report: dict | None = None) -> np.ndarray:
+    """The crown / bridge pattern above: per tooth a ring of points in from its edge, then a few inside."""
+    g = CROWN_CELL
+    z, nz, origin, g = _underside_map(mesh, g)
+    fp = _close(np.isfinite(z))
+    z = np.where(np.isfinite(z), z, np.inf)
+    teeth, count = _teeth(fp, g)
+    ring_step, inner_step = CROWN_RING_STEP * spacing, CROWN_INNER_STEP * spacing
+    avoid_fit = bool(cfg["sla_avoid_fit"])
+    fit_cache: dict = {}
+    out = []
+    for t in range(count):
+        m = teeth == t
+        dist = _edge_distance(m, g)
+        stand = m & np.isfinite(z) & (nz < CROWN_STEEP)
+        if not stand.any():
+            continue
+        inset = min(CROWN_RING[0], 0.4 * float(dist[stand].max()))   # a 1 mm incisal strip keeps its points
+        cells = np.argwhere(stand & (dist >= inset))
+        xy = cells * g + origin + g / 2
+        zz = z[cells[:, 0], cells[:, 1]]
+        ring = dist[cells[:, 0], cells[:, 1]] <= CROWN_RING[1]
+        got: list = []
+        d = np.full(len(cells), np.inf)
+        alive = np.ones(len(cells), dtype=bool)
+
+        def take(k: int) -> bool:
+            p = np.array([xy[k, 0], xy[k, 1], zz[k]])
+            if avoid_fit:
+                key = (int(cells[k, 0]) // 4, int(cells[k, 1]) // 4)
+                if key not in fit_cache:
+                    fit_cache[key] = bool(fitting_surface(mesh, p[None, :])[0])
+                if fit_cache[key]:
+                    near = np.hypot(xy[:, 0] - p[0], xy[:, 1] - p[1]) < 4 * g
+                    alive[near & (np.abs(zz - p[2]) < 0.5)] = False   # a crown's inside: none here
+                    return False
+            got.append(p)
+            d[:] = np.minimum(d, np.hypot(xy[:, 0] - p[0], xy[:, 1] - p[1]))
+            return True
+
+        # what the tooth stands on first (a bridge on its incisal edges: a 1 mm strip) is held as closely as the
+        # ring - an edge with a point only here and there printed crooked
+        low = zz <= float(zz.min()) + CROWN_LOW_BAND
+        for mask, step in ((low, ring_step), (ring, ring_step), (np.ones(len(cells), dtype=bool), inner_step)):
+            while True:
+                score = np.where(mask & alive, d, -1.0)
+                if not got:
+                    score = np.where(mask & alive, -zz, -np.inf)       # the tooth's lowest point first
+                    if not np.isfinite(score).any():
+                        break
+                    k = int(np.argmax(score))
+                else:
+                    k = int(np.argmax(score))
+                    if score[k] <= step:
+                        break
+                take(k)
+                if len(got) > 400:
+                    break
+        out += got
+    if report is not None:
+        report["teeth"] = count
+    return np.array(out, dtype=np.float64).reshape(-1, 3)
+
+
 def auto_support_points(mesh: Mesh, cfg: Config, report: dict | None = None) -> np.ndarray:
     """Contact points (N, 3) on the underside of ``mesh`` that need support. A part that gets fewer than its
     minimum at the set spacing (a small die at 5.5 mm stood on one) gets its grid tightened, step by step,
@@ -200,6 +416,10 @@ def auto_support_points(mesh: Mesh, cfg: Config, report: dict | None = None) -> 
     bigger it is."""
     spacing = effective_spacing(cfg)
     need = _min_part_points(mesh, cfg)
+    if _is_crown(cfg):
+        pts = _crown_points(mesh, cfg, spacing, report)
+        if len(pts) >= need:
+            return _crown_finish(mesh, cfg, pts, report, spacing, need)
     pts = _support_points_at(mesh, cfg, spacing, report)
     while 0 < len(pts) < need and spacing > MIN_GRID_SPACING:
         spacing = max(MIN_GRID_SPACING, spacing * 0.7)
@@ -241,6 +461,31 @@ def auto_support_points(mesh: Mesh, cfg: Config, report: dict | None = None) -> 
         report["spacing_used"] = spacing
         report["min_points"] = need
         report["marked"] = marked
+    return pts
+
+
+def _crown_finish(mesh: Mesh, cfg: Config, pts: np.ndarray, report: dict | None, spacing: float,
+                  need: int) -> np.ndarray:
+    """The crown pattern's points plus every spot where the part starts in mid-air (a cusp tip the pattern
+    passed by), and - with a support zone - the points above it handed back to be marked, as for any part."""
+    if cfg["sla_support_minima"]:
+        extra = _island_minima(mesh, caster_for(mesh), cfg, pts, near=CROWN_MINIMA_NEAR)
+        if len(extra) and cfg["sla_avoid_fit"]:
+            extra = extra[~fitting_surface(mesh, extra)]
+        if report is not None:
+            report["minima_added"] = int(len(extra))
+        if len(extra):
+            pts = np.vstack([pts, extra])
+    marked = np.zeros((0, 3))
+    zone = float(cfg.get("sla_support_zone", 0.0) or 0.0)
+    if zone > 0 and len(pts):
+        high = pts[:, 2] - float(mesh.bounds[0][2]) > zone + 1e-6
+        marked, pts = pts[high], pts[~high]
+    if report is not None:
+        report["spacing_used"] = spacing
+        report["min_points"] = need
+        report["marked"] = marked
+        report["pattern"] = "crown"
     return pts
 
 

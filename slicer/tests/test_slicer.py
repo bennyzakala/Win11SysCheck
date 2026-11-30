@@ -7592,15 +7592,17 @@ def test_no_supports_on_the_fitting_surface():
     outer, inner = primitives.box(12, 12, 9), primitives.box(9, 9, 6).translated([1.5, 1.5, 1.5])
     shell = Mesh(np.vstack([outer.vertices, inner.vertices]),
                  np.vstack([outer.faces, inner.faces[:, ::-1] + len(outer.vertices)])).translated([60, 40, 5])
-    cfg = profiles.build_config("phrozen_sonic_ls_plus", None, None, {"support_enable": True}).update(
-        {"sla_model_type": "cb"})
-    plain = sla_supports.auto_support_points(shell, cfg.copy().update({"sla_avoid_fit": False}))
-    report = {}
-    kept = sla_supports.auto_support_points(shell, cfg, report)
-    inside = plain[plain[:, 2] > 5.5]                       # the hollow's ceiling, 7.5 mm up
-    assert len(inside) and report["fit_dropped"] >= len(inside)
-    assert not np.any(kept[:, 2] > 5.5)                      # none inside
-    assert np.sum(kept[:, 2] < 5.1) >= 9                     # the outside underside is still held
+    for kind in ("guide", "cb"):
+        cfg = profiles.build_config("phrozen_sonic_ls_plus", None, None, {"support_enable": True}).update(
+            {"sla_model_type": kind})
+        report = {}
+        kept = sla_supports.auto_support_points(shell, cfg, report)
+        if kind == "guide":                                  # the grid: it finds the hollow's ceiling and drops it
+            plain = sla_supports.auto_support_points(shell, cfg.copy().update({"sla_avoid_fit": False}))
+            inside = plain[plain[:, 2] > 5.5]                # the hollow's ceiling, 7.5 mm up
+            assert len(inside) and report["fit_dropped"] >= len(inside)
+        assert not np.any(kept[:, 2] > 5.5), kind            # none inside (C/B: its pattern stands on the underside)
+        assert np.sum(kept[:, 2] < 5.1) >= 9, kind           # the outside underside is still held
 
 
 def test_mouse_controls_like_chitubox():
@@ -13226,3 +13228,34 @@ def test_asiga_open_library_materials_and_the_curve_limit():
     t = mats["asigabuild_ultra_rodin_titan_with_cure_settings_006"]
     assert t["vendor"] == "Pacdent" and profiles.display_name(t, "en") == "Rodin Titan (calculated)"
     assert "asigabuild_max_2_rodin_titan_with_cure_settings_006" in mats
+
+
+def test_crown_and_bridge_supports_follow_the_labs_pattern():
+    """The lab placed a 4-unit bridge's supports by hand (2026-11-30): every tooth held as a unit of its own, a
+    ring of points 1-2 mm in from that tooth's edge (also along the contact with the next tooth) and a few inside
+    - about the same per tooth (16 / 13 / 12 / 13), where a grid by area had put 34 on the molar and 7 in a line
+    on the canine. Crowns and bridges now get that pattern; other model types keep the grid."""
+    from unislicer import reference, sla_supports
+    from unislicer.settings import MODEL_TYPE_PRESETS, Config
+    crown = reference._shell(primitives.sphere(5, 24, 48), primitives.sphere(4, 24, 48))
+    bridge = Mesh.merge([crown.translated([k * 8.5, 0, 0]) for k in range(3)])
+    bridge = bridge.translated([0, 0, -float(bridge.bounds[0][2])])
+    cfg = Config().update({"support_enable": True, "sla_model_type": "cb", **MODEL_TYPE_PRESETS["cb"]})
+    rep: dict = {}
+    pts = sla_supports.auto_support_points(bridge, cfg, rep)
+    assert rep.get("pattern") == "crown" and rep["teeth"] == 3, rep
+    per = [int(((pts[:, 0] > k * 8.5 - 4.25) & (pts[:, 0] <= k * 8.5 + 4.25)).sum()) for k in range(3)]
+    assert min(per) >= 6 and max(per) <= 2 * min(per), per          # about the same on every tooth
+    # a ring at each tooth's edge: points both near a tooth's outer side and near its contact with the next
+    mid = pts[(pts[:, 0] > 8.5 - 4.25) & (pts[:, 0] <= 8.5 + 4.25)]
+    assert (np.abs(mid[:, 0] - 8.5) > 2.0).sum() >= 2 and (np.abs(mid[:, 1]) > 2.5).sum() >= 2
+    # none closer together than the pattern allows (the minima aside), and the whole underside within reach
+    tris = bridge.triangles
+    n = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
+    down = tris.mean(axis=1)[(n[:, 2] / np.linalg.norm(n, axis=1)) < -0.7]
+    reach = np.min(np.hypot(down[:, None, 0] - pts[None, :, 0], down[:, None, 1] - pts[None, :, 1]), axis=1)
+    assert reach.max() < 2.0 * 1.3 + 0.3, reach.max()
+    # the same part as a model keeps the grid (no crown pattern)
+    rep2: dict = {}
+    sla_supports.auto_support_points(bridge, Config().update({"support_enable": True, "sla_model_type": "model"}), rep2)
+    assert rep2.get("pattern") is None
