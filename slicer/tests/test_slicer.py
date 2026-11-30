@@ -13128,6 +13128,19 @@ def test_asiga_print_time_follows_the_mode_as_composer_estimates_it():
     assert abs(t("asiga_ultra_50", ultra, 335, "fast_sep") - (48 * 60 + 54)) < 60
     assert abs(t("asiga_max2_53", "asigabuild_max_2_asiga_dentaform_beige", 421, "regular") - (2 * 3600 + 13 * 60 + 38)) < 60
     assert t("asiga_ultra_50", ultra, 400, "fast_sep") < t("asiga_ultra_50", ultra, 400, "fast") < t("asiga_ultra_50", ultra, 400, "regular")
+    # Composer's own formula (Base.ini / SPS.ini [Build Estimation]) with its default 3.5 s compensation gives
+    # its estimate for the generic "Ultra (50)": 496 layers at 150 s / 2.5 s exposures, regular, 2:21:35
+    from unislicer.asiga_build import _range_time
+    tpl = ab.load_template("Ultra")
+    burn = {s: dict(v) for s, v in tpl["burn_in"].items()}
+    norm = {s: dict(v) for s, v in tpl["normal"].items()}
+    for sec, exp in ((burn, "150.0"), (norm, "2.5")):
+        sec["Curing"]["Exposure Time"] = exp
+        sec["Mechanics"].update({"Separation Velocity": "4.3", "Separation Deceleration": "0.0",
+                                 "Separation Detect Window": "0", "Separation Detect Window Time": "0.0",
+                                 "Approach Acceleration": "0.0", "Approach Deceleration": "0.0", "Tare Interval": "0.001"})
+    generic = _range_time(burn, 2, 3.5) + _range_time(norm, 494, 3.5)
+    assert abs(generic - (2 * 3600 + 21 * 60 + 35)) < 5
 
 
 def test_asiga_resins_sorted_by_use_and_named_once():

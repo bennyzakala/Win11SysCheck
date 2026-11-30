@@ -26,6 +26,7 @@ import getpass
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import socket
@@ -484,41 +485,83 @@ def build_ini(tpl: dict, name: str, thickness: list[float], volume_ml: float, mo
     return text
 
 
-# Seconds a layer takes on the printer besides its exposure and waits (separation, approach, taring), per model
-# and mode - worked back from Composer's own build-time estimates:
-#   Ultra, fast + Separation Detect: 335 layers 48 min 54 s (5.8 s) - Ultra, regular: 496 layers 2 h 21 min 35 s
-#   (13.9 s) - MAX 2, regular: 421 layers 2 h 13 min 38 s (16.1 s). The other pairs are estimated with the
-#   Ultra's ratio between the modes ("fast" without Separation Detect: halfway, not yet seen) until Composer's
-#   times for them are in.
-MOTION_S = {"Ultra": {"fast_sep": 5.8, "regular": 13.9},
-            "Max 2": {"regular": 16.1}}
+# Print time as Composer estimates it: its own [Build Estimation] (Composer's printer files Base.ini + SPS.ini,
+# sent by the lab): per layer the exposure, the waits, the separation and approach moves (speed with its
+# acceleration / deceleration ramps; Separation Detect cuts the separation to 4 mm, adds its window time and,
+# with a hard stop, no deceleration), a layer-time compensation; plus the pressure tares (every Tare Interval
+# mm: 0.5 s and moves to 2 mm). The compensation is 3.5 s by default - Composer gave 2:21:35 for a 496-layer
+# Ultra plate on the generic "Ultra (50)", this gives 2:21:34 - but the lab's connected printers report their
+# own: worked back from Composer's estimates on them, 1.86 s on prodentix1 (Ultra, 335 layers 48:54) and 8.03 s
+# on prodentix2 (MAX 2, 421 layers 2:13:38). To be confirmed with more of their estimates / real print times.
+LAYER_TIME_COMPENSATION = {"Ultra": 1.86, "Max 2": 8.03}
+_INF = float("inf")
 
 
-def motion_per_layer(model: str, mode: str) -> float:
-    known = MOTION_S.get(model, {})
-    ultra = MOTION_S["Ultra"]
-    ratio = ultra["fast_sep"] / ultra["regular"]
-    if mode in known:
-        return known[mode]
-    regular = known.get("regular") or (known["fast_sep"] / ratio if "fast_sep" in known else ultra["regular"])
-    fast_sep = known.get("fast_sep") or regular * ratio
-    return fast_sep if mode == "fast_sep" else (regular + fast_sep) / 2 if mode == "fast" else regular
+def _range_time(sec: dict, n: int, compensation: float) -> float:
+    g, c, m, d = sec["General"], sec["Curing"], sec["Mechanics"], sec["Delays"]
+
+    def num(dct, k, default):
+        v = dct.get(k)
+        if v is None:
+            return default
+        low = str(v).strip().lower()
+        if low in ("true", "false"):
+            return 1.0 if low == "true" else 0.0
+        return _num(v, default)
+    t = num(g, "Slice Thickness", 0.05) or 0.05
+    dist = num(m, "Separation Distance", 0.0)
+    wait_sep = num(d, "Wait Time (After Separation)", 0.0)
+    hard_stop = False
+    detect = num(m, "Separation Detect Window Time", 0.0) * (num(m, "Separation Detect Window", 0.0) > 0)
+    if detect > 0:
+        dist = min(dist, 4.0)
+        wait_sep += detect
+        hard_stop = bool(num(m, "Separation Detect Hard Stop", 0.0))
+
+    def move(distance, prefix):
+        if distance <= 0:
+            return 0.0
+        speed = num(m, f"{prefix} Velocity", 0.0)
+        accel = num(m, f"{prefix} Acceleration", _INF)
+        decel = _INF if (prefix == "Separation" and hard_stop) else num(m, f"{prefix} Deceleration", _INF)
+        if speed <= 0:
+            speed = distance
+        if accel <= 0:
+            accel = speed
+        if decel <= 0:
+            decel = speed
+        ta = min(math.sqrt(distance / accel), speed / accel) if math.isfinite(accel) else 0.0
+        td = min(math.sqrt(distance / decel), speed / decel) if math.isfinite(decel) else 0.0
+        a = 0.5 * accel * ta * ta if ta else 0.0
+        dd = 0.5 * decel * td * td if td else 0.0
+        return max(0.0, ta + max(0.0, distance - a - dd) / speed + td)
+    layer = num(c, "Exposure Time", 0.0) + num(d, "Wait Time (After Exposure)", 0.0)
+    if dist >= t:
+        layer += move(dist, "Separation") + wait_sep
+        layer += move(dist - t, "Approach") + num(d, "Wait Time (After Approach)", 0.0)
+    layer = max(0.0, layer + compensation)
+    approach = dist - t
+    tare = 0.5 + (move(2.0 - approach, "Separation") if 2.0 > approach else move(approach - 2.0, "Approach"))
+    tare += move(2.0, "Approach") - move(approach, "Approach")
+    interval = num(m, "Tare Interval", 0.0)
+    if interval > 0 and n > 0:
+        tare *= math.floor((n - 1) / max(1, math.floor(interval / t))) + 1
+    return layer * n + tare
 
 
 def estimate_time(cfg, thickness: list[float]) -> float:
-    """Seconds the printer will take, as Composer estimates it: each range's layers x (exposure + its three
-    waits + the mode's motion per layer)."""
+    """Seconds the printer will take, as Composer estimates it (see LAYER_TIME_COMPENSATION)."""
     tpl = load_template(cfg["asiga_model"], cfg["asiga_material"] or None)
     mode = cfg["asiga_mode"] if cfg["asiga_mode"] in MODES else template_mode(tpl)
     ini = _ini(build_ini(tpl, "x", thickness, 0.0, mode))
-    motion = motion_per_layer(tpl["printer_class"], mode)
+    comp = LAYER_TIME_COMPENSATION.get(tpl["printer_class"], 3.5)
     total = 0.0
     for k in range(1, int(ini.get("Parameters", "size")) + 1):
-        n = int(ini.get(f"Parameters/{k}/General", "Slice Count"))
-        exp = float(ini.get(f"Parameters/{k}/Curing", "Exposure Time"))
-        waits = sum(float(ini.get(f"Parameters/{k}/Delays", f"Wait Time ({w})", fallback="0") or 0)
-                    for w in ("After Exposure", "After Separation", "After Approach"))
-        total += n * (exp + waits + motion)
+        sec = {s: dict(ini.items(f"Parameters/{k}/{s}")) for s in ("General", "Curing", "Mechanics", "Delays")
+               if ini.has_section(f"Parameters/{k}/{s}")}
+        for s in ("General", "Curing", "Mechanics", "Delays"):
+            sec.setdefault(s, {})
+        total += _range_time(sec, int(sec["General"].get("Slice Count", 0)), comp)
     return total
 
 
