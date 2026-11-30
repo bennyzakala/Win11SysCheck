@@ -169,3 +169,16 @@ asiga_plasclear_v2: https://www.asiga.com/materials-industrial/
 asiga_plasgray_v2: https://www.asiga.com/materials-industrial/
 asiga_plaspink_v2: https://www.asiga.com/materials-industrial/
 asiga_plaswhite_v2: https://www.asiga.com/materials-industrial/
+formlabs_grey_v5: https://formlabs-media.formlabs.com/filer_public/72/98/72981726-06bd-4615-ac0c-f4b610dc4a34/03122024_print_silhouettes_020a-sh-standard_store.png (Formlabs' own product photo: a part printed in the resin)
+formlabs_white_v5: https://formlabs-media.formlabs.com/filer_public/33/74/3374fb22-6226-47b4-bbd0-a114c570595e/03122024_print_silhouettes_009-sh-standard_store.png (Formlabs' own product photo: a part printed in the resin)
+formlabs_precision_model: https://formlabs-media.formlabs.com/filer_public/24/08/2408134c-8bca-4dd4-adf7-a42a9e0be1f3/03192024_dsl_quad_x7_380-sh-standard.png (Formlabs' own product photo: a part printed in the resin)
+formlabs_fast_model: https://formlabs-media.formlabs.com/filer_public/a5/05/a5050c0d-2c94-4a71-be37-778d76ae6c94/03122024_print_silhouettes_025a-sh-standard_store.png (Formlabs' own product photo: a part printed in the resin)
+formlabs_draft_v2: https://formlabs-media.formlabs.com/filer_public/fe/f6/fef6cd76-6310-46e3-b678-083c5b0685ba/draft1.png (Formlabs' own product photo: a part printed in the resin)
+formlabs_dental_lt_clear_v2: https://formlabs-media.formlabs.com/filer_public/36/fd/36fd06cb-b49b-4ae7-ab17-92b683f6522d/dental_lt_clearv2_1.png (Formlabs' own product photo: a part printed in the resin)
+formlabs_dental_lt_comfort: https://formlabs-media.formlabs.com/filer_public/05/ad/05ade462-ed6a-4d2b-89a9-1815d3d35fd6/dental_lt_comfort_1_1.png (Formlabs' own product photo: a part printed in the resin)
+formlabs_premium_teeth: https://formlabs-media.formlabs.com/filer_public/d7/ec/d7ec52bf-d843-4f96-b52a-85488e9873fc/11282023_premiumteeth_153-sh-standard_copy_2_1_store_1_1.png (Formlabs' own product photo: a part printed in the resin)
+formlabs_surgical_guide: https://formlabs-media.formlabs.com/filer_public/77/27/772771de-25fa-4c1b-a7f6-33430bb38b8f/surgical_guide_1.png (Formlabs' own product photo: a part printed in the resin)
+formlabs_custom_tray: https://formlabs-media.formlabs.com/filer_public/01/ba/01bafed4-f674-4f1a-a13b-41eb95f3cdbe/custom_tray_1.png (Formlabs' own product photo: a part printed in the resin)
+formlabs_ibt_flex: https://formlabs-media.formlabs.com/filer_public/07/66/07661f9f-c818-40a4-bf5a-6550345e1db8/ibt_flex_1_1.png (Formlabs' own product photo: a part printed in the resin)
+formlabs_castable_wax: https://formlabs-media.formlabs.com/filer_public/4b/47/4b47e866-ac74-4d3a-80ec-07f36eca988c/castable_wax_1.png (Formlabs' own product photo: a part printed in the resin)
+formlabs_bego_triniq: https://formlabs-media.formlabs.com/filer_public/bb/e2/bbe22fcc-e3d6-4d35-b234-0f52a4934918/08212024_btq_prints_239-sh-softness_shadow_store.png (Formlabs' own product photo: a part printed in the resin)

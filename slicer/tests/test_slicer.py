@@ -6613,7 +6613,8 @@ def test_formlabs_grey_and_white_v5_resins(tmp_path):
         w.settings.select_printer("formlabs_form4b"); app.processEvents()
         ids = [combo.itemData(k) for k in range(combo.count())]
         assert "formlabs_grey_v5" in ids and "formlabs_white_v5" in ids, ids
-        assert w.settings.material_id in ("formlabs_grey_v5", "formlabs_white_v5")
+        assert w.settings.material_id.startswith("formlabs_"), w.settings.material_id
+        assert all(str(i).startswith("formlabs_") for i in ids if i), ids     # only Formlabs' own cartridges
         w.settings.select_printer("phrozen_sonic_ls_plus"); app.processEvents()
         assert "formlabs_grey_v5" not in [combo.itemData(k) for k in range(combo.count())]
         st = {"scene_settings": {"material_code": "X"}, "label": "0.1mm"}
@@ -13265,3 +13266,22 @@ def test_crown_and_bridge_supports_follow_the_labs_pattern():
     rep2: dict = {}
     sla_supports.auto_support_points(bridge, Config().update({"support_enable": True, "sla_model_type": "model"}), rep2)
     assert rep2.get("pattern") is None
+
+
+def test_formlabs_dental_resins_with_their_photos():
+    """The lab's Formlabs Form 4B / 4BL print Formlabs' dental resins: each is offered on every Formlabs printer
+    (and only Formlabs resins are, as PreForm takes only its own cartridges), with Formlabs' own photo of a part
+    printed in it, in the right section of the resin list, and PreForm's resin picked by the same name."""
+    from unislicer.gui import printer_images
+    mats = profiles.load("materials")
+    fl = [k for k, v in profiles.load("printers").items() if v.get("vendor") == "Formlabs"]
+    want = {"formlabs_precision_model": "model", "formlabs_premium_teeth": "crown", "formlabs_surgical_guide": "guide",
+            "formlabs_dental_lt_clear_v2": "splint", "formlabs_castable_wax": "castable", "formlabs_grey_v5": "model"}
+    for key, kind in want.items():
+        m = mats[key]
+        assert m["vendor"] == "Formlabs" and set(fl) <= set(m["printers"]) and m["resin_type"] == kind
+        assert printer_images.photo_path(key, "materials") and printer_images.large_photo_path(key)
+    for p in fl:
+        shown = [k for k, v in mats.items() if profiles.technology_of(v) == "sla" and not profiles.hidden_on(p, v)]
+        assert shown and all(mats[k]["vendor"] == "Formlabs" for k in shown) and set(want) <= set(shown)
+    assert profiles.hidden_on("phrozen_sonic_ls_plus", mats["formlabs_precision_model"])     # theirs only

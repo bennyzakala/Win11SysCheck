@@ -227,6 +227,9 @@ def hidden_on(printer_id: str | None, material: dict) -> bool:
     if printer and (printer.get("values") or {}).get("sla_format") == "asiga":
         # an Asiga printer prints with Asiga's own materials (their signed files go into the build): only those
         return not (material.get("values") or {}).get("asiga_material")
+    if printer and str(printer.get("vendor") or "").lower() == "formlabs":
+        # a Formlabs printer takes only Formlabs' own cartridges (PreForm prepares the job): only those
+        return str(material.get("vendor") or "").lower() != "formlabs"
     if not (is_dental_printer(printer) and str(printer.get("vendor") or "").lower().startswith("phrozen")):
         return False
     return material.get("vendor") in NON_DENTAL_VENDORS or printer_id not in material.get("printers", [])

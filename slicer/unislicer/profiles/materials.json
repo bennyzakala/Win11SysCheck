@@ -1247,7 +1247,8 @@
   "values": {
    "material_name": "Grey V5",
    "resin_density": 1.1
-  }
+  },
+  "resin_type": "model"
  },
  "formlabs_white_v5": {
   "name": "White V5",
@@ -1274,6 +1275,326 @@
   "note": "Formlabs Standard resin. Formlabs printers print only jobs PreForm prepares: exposure and layers come from PreForm's own material settings (More > Send to Formlabs picks the same resin there). Density approximate; used for weight and cost estimates.",
   "values": {
    "material_name": "White V5",
+   "resin_density": 1.1
+  },
+  "resin_type": "model"
+ },
+ "formlabs_precision_model": {
+  "name": "Precision Model",
+  "vendor": "Formlabs",
+  "technology": "sla",
+  "processes": [
+   "lcd",
+   "laser"
+  ],
+  "printers": [
+   "formlabs_form4",
+   "formlabs_form4b",
+   "formlabs_form4l",
+   "formlabs_form4bl",
+   "formlabs_form3_plus",
+   "formlabs_form3l"
+  ],
+  "printers_only": true,
+  "color": [
+   0.86,
+   0.76,
+   0.62
+  ],
+  "resin_type": "model",
+  "note": "Formlabs Dental model resin. Formlabs printers print only jobs PreForm prepares: exposure and layers come from PreForm's own material settings (More > Send to Formlabs picks the same resin there). Density approximate; used for weight and cost estimates.",
+  "values": {
+   "material_name": "Precision Model",
+   "resin_density": 1.15
+  }
+ },
+ "formlabs_fast_model": {
+  "name": "Fast Model",
+  "vendor": "Formlabs",
+  "technology": "sla",
+  "processes": [
+   "lcd",
+   "laser"
+  ],
+  "printers": [
+   "formlabs_form4",
+   "formlabs_form4b",
+   "formlabs_form4l",
+   "formlabs_form4bl",
+   "formlabs_form3_plus",
+   "formlabs_form3l"
+  ],
+  "printers_only": true,
+  "color": [
+   0.78,
+   0.76,
+   0.72
+  ],
+  "resin_type": "model",
+  "note": "Formlabs Dental model resin. Formlabs printers print only jobs PreForm prepares: exposure and layers come from PreForm's own material settings (More > Send to Formlabs picks the same resin there). Density approximate; used for weight and cost estimates.",
+  "values": {
+   "material_name": "Fast Model",
+   "resin_density": 1.12
+  }
+ },
+ "formlabs_draft_v2": {
+  "name": "Draft V2",
+  "vendor": "Formlabs",
+  "technology": "sla",
+  "processes": [
+   "lcd",
+   "laser"
+  ],
+  "printers": [
+   "formlabs_form4",
+   "formlabs_form4b",
+   "formlabs_form4l",
+   "formlabs_form4bl",
+   "formlabs_form3_plus",
+   "formlabs_form3l"
+  ],
+  "printers_only": true,
+  "color": [
+   0.6,
+   0.62,
+   0.64
+  ],
+  "resin_type": "model",
+  "note": "Formlabs Draft / model resin. Formlabs printers print only jobs PreForm prepares: exposure and layers come from PreForm's own material settings (More > Send to Formlabs picks the same resin there). Density approximate; used for weight and cost estimates.",
+  "values": {
+   "material_name": "Draft V2",
+   "resin_density": 1.12
+  }
+ },
+ "formlabs_premium_teeth": {
+  "name": "Premium Teeth",
+  "vendor": "Formlabs",
+  "technology": "sla",
+  "processes": [
+   "lcd",
+   "laser"
+  ],
+  "printers": [
+   "formlabs_form4",
+   "formlabs_form4b",
+   "formlabs_form4l",
+   "formlabs_form4bl",
+   "formlabs_form3_plus",
+   "formlabs_form3l"
+  ],
+  "printers_only": true,
+  "color": [
+   0.94,
+   0.88,
+   0.78
+  ],
+  "resin_type": "crown",
+  "note": "Formlabs Dental crown & bridge (temporary) resin. Formlabs printers print only jobs PreForm prepares: exposure and layers come from PreForm's own material settings (More > Send to Formlabs picks the same resin there). Density approximate; used for weight and cost estimates.",
+  "values": {
+   "material_name": "Premium Teeth",
+   "resin_density": 1.18
+  }
+ },
+ "formlabs_bego_triniq": {
+  "name": "BEGO VarseoSmile TriniQ",
+  "vendor": "Formlabs",
+  "technology": "sla",
+  "processes": [
+   "lcd",
+   "laser"
+  ],
+  "printers": [
+   "formlabs_form4",
+   "formlabs_form4b",
+   "formlabs_form4l",
+   "formlabs_form4bl",
+   "formlabs_form3_plus",
+   "formlabs_form3l"
+  ],
+  "printers_only": true,
+  "color": [
+   0.95,
+   0.9,
+   0.82
+  ],
+  "resin_type": "crown",
+  "note": "Formlabs Dental crown & bridge (permanent) resin. Formlabs printers print only jobs PreForm prepares: exposure and layers come from PreForm's own material settings (More > Send to Formlabs picks the same resin there). Density approximate; used for weight and cost estimates.",
+  "values": {
+   "material_name": "BEGO VarseoSmile TriniQ",
+   "resin_density": 1.2
+  }
+ },
+ "formlabs_dental_lt_clear_v2": {
+  "name": "Dental LT Clear V2",
+  "vendor": "Formlabs",
+  "technology": "sla",
+  "processes": [
+   "lcd",
+   "laser"
+  ],
+  "printers": [
+   "formlabs_form4",
+   "formlabs_form4b",
+   "formlabs_form4l",
+   "formlabs_form4bl",
+   "formlabs_form3_plus",
+   "formlabs_form3l"
+  ],
+  "printers_only": true,
+  "color": [
+   0.86,
+   0.9,
+   0.95
+  ],
+  "resin_type": "splint",
+  "note": "Formlabs Dental splint / occlusal guard resin. Formlabs printers print only jobs PreForm prepares: exposure and layers come from PreForm's own material settings (More > Send to Formlabs picks the same resin there). Density approximate; used for weight and cost estimates.",
+  "values": {
+   "material_name": "Dental LT Clear V2",
+   "resin_density": 1.18
+  }
+ },
+ "formlabs_dental_lt_comfort": {
+  "name": "Dental LT Comfort",
+  "vendor": "Formlabs",
+  "technology": "sla",
+  "processes": [
+   "lcd",
+   "laser"
+  ],
+  "printers": [
+   "formlabs_form4",
+   "formlabs_form4b",
+   "formlabs_form4l",
+   "formlabs_form4bl",
+   "formlabs_form3_plus",
+   "formlabs_form3l"
+  ],
+  "printers_only": true,
+  "color": [
+   0.88,
+   0.9,
+   0.92
+  ],
+  "resin_type": "splint",
+  "note": "Formlabs Dental splint / occlusal guard resin. Formlabs printers print only jobs PreForm prepares: exposure and layers come from PreForm's own material settings (More > Send to Formlabs picks the same resin there). Density approximate; used for weight and cost estimates.",
+  "values": {
+   "material_name": "Dental LT Comfort",
+   "resin_density": 1.15
+  }
+ },
+ "formlabs_ibt_flex": {
+  "name": "IBT Flex",
+  "vendor": "Formlabs",
+  "technology": "sla",
+  "processes": [
+   "lcd",
+   "laser"
+  ],
+  "printers": [
+   "formlabs_form4",
+   "formlabs_form4b",
+   "formlabs_form4l",
+   "formlabs_form4bl",
+   "formlabs_form3_plus",
+   "formlabs_form3l"
+  ],
+  "printers_only": true,
+  "color": [
+   0.9,
+   0.92,
+   0.94
+  ],
+  "resin_type": "splint",
+  "note": "Formlabs Dental indirect bonding tray resin. Formlabs printers print only jobs PreForm prepares: exposure and layers come from PreForm's own material settings (More > Send to Formlabs picks the same resin there). Density approximate; used for weight and cost estimates.",
+  "values": {
+   "material_name": "IBT Flex",
+   "resin_density": 1.1
+  }
+ },
+ "formlabs_surgical_guide": {
+  "name": "Surgical Guide",
+  "vendor": "Formlabs",
+  "technology": "sla",
+  "processes": [
+   "lcd",
+   "laser"
+  ],
+  "printers": [
+   "formlabs_form4",
+   "formlabs_form4b",
+   "formlabs_form4l",
+   "formlabs_form4bl",
+   "formlabs_form3_plus",
+   "formlabs_form3l"
+  ],
+  "printers_only": true,
+  "color": [
+   0.95,
+   0.82,
+   0.55
+  ],
+  "resin_type": "guide",
+  "note": "Formlabs Dental surgical guide resin. Formlabs printers print only jobs PreForm prepares: exposure and layers come from PreForm's own material settings (More > Send to Formlabs picks the same resin there). Density approximate; used for weight and cost estimates.",
+  "values": {
+   "material_name": "Surgical Guide",
+   "resin_density": 1.18
+  }
+ },
+ "formlabs_custom_tray": {
+  "name": "Custom Tray",
+  "vendor": "Formlabs",
+  "technology": "sla",
+  "processes": [
+   "lcd",
+   "laser"
+  ],
+  "printers": [
+   "formlabs_form4",
+   "formlabs_form4b",
+   "formlabs_form4l",
+   "formlabs_form4bl",
+   "formlabs_form3_plus",
+   "formlabs_form3l"
+  ],
+  "printers_only": true,
+  "color": [
+   0.3,
+   0.75,
+   0.8
+  ],
+  "resin_type": "other",
+  "note": "Formlabs Dental custom impression tray resin. Formlabs printers print only jobs PreForm prepares: exposure and layers come from PreForm's own material settings (More > Send to Formlabs picks the same resin there). Density approximate; used for weight and cost estimates.",
+  "values": {
+   "material_name": "Custom Tray",
+   "resin_density": 1.15
+  }
+ },
+ "formlabs_castable_wax": {
+  "name": "Castable Wax",
+  "vendor": "Formlabs",
+  "technology": "sla",
+  "processes": [
+   "lcd",
+   "laser"
+  ],
+  "printers": [
+   "formlabs_form4",
+   "formlabs_form4b",
+   "formlabs_form4l",
+   "formlabs_form4bl",
+   "formlabs_form3_plus",
+   "formlabs_form3l"
+  ],
+  "printers_only": true,
+  "color": [
+   0.55,
+   0.2,
+   0.6
+  ],
+  "resin_type": "castable",
+  "note": "Formlabs Castable resin. Formlabs printers print only jobs PreForm prepares: exposure and layers come from PreForm's own material settings (More > Send to Formlabs picks the same resin there). Density approximate; used for weight and cost estimates.",
+  "values": {
+   "material_name": "Castable Wax",
    "resin_density": 1.1
   }
  }
