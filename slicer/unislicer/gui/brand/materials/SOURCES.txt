@@ -183,3 +183,4 @@ formlabs_white_v5: https://www.dynamism.com/formlabs/formlabs-white-resin-cartri
 formlabs_castable_wax: https://www.dynamism.com/formlabs/formlabs-castable-wax-resin-v1-1l.html (the 1 L cartridge)
 formlabs_draft_v2: https://www.dynamism.com/formlabs/formlabs-resin-draft-v2.html (the 1 L cartridge)
 deltamed_3delta_gingiva_mask: DeltaMed's product photo, sent by the lab (2026-12-01)
+deltamed_3delta_tray_rose: DeltaMed's product photo, sent by the lab (2026-12-01)

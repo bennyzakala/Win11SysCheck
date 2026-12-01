@@ -13127,7 +13127,7 @@ def test_asiga_resins_show_asiga_bottles():
     assert pi.photo_path("asigabuild_ultra_asiga_supercast_x", "materials") is None
     listed = [k for k, v in profiles.load("materials").items() if k.startswith("asigabuild_")]
     assert listed and all(pi.photo_path(k, "materials") for k in listed
-                          if "supercast" not in k and "superwax" not in k and "3delta" not in k)   # no photo: drawn
+                          if "supercast" not in k and "superwax" not in k)          # those two: drawn
 
 
 def test_only_the_labs_max2_is_offered():
