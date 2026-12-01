@@ -64,6 +64,16 @@ def _class_list(v: str) -> list[str]:
     return [x.strip().strip('"').strip() for x in v.strip().strip("[]").split(",") if x.strip()]
 
 
+# the light the lab's printers report, used where a material file leaves the light to the printer (no Light
+# Intensity for its class: DentaMODEL on the MAX 2). Read from Composer's own summaries on the real printer:
+# prodentix2 prints DentaMODEL at 11.82 mW/cm2, prodentix1 at 8.92 (see energy() for the curve).
+PRINTER_LIGHT = {"Max 2": 11.82, "Ultra": 8.92}
+# worked out from the material file and found equal to Composer's own Build Summary on the lab's printer, value
+# for value in all three modes: not "calculated" any more
+VERIFIED = {"Max 2": {"Asiga DentaMODEL", "Voxelprint Ceramic A1-LT_003"},
+            "Ultra": {"Asiga DentaMODEL", "Voxelprint Ceramic A1-LT_003"}}
+
+
 def material_values(text: str, printer_class: str) -> dict:
     """The material's values for one printer class (e.g. "Ultra"): the plain sections, then every
     ``[:/<group>/...]`` section whose group lists the class (later ones override earlier ones, as Composer
@@ -104,7 +114,14 @@ def material_values(text: str, printer_class: str) -> dict:
         rows.sort()
     out["curves"] = curves
     li = _num(out["Curing"].get("Light Intensity"))
-    if len(curves) == 1:
+    out["light_from_printer"] = False
+    if li is None and printer_class in PRINTER_LIGHT and curves:
+        li = PRINTER_LIGHT[printer_class]                 # the printer's own light, its nearest curve
+        out["Curing"]["Light Intensity"] = repr(li)
+        out["light_from_printer"] = True
+        level = min((k for k in curves if k is not None), key=lambda k: abs(k - li), default=None)
+        out["table"] = curves[level] if level is not None else next(iter(curves.values()))
+    elif len(curves) == 1:
         out["table"] = next(iter(curves.values()))
     elif curves and li is not None:                # the curve measured at the light the material prints with
         level = min((k for k in curves if k is not None), key=lambda k: abs(k - li), default=None)
@@ -116,21 +133,40 @@ def material_values(text: str, printer_class: str) -> dict:
 
 def computable(mat: dict) -> str:
     """'' when the build can be worked out from the material file the way it was checked against Composer
-    (one curing curve, or one at the stated light intensity; no exposure multiplier) - else why not."""
+    (one curing curve, or curves at several lights; a light in the file or reported by the printer; no exposure
+    multiplier) - else why not."""
     c = mat["Curing"]
     if _num(c.get("Light Intensity")) is None:
         return "no light intensity in the file (Composer chooses it)"
     if any(k.lower().startswith("multiplier") for k in c):
         return "an exposure multiplier"
-    if not mat["table"]:
+    if not mat["table"] and len([k for k in mat.get("curves") or {} if k is not None]) < 2:
         return "no curing curve at its light intensity"
     return ""
 
 
-def energy(mat: dict, depth: float) -> float:
+def energy(mat: dict, depth: float, intensity: float | None = None) -> float:
     """mJ/cm2 to cure ``depth`` mm, along the material's curve: linear between its rows and, past either end,
     on along the end segment's line - as Composer does: VoxelPrint Ceramic A1-LT's 0.67 mm burn-in on its curve
     ending at 0.4 mm (0.29 -> 11.2, 0.40 -> 18.4) is 36.073 mJ/cm2, Composer's 36.073 s at 1 mW/cm2 on the MAX 2."""
+    levels = sorted(k for k in (mat.get("curves") or {}) if k is not None)
+    if intensity is not None and len(levels) > 1:
+        # curves measured at several lights: Composer goes along them at the light reaching the resin (the
+        # printer's light x the tray's transmittance), straight between the two either side, the nearest one
+        # outside them. DentaMODEL burns in on the Ultra at 2 mW/cm2 x 92 % = 1.84: between its 1.03 and 5.06
+        # curves at 0.30 mm, 171.7 -> 127.5 mJ/cm2 -> 162.82 = Composer's 88.487 s x 2 x 0.92; its layers at
+        # 8.92 x 0.92 = 8.21 and on the MAX 2 at 11.82: past its 8.03 curve, on that one (1.730 s / 1.201 s).
+        def on(level):
+            return energy({"table": mat["curves"][level]}, depth)
+        if intensity <= levels[0]:
+            return on(levels[0])
+        if intensity >= levels[-1]:
+            return on(levels[-1])
+        lo = max(k for k in levels if k <= intensity)
+        hi = min(k for k in levels if k >= intensity)
+        if hi == lo:
+            return on(lo)
+        return on(lo) + (on(hi) - on(lo)) * (intensity - lo) / (hi - lo)
     t = mat["table"]
     if not t:
         raise ValueError("the material has no curing table for this printer")
@@ -146,12 +182,24 @@ def energy(mat: dict, depth: float) -> float:
         return e1
     return max(1e-6, e0 + (e1 - e0) * (depth - h0) / (h1 - h0))
 
-def layer_energy(mat: dict, layer: float) -> float:
-    return energy(mat, layer + _num(mat["Curing"].get("Offset"), 0.0))
+def burn_in_light(mat: dict, printer_class: str) -> tuple[float, float]:
+    """(fast, regular) burn-in light. The file's own Burn-In Light Intensity; a printer that sets its own (the
+    Ultra: 2) raises it in fast mode. With none in the file it is the printer's own burn-in light, else - as
+    Composer's Base.ini says - the normal light (DentaMODEL on the MAX 2: burn-in at 11.82 like its layers)."""
+    own = _num(mat["Curing"].get("Burn-In Light Intensity"))
+    printer = PRINTER_BURN_IN.get(printer_class, {}).get("light")
+    if own is None:
+        base = printer or _num(mat["Curing"].get("Light Intensity"), 1.0) or 1.0
+        return base, base
+    return max(own, printer or own), own
 
 
-def burn_in_energy(mat: dict) -> float:
-    return energy(mat, _num(mat["Curing"].get("Burn-In Exposure"), 0.3))
+def layer_energy(mat: dict, layer: float, intensity: float | None = None) -> float:
+    return energy(mat, layer + _num(mat["Curing"].get("Offset"), 0.0), intensity)
+
+
+def burn_in_energy(mat: dict, intensity: float | None = None) -> float:
+    return energy(mat, _num(mat["Curing"].get("Burn-In Exposure"), 0.3), intensity)
 
 
 def xy_scale(mat: dict) -> tuple[float, float]:
@@ -308,11 +356,16 @@ def computed_template(model: str, material_raw: bytes) -> dict:
     c, d, g = mat["Curing"], mat["Delays"], mat["General"]
     tray = (_num(normal["Curing"].get("Build Tray Transmittance"), 100.0) or 100.0) / 100.0
     li = _num(c.get("Light Intensity"))
-    li_burn = max(_num(c.get("Burn-In Light Intensity"), 1.0) or 1.0,
-                  _num(base["burn_in"]["Curing"].get("Light Intensity"), 1.0) if base["burn_in"] else 1.0)
-    for sec, light, energy_mj in ((burn, li_burn, burn_in_energy(mat)), (normal, li, layer_energy(mat, 0.05))):
+    li_burn = burn_in_light(mat, cls)[0]
+    for sec, light, energy_mj in ((burn, li_burn, burn_in_energy(mat, li_burn * tray)),
+                                  (normal, li, layer_energy(mat, 0.05, li * tray))):
         sec["Curing"]["Light Intensity"] = repr(float(light))
         sec["Curing"]["Exposure Time"] = _f(energy_mj / light / tray)
+        # the printer runs at its own light where the file leaves it to the printer (not the Ultra's burn-in,
+        # which keeps its own 2 mW/cm2 under control)
+        if mat.get("light_from_printer") and (sec is normal or light == li):
+            have = _canon(sec["Curing"], "Light Intensity Control")
+            sec["Curing"][have or "Light Intensity Control"] = "false"
         sec["General"]["Slice Thickness"] = "0.05"
     burn["General"]["Slice Count"] = str(PRINTER_BURN_IN.get(cls, {}).get("layers")
                                          or int(_num(c.get("Burn-In Layers"), 1) or 1))   # the Ultra: always 2
@@ -405,10 +458,8 @@ def height_ranges(thickness: list[float], burn_in: int) -> list[tuple[int, int, 
 #    mode's presets - Fast Print Mode: approach ramps and separation deceleration 18 mm/s2, tare every 0.3 mm;
 #    Separation Detect: a detect window (Ultra 100 g / 0.5 s at 2.475 mm/s, over the material's speed; MAX 10 g /
 #    0.4 s); off, no window.
-#  - the exposure: fast counts the build tray's light loss and burns in at the printer's burn-in light (Ultra
-#    2 mW/cm2); regular counts neither for VoxelPrint A1-LT on the Ultra (19.605 s / 2.019 s fast, 36.073 s /
-#    1.857 s regular; the same energies) but does for DentaFORM Beige (two regular summaries, both as fast) -
-#    see _mode_exposures.
+#  - not the exposure: it counts the build tray's light loss and burns in at the printer's burn-in light (Ultra
+#    2 mW/cm2) in every mode - see _mode_exposures.
 MODES = ("fast_sep", "fast", "regular")
 PRINTER_MECHANICS = {        # Composer's defaults (Ultra.ini, MAX.ini)
     "Ultra": {"Separation Velocity": 4.3, "Separation Deceleration": 0.0, "Approach Acceleration": 0.0,
@@ -457,18 +508,15 @@ def _mode_exposures(tpl: dict, mode: str) -> tuple[float | None, float | None]:
     tray = (_num(normal["Curing"].get("Build Tray Transmittance"), 100.0) or 100.0) / 100.0
     li = _num(normal["Curing"].get("Light Intensity"), 0.0) or 0.0
     t0 = _num(normal["General"].get("Slice Thickness"), 0.05) or 0.05
-    li_b_mat = _num(mat["Curing"].get("Burn-In Light Intensity"), 1.0) or 1.0
-    li_b = max(li_b_mat, PRINTER_BURN_IN.get(tpl["printer_class"], {}).get("light", li_b_mat))
-    # regular mode leaves out the tray loss and the printer's burn-in light - on the lab's Ultra for VoxelPrint
-    # (a version-5 material file), but not for DentaFORM Beige (version 7: twice the fast exposures in regular).
-    # Taken as: files of version 7 and on are exposed as in fast mode whatever the mode (to be confirmed with
-    # another version-7 and version-5 material's regular summary)
-    fast = mode in ("fast", "fast_sep") or material_version(tpl.get("material_raw") or b"") >= 7
-    n = layer_energy(mat, t0) / li / (tray if fast else 1.0) if li > 0 else _num(normal["Curing"].get("Exposure Time"))
+    li_b = burn_in_light(mat, tpl["printer_class"])[0]
+    # the print mode never changes the exposure: in all three modes Composer gave the same times for DentaFORM
+    # Beige and DentaMODEL on the Ultra and the MAX 2 and VoxelPrint A1-LT on the MAX 2. (One regular summary of
+    # VoxelPrint on the Ultra had them without the tray and at 1 mW/cm2 burn-in, as did the first of DentaFORM,
+    # which a second one did not repeat - taken as made before Composer had the printer's tray.)
+    n = layer_energy(mat, t0, li * tray) / li / tray if li > 0 else _num(normal["Curing"].get("Exposure Time"))
     b = None
     if tpl["burn_in"]:
-        e = burn_in_energy(mat)
-        b = e / (li_b * tray) if fast else e / li_b_mat
+        b = burn_in_energy(mat, li_b * tray) / (li_b * tray)
     return b, n
 
 
@@ -505,7 +553,10 @@ def build_ini(tpl: dict, name: str, thickness: list[float], volume_ml: float, mo
                 cur["Exposure Time"] = _f(burn_exp)
         elif normal_exp is not None:
             t0 = _num(src["General"].get("Slice Thickness"), t)
-            scale = layer_energy(mat, t) / layer_energy(mat, t0) if abs(t0 - t) > 1e-9 else 1.0
+            li = _num(src["Curing"].get("Light Intensity"))
+            tr = (_num(src["Curing"].get("Build Tray Transmittance"), 100.0) or 100.0) / 100.0
+            at = li * tr if li else None
+            scale = layer_energy(mat, t, at) / layer_energy(mat, t0, at) if abs(t0 - t) > 1e-9 else 1.0
             cur["Exposure Time"] = _f(normal_exp * scale)
         mech = sec.get("Mechanics", {})
         for key, val in motion.items():

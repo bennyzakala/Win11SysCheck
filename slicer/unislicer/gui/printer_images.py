@@ -56,7 +56,8 @@ def _shipped_ids(pid: str, kind: str) -> list:
     return out
 
 
-_ASIGA_OPEN_PHOTOS = (("rodin_titan", "phrozen_ds_pacdent_rodin_titan"),
+_ASIGA_OPEN_PHOTOS = (("asiga_dentamodel_multirange", "asiga_dentamodel"),        # the same DentaMODEL bottle
+                      ("rodin_titan", "phrozen_ds_pacdent_rodin_titan"),
                       ("rodin_sculpture_2_0", "phrozen_ds_pacdent_rodin_sculpture_2_0"),
                       ("denture_base_2_0", "phrozen_ds_pacdent_rodin_denture_base_2_0"),
                       ("voxelprint_ceramic_a1_lt", "fgm_voxelprint_ceramic_lt"),

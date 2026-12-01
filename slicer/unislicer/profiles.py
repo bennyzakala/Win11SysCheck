@@ -161,7 +161,7 @@ def _asiga_materials() -> dict:
                          "technology": "sla",
                          "family": "dental", "resin_type": _asiga_resin_type(name),
                          "processes": ["dlp"], "printers": list(pids), "printers_only": True, "values": vals}
-                if tpl.get("calculated"):
+                if tpl.get("calculated") and name not in asiga_build.VERIFIED.get(model, ()):
                     # worked out from Asiga's material file as Composer does it (checked on DentaFORM Beige),
                     # not yet against a Composer build of this material: said so in the list
                     entry.update({"name_he": f"{short} (מחושב)", "name_en": f"{short} (calculated)",

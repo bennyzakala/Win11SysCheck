@@ -12946,7 +12946,7 @@ def test_asiga_materials_are_in_the_resin_list_of_asiga_printers(tmp_path):
         ids = [p.material_combo.itemData(i) for i in range(p.material_combo.count())]
         ids = [i for i in ids if i]
         assert ids[0] == "asigabuild_ultra_asiga_dentaform_beige" and all(i.startswith("asigabuild_ultra_") for i in ids), ids
-        assert "asigabuild_ultra_asiga_dentaguide" in ids and "asigabuild_ultra_asiga_dentamodel" not in ids
+        assert "asigabuild_ultra_asiga_dentaguide" in ids and "asigabuild_ultra_asiga_dentamodel" in ids
         cfg = p.config()
         assert cfg["asiga_material"] == "Asiga DentaFORM Beige" and cfg["sla_format"] == "asiga"
         assert abs(cfg["exposure_time"] - 2.329) < 1e-9 and cfg["bottom_layers"] == 2
@@ -13010,8 +13010,11 @@ def test_asiga_materials_worked_out_from_their_files():
         real = ab.load_template(model)
         assert secs(ab.build_ini(calc, "x", [0.05] * n, 1.0)) == secs(ab.build_ini(real, "x", [0.05] * n, 1.0))
         ok = ab.calculated_materials(model)
-        assert len(ok) == 16 and "Asiga DentaGUIDE" in ok          # 11 Asiga + 2 Rodin + Denture Base + 2 VoxelPrint and "Asiga SuperCAST X" in ok
-        for left_out in ("Asiga DentaMODEL", "Asiga PlasGRAY v2", "Asiga SuperWAX v2", "Asiga DentaTRY"):
+        assert "Asiga DentaGUIDE" in ok and "Asiga SuperCAST X" in ok   # 11 Asiga + 2 Rodin + Denture Base + 2 VoxelPrint
+        # also the files that leave the light to the printer (DentaMODEL, at the light it reports) and those with
+        # curves at other lights than theirs (DentaTRY: between them)
+        assert len(ok) == 22 and "Asiga DentaMODEL" in ok and "Asiga DentaTRY" in ok
+        for left_out in ("Asiga SuperWAX v2", "Asiga SuperCAST HD"):
             assert left_out not in ok
     guide = ab.load_template("Ultra", "Asiga DentaGUIDE")
     assert guide["calculated"] and guide["material"]["name"] == "Asiga DentaGUIDE"
@@ -13050,8 +13053,7 @@ def test_asiga_print_modes_as_composer_summaries():
     for tpl, n in ((ultra, 335), (max2, 421)):
         own = secs(ab.build_ini(tpl, "x", [0.05] * n, 1.0))
         assert secs(ab.build_ini(tpl, "x", [0.05] * n, 1.0, ab.template_mode(tpl))) == own
-    # fast counts the Ultra's 92 % tray and burns in at 2 mW/cm2; regular neither for VoxelPrint (a version-5
-    # file) but as fast for DentaFORM Beige (version 7, two summaries); the MAX 2's tray passes all
+    # every mode counts the Ultra's 92 % tray and burns in at 2 mW/cm2; the MAX 2's tray passes all
     want = {("Ultra", "fast_sep"): ("81.522", "2.329"), ("Ultra", "fast"): ("81.522", "2.329"),
             ("Ultra", "regular"): ("81.522", "2.329")}           # DentaFORM (version 7): as fast, twice seen
     for mode in ab.MODES:
@@ -13064,8 +13066,10 @@ def test_asiga_print_modes_as_composer_summaries():
     v = secs(ab.build_ini(vox, "x", [0.05] * 240, 1.0, "fast_sep"))
     assert v["Parameters/2/Mechanics"]["Separation Velocity"] == "2.475" and v["Parameters/1/General"]["Slice Count"] == "2"
     assert secs(ab.build_ini(vox, "x", [0.05] * 240, 1.0, "fast"))["Parameters/2/Mechanics"]["Separation Velocity"] == "4.3"
+    # the mode never changes the exposure (DentaFORM and DentaMODEL in three modes on both printers; VoxelPrint's
+    # one regular summary on the Ultra without the tray is taken as made before Composer had the printer's tray)
     r = secs(ab.build_ini(vox, "x", [0.05] * 240, 1.0, "regular"))
-    assert (r["Parameters/1/Curing"]["Exposure Time"], r["Parameters/2/Curing"]["Exposure Time"]) == ("36.073", "1.857")
+    assert (r["Parameters/1/Curing"]["Exposure Time"], r["Parameters/2/Curing"]["Exposure Time"]) == ("19.605", "2.019")
     expect = {("Ultra", "regular"): ("4.3", "0.0", "0", "0.001"), ("Ultra", "fast"): ("4.3", "18.0", "0", "0.3"),
               ("Ultra", "fast_sep"): ("2.475", "18.0", "100", "0.3"), ("Max 2", "regular"): ("4.3", "0.0", "0", "0.001"),
               ("Max 2", "fast"): ("4.3", "18.0", "0", "0.3"), ("Max 2", "fast_sep"): ("4.3", "18.0", "10", "0.3")}
@@ -13285,3 +13289,38 @@ def test_formlabs_dental_resins_with_their_photos():
         shown = [k for k, v in mats.items() if profiles.technology_of(v) == "sla" and not profiles.hidden_on(p, v)]
         assert shown and all(mats[k]["vendor"] == "Formlabs" for k in shown) and set(want) <= set(shown)
     assert profiles.hidden_on("phrozen_sonic_ls_plus", mats["formlabs_precision_model"])     # theirs only
+
+
+def test_asiga_dentamodel_on_the_max2_as_composer_prints_it():
+    """DentaMODEL's file leaves the light to the printer on the Ultra / MAX 2 class. Composer's Build Summaries
+    from the lab's MAX 2 (prodentix2, 2026-12-01): it prints at the 11.82 mW/cm2 the printer reports, light
+    control off, on the curve measured nearest to it (8.03) - 0.05 + 0.06 mm -> 1.201 s; the burn-in at the same
+    light (no Burn-In Light Intensity in the file: Composer's default is the normal light) - 0.30 mm -> 8.993 s;
+    the same in all three modes; separation 4.3 mm/s at 300 g/cm2 (the file's MAX mechanics)."""
+    import configparser
+    from unislicer import asiga_build as ab, profiles
+    t = ab.load_template("Max 2", "Asiga DentaMODEL")
+    want = {"fast": (18.0, 0, 0.3), "fast_sep": (18.0, 10, 0.3), "regular": (0.0, 0, 0.001)}
+    for mode, (decel, window, tare) in want.items():
+        b, n = ab._mode_exposures(t, mode)
+        assert (round(b, 3), round(n, 3)) == (8.993, 1.201), mode
+        c = configparser.ConfigParser(strict=False, interpolation=None)
+        c.optionxform = str
+        c.read_string(ab.build_ini(t, "x", [0.05] * 375, 4.75, mode))
+        for k, count, exp in (("1", "2", "8.993"), ("2", "373", "1.201")):
+            cur, mech = c[f"Parameters/{k}/Curing"], c[f"Parameters/{k}/Mechanics"]
+            assert c[f"Parameters/{k}/General"]["Slice Count"] == count and cur["Exposure Time"] == exp
+            assert float(cur["Light Intensity"]) == 11.82 and cur["Light Intensity Control"] == "false"
+            assert float(mech["Separation Velocity"]) == 4.3 and float(mech["Separation Pressure Limit"]) == 300
+            assert float(mech["Separation Deceleration"]) == decel and float(mech["Approach Acceleration"]) == decel
+            assert int(float(mech["Separation Detect Window"])) == window and float(mech["Tare Interval"]) == tare
+    # the Ultra (prodentix1, the same day): its own 8.92 mW/cm2 under its 92 % tray, light control off, burns in
+    # at its own 2 mW/cm2 (control on) - between the 1.03 and 5.06 curves at 2 x 0.92: 88.487 s; layers 1.730 s
+    u = ab.load_template("Ultra", "Asiga DentaMODEL")
+    for mode in want:
+        assert tuple(round(x, 3) for x in ab._mode_exposures(u, mode)) == (88.487, 1.73), mode
+    assert u["normal"]["Curing"]["Light Intensity Control"] == "false"
+    assert u["burn_in"]["Curing"]["Light Intensity Control"] == "true" and float(u["burn_in"]["Curing"]["Light Intensity"]) == 2
+    for pid in ("asigabuild_max_2_asiga_dentamodel", "asigabuild_ultra_asiga_dentamodel"):
+        m = profiles.load("materials")[pid]
+        assert not m.get("calculated") and profiles.display_name(m, "en") == "DentaMODEL" and m["resin_type"] == "model"
