@@ -47,7 +47,7 @@ def _shipped_ids(pid: str, kind: str) -> list:
     m = re.match(r"^asiga(?:build_.+?)?_(asiga_.+)$", pid or "") if kind == "materials" else None
     if m:
         out.append(m.group(1))
-    if kind == "materials" and (pid or "").startswith("asigabuild_"):
+    if kind == "materials" and (pid or "").startswith(("asigabuild_", "deltamed_")):
         # open-library materials for Asiga: the maker's bottle the program already has for the same resin
         for key, photo in _ASIGA_OPEN_PHOTOS:
             if key in pid:
@@ -57,6 +57,7 @@ def _shipped_ids(pid: str, kind: str) -> list:
 
 
 _ASIGA_OPEN_PHOTOS = (("asiga_dentamodel_multirange", "asiga_dentamodel"),        # the same DentaMODEL bottle
+                      ("3delta_gingiva_mask", "deltamed_3delta_gingiva_mask"),     # the lab's photo of DeltaMed's bottle
                       ("rodin_titan", "phrozen_ds_pacdent_rodin_titan"),
                       ("rodin_sculpture_2_0", "phrozen_ds_pacdent_rodin_sculpture_2_0"),
                       ("denture_base_2_0", "phrozen_ds_pacdent_rodin_denture_base_2_0"),
