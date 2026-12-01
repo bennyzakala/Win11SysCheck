@@ -1,0 +1,240 @@
+"""The printers dashboard: every printer of the lab on one screen (fleet.py gathers what each one says).
+
+A card per printer - picture, state, progress, when it ends, its resin, its queue - worst first: needing
+someone, finished (the plate to empty), printing, idle. Looked at again every few seconds in the background;
+a click opens the print queue, the right button pauses / resumes / stops a print where the printer allows it."""
+from __future__ import annotations
+
+import time
+
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QMessageBox,
+                               QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget)
+
+from .. import fleet, network, print_queue, profiles
+from ..estimate import fmt_time
+from . import printer_images, theme
+from .i18n import tr
+from .worker import Task
+
+POLL_MS = 10000
+COLUMNS = 4
+BADGE = {fleet.ATTENTION: ("#e8544e", "#ffffff"), fleet.DONE: ("#2f7de8", "#ffffff"),
+         fleet.PRINTING_K: ("#1f8a4c", "#ffffff"), fleet.PAUSED_K: ("#f0a030", "#222222"),
+         fleet.IDLE_K: ("#6a7088", "#ffffff"), fleet.QUEUE_K: ("#6a7088", "#ffffff"), fleet.OFF: ("#3d4152", "#cfd2dc")}
+BORDER = {fleet.ATTENTION: "#e8544e", fleet.DONE: "#f0a030"}
+
+
+def _clock(ts: float | None) -> str:
+    return time.strftime("%H:%M", time.localtime(ts)) if ts else ""
+
+
+class CardWidget(QFrame):
+    clicked = Signal(object)
+    menu_wanted = Signal(object, object)
+
+    def __init__(self, card: fleet.Card):
+        super().__init__()
+        self.card = card
+        self.setObjectName("Card")
+        self.setMinimumWidth(250)
+        self.setCursor(Qt.PointingHandCursor)
+        b = BORDER.get(card.kind)
+        if b:
+            self.setStyleSheet(f"#Card {{ border: 2px solid {b}; border-radius: 10px; }}")
+        v = QVBoxLayout(self)
+        v.setSpacing(4)
+        top = QHBoxLayout()
+        pic = QLabel()
+        printers = profiles.load("printers")
+        if card.printer_id and card.printer_id in printers:
+            pic.setPixmap(printer_images.pixmap(card.printer_id, printers[card.printer_id], 56))
+        pic.setFixedSize(58, 58)
+        top.addWidget(pic)
+        names = QVBoxLayout()
+        nm = QLabel("\u200e" + card.name + "\u200e")
+        nm.setStyleSheet("font-weight: 700; font-size: 14px;")
+        names.addWidget(nm)
+        sub = QLabel(" · ".join(x for x in (card.vendor, card.where) if x))
+        sub.setObjectName("Faint")
+        names.addWidget(sub)
+        top.addLayout(names, 1)
+        v.addLayout(top)
+        bg, fg = BADGE.get(card.kind, BADGE[fleet.OFF])
+        badge = QLabel(tr("fleet_k_" + card.kind))
+        badge.setStyleSheet(f"background: {bg}; color: {fg}; border-radius: 8px; padding: 2px 9px; font-weight: 700;")
+        row = QHBoxLayout()
+        row.addWidget(badge)
+        what = QLabel(card.file if card.kind in (fleet.PRINTING_K, fleet.PAUSED_K, fleet.DONE) else "")
+        what.setObjectName("Faint")
+        what.setWordWrap(True)
+        row.addWidget(what, 1)
+        v.addLayout(row)
+        bar = QProgressBar()
+        bar.setRange(0, 100)
+        bar.setTextVisible(False)
+        bar.setFixedHeight(8)
+        bar.setValue(int(card.percent or (100 if card.kind == fleet.DONE else 0)))
+        v.addWidget(bar)
+        lines = []
+        if card.layer is not None and card.layers:
+            lines.append(tr("fleet_layer").format(card.layer, card.layers, card.percent or 0))
+        if card.kind == fleet.PRINTING_K and card.remaining_s is not None:
+            lines.append(tr("fleet_ends").format(_clock(card.ends_at), fmt_time(card.remaining_s)))
+        if card.kind == fleet.DONE:
+            lines.append(tr("fleet_empty_plate"))
+        if card.kind == fleet.QUEUE_K:
+            lines.append(tr("fleet_asiga_note"))
+        if card.kind == fleet.OFF:
+            lines.append(tr("fleet_off").format((card.error or "")[:70]))
+        for w in card.warnings:
+            if w[0] == "low_resin":
+                lines.append("⚠ " + tr("fleet_low_resin").format(w[1]))
+            elif w[0] == "not_enough":
+                lines.append("⚠ " + tr("fleet_not_enough").format(w[1], w[2]))
+        for text in lines:
+            lab = QLabel(text)
+            lab.setWordWrap(True)
+            v.addWidget(lab)
+        if card.resin:
+            left = f" · {tr('fleet_left').format(card.resin_left_ml)}" if card.resin_left_ml is not None else ""
+            res = QLabel(tr("fleet_resin").format(card.resin) + left)
+            res.setWordWrap(True)
+            v.addWidget(res)
+        q = QLabel(tr("fleet_queue").format(card.queue) + (f" · {card.next_job}" if card.next_job else "")
+                   if card.queue else tr("fleet_queue_empty"))
+        q.setObjectName("Faint")
+        q.setWordWrap(True)
+        v.addWidget(q)
+        v.addStretch(1)
+        self.emptied_btn = None
+        if card.kind == fleet.DONE:
+            self.emptied_btn = QPushButton(tr("fleet_emptied"))
+            v.addWidget(self.emptied_btn)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.RightButton:
+            self.menu_wanted.emit(self.card, e.globalPosition().toPoint())
+        elif e.button() == Qt.LeftButton:
+            self.clicked.emit(self.card)
+        super().mouseReleaseEvent(e)
+
+
+class FleetDialog(QDialog):
+    def __init__(self, main, collect_fn=None):
+        super().__init__(main)
+        self.main = main
+        self.setWindowTitle(tr("fleet_title"))
+        self.resize(1240, 720)
+        self.tracker = fleet.Tracker()
+        self.queue = print_queue.Queue.shared()
+        self.printers = network.load_printers()
+        self._collect = collect_fn or (lambda printers: fleet.collect(printers, self.tracker, self.queue))
+        self.cards: list[fleet.Card] = []
+        v = QVBoxLayout(self)
+        bar = QHBoxLayout()
+        self.summary = QLabel(tr("fleet_looking"))
+        self.summary.setStyleSheet("font-size: 14px;")
+        self.summary.setWordWrap(True)
+        bar.addWidget(self.summary, 1)
+        refresh = QPushButton(theme.icon("reset"), "  " + tr("queue_refresh"))
+        refresh.clicked.connect(self.poll)
+        bar.addWidget(refresh)
+        queue = QPushButton(theme.icon("layers"), "  " + tr("queue_title") + "…")
+        queue.clicked.connect(lambda: self.main.queue_dialog())
+        bar.addWidget(queue)
+        manage = QPushButton(theme.icon("wifi"), "  " + tr("net_title") + "…")
+        manage.clicked.connect(self._manage)
+        bar.addWidget(manage)
+        v.addLayout(bar)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        self.box = QWidget()
+        self.grid = QGridLayout(self.box)
+        self.grid.setSpacing(12)
+        self.grid.setAlignment(Qt.AlignTop)
+        scroll.setWidget(self.box)
+        v.addWidget(scroll, 1)
+        self.updated = QLabel("")
+        self.updated.setObjectName("Faint")
+        v.addWidget(self.updated)
+        self._task = None
+        self.timer = QTimer(self)
+        self.timer.setInterval(POLL_MS)
+        self.timer.timeout.connect(self.poll)
+        self.timer.start()
+        QTimer.singleShot(150, self.poll)
+
+    # ------------------------------------------------------------- looking
+    def poll(self):
+        if self._task is not None and self._task.isRunning():
+            return
+        printers = list(self.printers)
+        collect = self._collect
+        self._task = Task(lambda progress, cancelled: collect(printers), self)
+        self._task.succeeded.connect(self.show_cards)
+        self._task.start()
+
+    def show_cards(self, cards):
+        self.cards = sorted(cards or [], key=lambda c: (fleet.ORDER.get(c.kind, 9), c.name.lower()))
+        while self.grid.count():
+            w = self.grid.takeAt(0).widget()
+            if w is not None:
+                w.deleteLater()
+        if not self.cards:
+            empty = QLabel(tr("fleet_none"))
+            empty.setWordWrap(True)
+            self.grid.addWidget(empty, 0, 0)
+        for i, c in enumerate(self.cards):
+            w = CardWidget(c)
+            w.clicked.connect(lambda card: self.main.queue_dialog())
+            w.menu_wanted.connect(self._menu)
+            if w.emptied_btn is not None:
+                w.emptied_btn.clicked.connect(lambda _=False, k=c.key: self._emptied(k))
+            self.grid.addWidget(w, i // COLUMNS, i % COLUMNS)
+        s = fleet.summary(self.cards)
+        text = tr("fleet_summary").format(s[fleet.PRINTING_K], s[fleet.IDLE_K] + s[fleet.QUEUE_K],
+                                          s[fleet.DONE], s[fleet.ATTENTION] + s[fleet.OFF])
+        if s.get("next"):
+            text += "  |  " + tr("fleet_next").format(s["next"][0], fmt_time(s["next"][1]))
+        self.summary.setText(text)
+        self.updated.setText(tr("fleet_updated").format(time.strftime("%H:%M:%S")))
+
+    def _emptied(self, key: str):
+        self.tracker.emptied(key)
+        for c in self.cards:
+            if c.key == key and c.kind == fleet.DONE:
+                c.kind = fleet.IDLE_K
+        self.show_cards(self.cards)
+
+    def _menu(self, card: fleet.Card, pos):
+        p = next((x for x in self.printers if x.id == card.key), None)
+        m = QMenu(self)
+        m.addAction(tr("queue_title") + "…", lambda: self.main.queue_dialog())
+        if p is not None and card.can_control and card.kind in (fleet.PRINTING_K, fleet.PAUSED_K):
+            m.addSeparator()
+            if card.kind == fleet.PRINTING_K:
+                m.addAction(tr("fleet_pause"), lambda: self._control(p, "pause"))
+            else:
+                m.addAction(tr("fleet_resume"), lambda: self._control(p, "resume"))
+            m.addAction(tr("fleet_stop"), lambda: self._control(p, "stop"))
+        m.exec(pos)
+
+    def _control(self, p, action):
+        if action == "stop" and QMessageBox.question(self, tr("fleet_title"),
+                                                     tr("fleet_stop_q").format(p.name or p.host)) != QMessageBox.Yes:
+            return
+        try:
+            network.control(p, action)
+        except Exception as exc:
+            QMessageBox.warning(self, tr("fleet_title"), str(exc))
+        self.poll()
+
+    def _manage(self):
+        self.main.network_printers()
+        self.printers = network.load_printers()
+        self.poll()
+
+    def closeEvent(self, e):
+        self.timer.stop()
+        super().closeEvent(e)

@@ -13362,3 +13362,102 @@ def test_deltamed_3delta_estimate_profiles_on_the_cs_plus():
     assert abs(cfg["shrink_xy"] - 1.0) < 1e-9                       # XY Scale 1.01 in the file
     thin = profiles.build_config("phrozen_sonic_cs_plus", "deltamed_3delta_tray_rose_cs_plus", None, {"sla_layer_height": 0.05})
     assert thin["exposure_time"] < cfg["exposure_time"]               # thicker layers longer, along the file's curve
+
+
+def test_printers_dashboard_cards_from_what_each_printer_says():
+    """The dashboard (all printers on one screen): a Phrozen printing gets its layer of layers and an end time
+    (from the queue's estimate when UniSlicer sent the file, else from the layer speed between two looks); one
+    seen printing and then idle is "finished - empty the plate" until the plate is emptied; an unreachable one
+    is "not connected" without stopping the others; an Asiga only takes builds; a Formlabs printer through
+    PreForm Server shows its job, time left and cartridge, and warns when the resin will not do for the next
+    plate."""
+    from unislicer import fleet, network, print_queue
+    q = print_queue.Queue(folder=None)
+    q.jobs = []
+    xl = network.NetPrinter("XL 4K Plus", "sdcp", "192.168.10.51", printer_id="phrozen_sonic_xl_4k_plus")
+    cs = network.NetPrinter("CS+", "sdcp", "192.168.10.53", printer_id="phrozen_sonic_cs_plus")
+    off = network.NetPrinter("LS+", "sdcp", "192.168.10.52")
+    ult = network.NetPrinter("Ultra", "asiga", "192.168.10.106", printer_id="asiga_ultra_50")
+    flash = network.NetPrinter("Flash", "asiga_cure", "192.168.10.185")
+    answers = {xl.id: {"state": "printing", "file": "plate14.prz", "layer": 100, "layers": 1000},
+               cs.id: {"state": "printing", "file": "trays.prz", "layer": 400, "layers": 400}, ult.id: {"state": "queue"}}
+
+    def status(p):
+        if p.id == off.id:
+            raise OSError("timed out")
+        return answers[p.id]
+    dev = {"id": "Form4B-ABC", "product_name": "Form 4B", "is_connected": True,
+           "printer_status": {"status": "PRINTING", "current_print_run": {
+               "name": "crowns", "status": "PRINTING", "currently_printing_layer": 140, "layer_count": 400,
+               "estimated_print_time_remaining_ms": 4980000}},
+           "cartridge_status": [{"material_name": "Precision Model", "remaining_volume_ml": 80}]}
+    tr_ = fleet.Tracker()
+    cards = fleet.collect([xl, cs, off, ult, flash], tr_, q, status_fn=status, formlabs_fn=lambda: [dev], now=1000.0)
+    by = {c.name: c for c in cards}
+    assert "Flash" not in by and len(cards) == 5                       # the curing unit is no printer card
+    assert by["XL 4K Plus"].kind == fleet.PRINTING_K and abs(by["XL 4K Plus"].percent - 10.0) < 1e-9
+    assert by["LS+"].kind == fleet.OFF and "timed out" in by["LS+"].error
+    assert by["Ultra"].kind == fleet.QUEUE_K
+    f4 = by["Form 4B · Form4B-ABC"]
+    assert f4.kind == fleet.PRINTING_K and f4.layer == 140 and f4.remaining_s == 4980.0
+    assert f4.resin == "Precision Model" and ("low_resin", 80.0) in f4.warnings and f4.printer_id == "formlabs_form4b"
+    # a second look 60 s later: 20 more layers -> 3 s a layer -> 880 layers left = 2640 s
+    answers[xl.id] = {"state": "printing", "file": "plate14.prz", "layer": 120, "layers": 1000}
+    answers[cs.id] = {"state": "idle", "file": ""}
+    cards = {c.name: c for c in fleet.collect([xl, cs], tr_, q, status_fn=status, formlabs_fn=lambda: [], now=1060.0)}
+    assert abs(cards["XL 4K Plus"].remaining_s - 2640.0) < 1e-6
+    assert cards["CS+"].kind == fleet.DONE and cards["CS+"].file == "trays.prz"   # finished: empty the plate
+    tr_.emptied(cs.id)
+    again = {c.name: c for c in fleet.collect([cs], tr_, q, status_fn=status, formlabs_fn=lambda: [], now=1070.0)}
+    assert again["CS+"].kind == fleet.IDLE_K
+    # the plate UniSlicer sent: its own estimate gives the end; the next plate needs more resin than is left
+    job = q.add(xl.id, "/x/plate14.prz", "plate14", time_s=3600.0)
+    q.mark(job.id, "sent")
+    job.sent = 1000.0
+    q.add(xl.id, "/x/next.prz", "next", material="210 ml")
+    c = fleet.network_card(xl, answers[xl.id], "", fleet.Tracker(), q, now=1600.0)
+    assert c.remaining_s == 3000.0 and c.queue == 1 and c.next_need_ml == 210.0
+    c.resin_left_ml = 80.0
+    fleet.check_next_job(c)
+    assert ("not_enough", 80.0, 210.0) in c.warnings and c.kind == fleet.PRINTING_K
+    s = fleet.summary(list(by.values()))
+    assert s[fleet.PRINTING_K] == 3 and s["next"][0] == "Form 4B · Form4B-ABC"
+
+
+def test_printers_dashboard_window(tmp_path):
+    """The dashboard window: a card per printer, worst first, the summary line, "plate emptied" on a finished
+    one; opened from the File menu (All printers…)."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer import fleet
+        from unislicer.gui.main_window import MainWindow
+        from unislicer.gui.fleet_dialog import FleetDialog, CardWidget
+        w = MainWindow(); app.processEvents()
+        cards = [fleet.Card("a", "XL 4K Plus", "Phrozen", printer_id="phrozen_sonic_xl_4k_plus", kind=fleet.PRINTING_K,
+                            file="plate", layer=612, layers=987, percent=62.0, remaining_s=2880),
+                 fleet.Card("b", "CS+", "Phrozen", printer_id="phrozen_sonic_cs_plus", kind=fleet.DONE, file="trays"),
+                 fleet.Card("c", "Form 4BL", "Formlabs", kind=fleet.ATTENTION, resin="Precision Model",
+                            resin_left_ml=80, warnings=[("not_enough", 80, 210)])]
+        d = FleetDialog(w, collect_fn=lambda printers: cards)
+        d.show_cards(cards)
+        app.processEvents()
+        shown = [d.grid.itemAt(i).widget().card.name for i in range(d.grid.count())]
+        assert shown == ["Form 4BL", "CS+", "XL 4K Plus"], shown          # worst first
+        assert "1" in d.summary.text()
+        done = d.grid.itemAt(1).widget()
+        assert isinstance(done, CardWidget) and done.emptied_btn is not None
+        d.tracker.finished["b"] = ("trays", 0)
+        done.emptied_btn.click(); app.processEvents()
+        assert all(c.kind != fleet.DONE for c in d.cards)
+        assert callable(w.fleet_dialog)
+        print("ok")
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _home = str(tmp_path / "home")
+    env = dict(os.environ, HOME=_home, USERPROFILE=_home)
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]

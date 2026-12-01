@@ -44,7 +44,7 @@ to the program gets a new number.</p>
 <h3>The menu bar</h3>
 <ul>
 <li>{t:menu_file}: {t:new_project} ({k:new_project}), {t:open}, {t:open_project}, {t:recent_files}, {t:save_project}, {t:slice}, {t:export_print},
-{t:export_as}, {t:export_stl}, {t:report_save}, the print library, {t:net_title}, {t:queue_title} and {t:menu_exit}.</li>
+{t:export_as}, {t:export_stl}, {t:report_save}, the print library, {t:net_title}, {t:queue_title}, {t:fleet_title} and {t:menu_exit}.</li>
 <li>{t:menu_edit}: {t:undo}, {t:redo}, {t:select_all}, {t:duplicate}, {t:multiply}, {t:delete}, arranging and
 aligning, {t:center}, {t:move_to}, {t:scale_to}, {t:rename}, {t:model_settings}, {t:assemble_models}, {t:merge_models}, {t:hide_models}
 and {t:show_all_models}.</li>
@@ -205,6 +205,10 @@ export.</li>
 <li>{t:export_stl} - the models with their supports as STL.</li>
 <li>{t:net_title} - finds printers on the network and sends to them directly; {t:queue_title} - several jobs in a
 row.</li>
+<li>{t:fleet_title} - every printer of the lab on one screen: what each one prints, at which layer, when it ends, which resin
+it has and what waits for it in the queue. Those needing attention and those finished (empty the plate) come first, then the
+printing and free ones. Refreshes every 10 seconds; a click opens the queue, the right button pauses, resumes or stops a
+print. Formlabs printers appear while PreForm Server runs, with their cartridge and the resin left in it.</li>
 <li>{t:fl_menu} - through PreForm Server: open PreForm → File → Start PreForm Server, click Connect, choose the
 printer and the resin (picked for you from the resin chosen in UniSlicer) and send.</li>
 <li>{t:remote_title} - watch and control the network printers from a phone or a browser with a Google account

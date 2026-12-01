@@ -1,0 +1,300 @@
+"""All the lab's printers at a glance (the printers dashboard): one card per printer - what it does, how far it
+is, when it ends, what resin it has, what waits for it, and whether someone has to go to it.
+
+Each kind reports what it can:
+* network printers (Phrozen SDCP, Creality, OctoPrint, Moonraker, PrusaLink): state, file, layer of layers
+  (network.printer_status). When the plate was sent from UniSlicer's queue the end time comes from its own
+  estimate; otherwise from how fast the layers go between two looks.
+* Formlabs printers: through PreForm Server, when it runs on this computer (GET /devices/) - state, the job and
+  its layer, the time left, the resin tank and the cartridge (and how much resin is left in it).
+* Asiga: the printer takes builds into its queue; its own state is not read yet (shown as such).
+
+Pure logic (no Qt): fleet_dialog shows the cards; the tests feed it made-up answers."""
+from __future__ import annotations
+
+import re
+import time
+from dataclasses import dataclass, field
+
+from . import network, print_queue
+
+PRINTING = {"printing", "receiving file", "exposure test", "device test", "busy", "running", "preprint", "postprint"}
+PAUSED = {"paused", "pausing"}
+FINISHED = {"complete", "completed", "finished", "done"}
+IDLE = {"idle", "ready", "standby", "operational", "stopped", "cancelled", "folder"}
+ERROR_WORDS = ("error", "fail", "fault", "offline", "disconnected", "jam", "empty", "alarm")
+
+# card kinds, worst first (the dashboard sorts by them and colours them)
+ATTENTION, DONE, PRINTING_K, PAUSED_K, IDLE_K, QUEUE_K, OFF = "attention", "done", "printing", "paused", "idle", \
+    "queue", "off"
+
+
+@dataclass
+class Card:
+    key: str                         # NetPrinter.id, or "formlabs:<serial>"
+    name: str
+    vendor: str = ""                 # Phrozen / Formlabs / Asiga / ...
+    where: str = ""                  # its address, or "PreForm Server"
+    printer_id: str = ""             # the UniSlicer printer profile (its picture)
+    kind: str = OFF                  # one of the card kinds above
+    state: str = ""                  # the printer's own word
+    file: str = ""
+    layer: int | None = None
+    layers: int | None = None
+    percent: float | None = None
+    remaining_s: float | None = None
+    resin: str = ""                  # what is in it (Formlabs: the tank / cartridge)
+    resin_left_ml: float | None = None
+    queue: int = 0                   # jobs waiting for it in UniSlicer's queue
+    next_job: str = ""
+    next_need_ml: float | None = None
+    warnings: list = field(default_factory=list)
+    error: str = ""
+    can_control: bool = False
+
+    @property
+    def ends_at(self) -> float | None:
+        return time.time() + self.remaining_s if self.remaining_s is not None else None
+
+
+def _ml(text) -> float | None:
+    """'12.4 ml' / '0.8 L' / 640 -> millilitres."""
+    if isinstance(text, (int, float)):
+        return float(text)
+    m = re.search(r"([\d.]+)\s*(ml|mL|l|L)\b", str(text or ""))
+    if not m:
+        return None
+    v = float(m.group(1))
+    return v * 1000.0 if m.group(2).lower() == "l" else v
+
+
+def _num(v) -> float | None:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def kind_of(state: str, err: str = "") -> str:
+    s = (state or "").strip().lower()
+    if err:
+        return OFF
+    if any(w in s for w in ERROR_WORDS):
+        return ATTENTION
+    if s in PAUSED:
+        return PAUSED_K
+    if s in PRINTING or "print" in s:
+        return PRINTING_K
+    if s in FINISHED:
+        return DONE
+    if s == "queue":
+        return QUEUE_K
+    if s in IDLE or not s:
+        return IDLE_K
+    return IDLE_K
+
+
+class Tracker:
+    """What the dashboard remembers between looks: when a printer's layer was last seen (for its speed) and
+    which printers finished a print since the plate was last emptied."""
+
+    def __init__(self):
+        self.seen: dict = {}          # key -> (time, layer, file)
+        self.speed: dict = {}         # key -> seconds per layer
+        self.was_printing: dict = {}  # key -> the file it was printing
+        self.finished: dict = {}      # key -> (file, when)
+
+    def layer_rate(self, key: str, file: str, layer, now: float) -> float | None:
+        if layer is None:
+            return self.speed.get(key)
+        prev = self.seen.get(key)
+        self.seen[key] = (now, layer, file)
+        if prev and prev[2] == file and layer > prev[1] and now > prev[0]:
+            s = (now - prev[0]) / (layer - prev[1])
+            old = self.speed.get(key)
+            self.speed[key] = s if old is None else 0.6 * old + 0.4 * s     # steadier than one sample
+        elif prev and prev[2] != file:
+            self.speed.pop(key, None)
+        return self.speed.get(key)
+
+    def note(self, card: Card, now: float) -> None:
+        """A printer seen printing and now idle has finished: its plate waits to be emptied (until the user
+        says it is, or it starts again)."""
+        if card.kind == PRINTING_K:
+            self.was_printing[card.key] = card.file
+            self.finished.pop(card.key, None)
+        elif card.kind in (IDLE_K, DONE) and card.key in self.was_printing:
+            self.finished[card.key] = (card.file or self.was_printing.pop(card.key), now)
+            self.was_printing.pop(card.key, None)
+        if card.key in self.finished and card.kind in (IDLE_K, DONE):
+            card.kind = DONE
+            if not card.file:
+                card.file = self.finished[card.key][0]
+
+    def emptied(self, key: str) -> None:
+        self.finished.pop(key, None)
+
+
+def _queue_info(card: Card, queue: print_queue.Queue | None, printer_key: str) -> None:
+    if queue is None:
+        return
+    waiting = queue.for_printer(printer_key, waiting_only=True)
+    card.queue = len(waiting)
+    if waiting:
+        card.next_job = waiting[0].name or ""
+        card.next_need_ml = _ml(waiting[0].material)
+
+
+def _sent_estimate(queue: print_queue.Queue | None, printer_key: str, file: str, now: float) -> float | None:
+    """Seconds left from UniSlicer's own estimate, when this file was sent from the queue."""
+    if queue is None or not file:
+        return None
+    stem = re.sub(r"\.[^.]+$", "", file).lower()
+    for j in queue.for_printer(printer_key):
+        if j.state == "sent" and j.time_s and j.sent and stem and stem in (j.name or j.path).lower():
+            return max(0.0, j.sent + j.time_s - now)
+    return None
+
+
+def network_card(p: network.NetPrinter, status: dict | None, err: str, tracker: Tracker,
+                 queue: print_queue.Queue | None = None, now: float | None = None) -> Card:
+    now = time.time() if now is None else now
+    vendor = {"sdcp": "Phrozen", "asiga": "Asiga", "asiga_cure": "Asiga", "folder": ""}.get(p.kind, p.kind.title())
+    st = status or {}
+    card = Card(key=p.id, name=p.name or p.host, vendor=vendor, where=p.host, printer_id=p.printer_id,
+                state=str(st.get("state", "") or ""), file=str(st.get("file", "") or ""),
+                layer=st.get("layer") if isinstance(st.get("layer"), int) else None,
+                layers=st.get("layers") if isinstance(st.get("layers"), int) else None,
+                percent=_num(st.get("percent")), error=err, can_control=network.can_control(p.kind))
+    card.kind = kind_of(card.state, err)
+    if card.percent is None and card.layer is not None and card.layers:
+        card.percent = 100.0 * card.layer / card.layers
+    if card.kind == PRINTING_K:
+        card.remaining_s = _sent_estimate(queue, p.id, card.file, now)
+        rate = tracker.layer_rate(p.id, card.file, card.layer, now)
+        if card.remaining_s is None and rate and card.layers and card.layer is not None:
+            card.remaining_s = max(0.0, (card.layers - card.layer) * rate)
+    _queue_info(card, queue, p.id)
+    tracker.note(card, now)
+    return card
+
+
+# ---------------------------------------------------------------- Formlabs (PreForm Server)
+def _dig(d, *keys):
+    """The first value under any of ``keys``, searching nested dicts / lists (PreForm Server's device answer
+    nests the job under printer_status / current_print_run; the exact shape changes between versions)."""
+    want = {k.lower() for k in keys}
+    stack = [d]
+    while stack:
+        x = stack.pop(0)
+        if isinstance(x, dict):
+            for k, v in x.items():
+                if str(k).lower() in want and v not in (None, "", [], {}):
+                    return v
+            stack.extend(v for v in x.values() if isinstance(v, (dict, list)))
+        elif isinstance(x, list):
+            stack.extend(v for v in x if isinstance(v, (dict, list)))
+    return None
+
+
+def formlabs_card(dev: dict, tracker: Tracker, now: float | None = None) -> Card:
+    now = time.time() if now is None else now
+    serial = str(dev.get("id") or dev.get("serial") or dev.get("name") or "?")
+    product = str(dev.get("product_name") or dev.get("machine_type_id") or "Formlabs")
+    pstat = dev.get("printer_status") if isinstance(dev.get("printer_status"), dict) else {}
+    run = _dig(dev, "current_print_run") or {}
+    state = str(_dig(pstat, "status", "state") or dev.get("status") or "")
+    if isinstance(run, dict) and run and str(_dig(run, "status") or "").upper() in ("PRINTING", "PREPRINT", "POSTPRINT"):
+        state = state or "printing"
+    card = Card(key="formlabs:" + serial, name=f"{product} · {serial}" if serial not in product else product,
+                vendor="Formlabs", where="PreForm Server", state=state.lower())
+    pid = {"form 4b": "formlabs_form4b", "form 4bl": "formlabs_form4bl", "form 4": "formlabs_form4",
+           "form 4l": "formlabs_form4l", "form 3+": "formlabs_form3_plus", "form 3l": "formlabs_form3l"}
+    card.printer_id = pid.get(product.lower().replace("_", " ").strip(), "")
+    if isinstance(run, dict) and run:
+        card.file = str(_dig(run, "name", "print_name", "job_name") or "")
+        card.layer = int(_num(_dig(run, "currently_printing_layer", "current_layer")) or 0) or None
+        card.layers = int(_num(_dig(run, "layer_count", "total_layers")) or 0) or None
+        ms = _num(_dig(run, "estimated_print_time_remaining_ms", "estimated_time_remaining_ms"))
+        card.remaining_s = ms / 1000.0 if ms is not None else None
+        if card.layer and card.layers:
+            card.percent = 100.0 * card.layer / card.layers
+        if str(_dig(run, "status") or "").upper() in ("PRINTING", "PREPRINT", "POSTPRINT", "PAUSING", "PAUSED"):
+            state = str(_dig(run, "status")).lower()
+            card.state = state
+    card.kind = kind_of(card.state)
+    if dev.get("is_connected") is False or str(dev.get("connection_type", "")).upper() == "DISCONNECTED":
+        card.kind, card.error = OFF, "not connected"
+    tank = dev.get("tank_status") if isinstance(dev.get("tank_status"), dict) else {}
+    cart = dev.get("cartridge_status")
+    cart = cart[0] if isinstance(cart, list) and cart else (cart if isinstance(cart, dict) else {})
+    resin = _dig(cart, "material_name", "material", "display_name") or _dig(tank, "material_name", "material")
+    card.resin = str(resin or "")
+    left = _num(_dig(cart, "remaining_volume_ml", "volume_remaining_ml", "remaining_ml"))
+    if left is None:
+        left = _num(_dig(cart, "remaining_volume", "volume_remaining"))
+    card.resin_left_ml = left
+    if card.resin_left_ml is not None and card.resin_left_ml < 100:
+        card.warnings.append(("low_resin", card.resin_left_ml))
+    tracker.note(card, now)
+    return card
+
+
+def formlabs_devices(timeout: float = 2.0) -> list[dict]:
+    """The printers PreForm Server knows, if it runs on this computer ([] when it does not - it is never
+    started just for the dashboard)."""
+    from . import formlabs
+    try:
+        c = formlabs.Client(timeout=timeout)
+        _, r = c.request("GET", "/devices/", timeout=timeout)
+        return [d for d in (r or {}).get("devices", []) or [] if isinstance(d, dict)]
+    except Exception:
+        return []
+
+
+# ---------------------------------------------------------------- the whole board
+def check_next_job(card: Card) -> None:
+    """A warning when the resin left will not do for the next plate waiting for this printer."""
+    if card.next_need_ml and card.resin_left_ml is not None and card.resin_left_ml < card.next_need_ml:
+        card.warnings.append(("not_enough", card.resin_left_ml, card.next_need_ml))
+    if card.warnings and card.kind not in (OFF,):
+        card.kind = ATTENTION if card.kind != PRINTING_K else card.kind
+
+
+ORDER = {ATTENTION: 0, DONE: 1, PRINTING_K: 2, PAUSED_K: 3, IDLE_K: 4, QUEUE_K: 5, OFF: 6}
+
+
+def summary(cards: list[Card]) -> dict:
+    """Counts per kind and the printer that ends next."""
+    out = {k: 0 for k in ORDER}
+    for c in cards:
+        out[c.kind] = out.get(c.kind, 0) + 1
+    ending = [c for c in cards if c.kind == PRINTING_K and c.remaining_s is not None]
+    nxt = min(ending, key=lambda c: c.remaining_s) if ending else None
+    out["next"] = (nxt.name, nxt.remaining_s) if nxt else None
+    return out
+
+
+def collect(printers: list[network.NetPrinter], tracker: Tracker, queue: print_queue.Queue | None = None,
+            status_fn=None, formlabs_fn=None, now: float | None = None) -> list[Card]:
+    """Ask every printer (in the caller's thread - the dashboard runs it in the background) and make the cards.
+    One printer off never stops the others."""
+    status_fn = status_fn or network.printer_status
+    formlabs_fn = formlabs_fn if formlabs_fn is not None else formlabs_devices
+    cards = []
+    for p in printers:
+        if p.kind == "asiga_cure":
+            continue                               # the curing unit: shown with its printers' builds, not alone
+        if p.kind == "folder":
+            st, err = {"state": "folder"}, ""
+        else:
+            try:
+                st, err = status_fn(p), ""
+            except Exception as exc:
+                st, err = None, str(exc) or type(exc).__name__
+        cards.append(network_card(p, st, err, tracker, queue, now))
+    for dev in formlabs_fn() or []:
+        cards.append(formlabs_card(dev, tracker, now))
+    for c in cards:
+        check_next_job(c)
+    return cards

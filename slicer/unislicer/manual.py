@@ -62,7 +62,7 @@ CHAPTERS = (
 <h3>שורת התפריטים</h3>
 <ul>
 <li>{t:menu_file}: {t:new_project} ({k:new_project}), {t:open}, {t:open_project}, {t:recent_files}, {t:save_project}, {t:slice}, {t:export_print},
-{t:export_as}, {t:export_stl}, {t:report_save}, ספריית ההדפסות, {t:net_title}, {t:queue_title} ו{t:menu_exit}.</li>
+{t:export_as}, {t:export_stl}, {t:report_save}, ספריית ההדפסות, {t:net_title}, {t:queue_title}, {t:fleet_title} ו{t:menu_exit}.</li>
 <li>{t:menu_edit}: {t:undo}, {t:redo}, {t:select_all}, {t:duplicate}, {t:multiply}, {t:delete}, הסידור והיישור,
 {t:center}, {t:move_to}, {t:scale_to}, {t:rename}, {t:model_settings}, {t:assemble_models}, {t:merge_models}, {t:hide_models} ו{t:show_all_models}.</li>
 <li>{t:menu_info}: {t:assistant}, {t:estimate_title}, {t:manual_menu} ({k:manual}), {t:menu_shortcuts},
@@ -209,6 +209,9 @@ SL1, ZIP של CHITUBOX, SLC / CLI ל-SLA תעשייתי, ו-3MF ל-PreForm / Gra
 <li>{t:project_auto} - שומר קובץ פרויקט ליד כל קובץ הדפסה, כדי לפתוח את הפלטה שוב.</li>
 <li>{t:export_stl} - המודלים עם התמיכות כ-STL.</li>
 <li>{t:net_title} - איתור מדפסות ברשת ושליחה ישירה; {t:queue_title} - כמה עבודות ברצף.</li>
+<li>{t:fleet_title} - כל מדפסות המעבדה במסך אחד: מה כל אחת מדפיסה, באיזו שכבה, מתי תסתיים, איזה שרף יש בה ומה מחכה לה בתור.
+למעלה מופיעות המדפסות שדורשות טיפול ושסיימו (לפנות את הפלטה), אחריהן המדפיסות והפנויות. מתעדכן כל 10 שניות; לחיצה על כרטיס פותחת את התור,
+לחיצה ימנית משהה, ממשיכה או עוצרת הדפסה. מדפסות Formlabs מופיעות כש-PreForm Server פועל, עם המחסנית והשרף שנשאר בה.</li>
 <li>{t:fl_menu} - דרך PreForm Server: פותחים PreForm ← File ← Start PreForm Server, לוחצים התחבר, בוחרים
 מדפסת ושרף (נבחר מעצמו לפי השרף ב-UniSlicer) ושולחים.</li>
 <li>{t:remote_title} - צפייה ושליטה במדפסות הרשת מהטלפון או מדפדפן, עם חשבון Google (התוכנה צריכה להישאר
@@ -251,7 +254,7 @@ MENU_KEYS = ("open", "shapes", "add_text", "void_title", "ocp_button", "auto_pre
              "open_project", "recent_files", "save_project", "export_stl", "estimate_title", "report_save",
              "report_auto", "project_auto", "auto_close_holes", "open_up_menu", "tissue_up_menu",
              "upd_check_now", "upd_check_start", "safe_mode_menu", "mouse_menu", "ap_show_menu", "show_defects", "export_as",
-             "export_library_open", "export_library_choose", "net_title", "fl_menu", "queue_title",
+             "export_library_open", "export_library_choose", "net_title", "fl_menu", "queue_title", "fleet_title",
              "remote_title", "cad_title", "multiply", "cut_height", "split_parts", "repair_mesh",
              "repair_advanced", "texture_title", "pixel_edit", "prepare", "preview", "assistant", "theme",
              "manual_menu", "menu_file", "menu_edit", "menu_info", "menu_exit", "select_all", "center", "move_to",

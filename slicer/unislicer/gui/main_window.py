@@ -490,6 +490,7 @@ class MainWindow(QMainWindow):
         f.addSeparator()
         add(f, tr("net_title") + "…", self.network_printers, "", "wifi")
         add(f, tr("queue_title") + "…", self.queue_dialog, "", "layers")
+        add(f, tr("fleet_title") + "…", self.fleet_dialog, "", "wifi")
         f.addSeparator()
         add(f, tr("menu_exit"), self.close, "Alt+F4", "x")
 
@@ -701,6 +702,7 @@ class MainWindow(QMainWindow):
         mm.addAction(theme.icon("wifi"), tr("net_title") + "…", self.network_printers)
         mm.addAction(theme.icon("wifi"), tr("fl_menu"), self.send_to_formlabs)
         mm.addAction(theme.icon("layers"), tr("queue_title") + "…", self.queue_dialog)
+        mm.addAction(theme.icon("wifi"), tr("fleet_title") + "…", self.fleet_dialog)
         mm.addAction(theme.icon("wifi"), tr("remote_title") + "…", self.remote_control)
         from .settings_panel import FDM_ENABLED
         if FDM_ENABLED:                                  # filament printing is not offered (resin only)
@@ -8555,6 +8557,17 @@ class MainWindow(QMainWindow):
             return
         text = tr("remote_cmd_" + action) if ("remote_cmd_" + action) in i18n.STRINGS else action
         self.status.setText(tr("remote_cmd_done").format(text) if ok else tr("remote_cmd_failed").format(text, msg))
+
+    # ================================================================ all printers (dashboard)
+    def fleet_dialog(self):
+        from .fleet_dialog import FleetDialog
+        dlg = getattr(self, "_fleet_dialog", None)
+        if dlg is None or not dlg.isVisible():
+            dlg = FleetDialog(self)
+            self._fleet_dialog = dlg
+        dlg.show()
+        dlg.raise_()
+        return dlg
 
     # ================================================================ print queue (Schedule view)
     def queue_dialog(self):
