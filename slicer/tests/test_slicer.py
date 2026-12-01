@@ -13002,7 +13002,7 @@ def test_asiga_materials_worked_out_from_their_files():
         c.read_string(text)
         return {s: dict(c.items(s)) for s in c.sections()}
     files = ab.material_files()
-    assert len(files) == 30                      # Asiga's 25 + the lab's 5 open-library files
+    assert len(files) == 32                      # Asiga's 25 + the lab's 7 open-library files (Rodin, VoxelPrint, 3Delta)
     with open(files["Asiga DentaFORM Beige"], "rb") as fh:
         raw = fh.read()
     for model, n in (("Ultra", 335), ("Max 2", 421)):
@@ -13013,7 +13013,7 @@ def test_asiga_materials_worked_out_from_their_files():
         assert "Asiga DentaGUIDE" in ok and "Asiga SuperCAST X" in ok   # 11 Asiga + 2 Rodin + Denture Base + 2 VoxelPrint
         # also the files that leave the light to the printer (DentaMODEL, at the light it reports) and those with
         # curves at other lights than theirs (DentaTRY: between them)
-        assert len(ok) == 22 and "Asiga DentaMODEL" in ok and "Asiga DentaTRY" in ok
+        assert len(ok) == 24 and "Asiga DentaMODEL" in ok and "Asiga DentaTRY" in ok
         for left_out in ("Asiga SuperWAX v2", "Asiga SuperCAST HD"):
             assert left_out not in ok
     guide = ab.load_template("Ultra", "Asiga DentaGUIDE")
@@ -13125,7 +13125,8 @@ def test_asiga_resins_show_asiga_bottles():
         assert pi.large_photo_path(mid).endswith(".jpg")
     assert pi.photo_path("asigabuild_ultra_asiga_supercast_x", "materials") is None
     listed = [k for k, v in profiles.load("materials").items() if k.startswith("asigabuild_")]
-    assert listed and all(pi.photo_path(k, "materials") for k in listed if "supercast" not in k and "superwax" not in k)
+    assert listed and all(pi.photo_path(k, "materials") for k in listed
+                          if "supercast" not in k and "superwax" not in k and "3delta" not in k)   # no photo: drawn
 
 
 def test_only_the_labs_max2_is_offered():
@@ -13324,3 +13325,22 @@ def test_asiga_dentamodel_on_the_max2_as_composer_prints_it():
     for pid in ("asigabuild_max_2_asiga_dentamodel", "asigabuild_ultra_asiga_dentamodel"):
         m = profiles.load("materials")[pid]
         assert not m.get("calculated") and profiles.display_name(m, "en") == "DentaMODEL" and m["resin_type"] == "model"
+
+
+def test_asiga_3delta_materials_from_the_lab():
+    """The lab's DeltaMed 3Delta files (Tray Rose, Gingiva Mask) for the Ultra and MAX 2, kept byte for byte:
+    worked out like the others, under DeltaMed in the list; Tray Rose caps its burn-in light at 2 mW/cm2 in its
+    file ("Burn-In Light Intensity/Maximum=2 ;dont touch this") - on the MAX 2 too, where a file without a
+    burn-in light burns in at its normal one (the Gingiva Mask: 8)."""
+    from unislicer import asiga_build as ab, profiles
+    files = ab.material_files()
+    assert "3Delta Tray Rose" in files and "3Delta Gingiva Mask" in files
+    tray = ab.load_template("Max 2", "3Delta Tray Rose")
+    assert ab.burn_in_light(tray["material"], "Max 2") == (2.0, 2.0)
+    assert ab.burn_in_light(ab.load_template("Max 2", "3Delta Gingiva Mask")["material"], "Max 2") == (8.0, 8.0)
+    b, n = ab._mode_exposures(tray, "fast_sep")
+    assert abs(b - ab.burn_in_energy(tray["material"], 2.0) / 2.0) < 1e-9
+    assert abs(n - ab.layer_energy(tray["material"], 0.05, 9.3) / 9.3) < 1e-9
+    mats = profiles.load("materials")
+    for pid, kind in (("asigabuild_ultra_3delta_gingiva_mask", "gingiva"), ("asigabuild_max_2_3delta_tray_rose", "other")):
+        assert mats[pid]["vendor"] == "DeltaMed" and mats[pid]["resin_type"] == kind and mats[pid]["calculated"]

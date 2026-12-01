@@ -190,8 +190,14 @@ def burn_in_light(mat: dict, printer_class: str) -> tuple[float, float]:
     printer = PRINTER_BURN_IN.get(printer_class, {}).get("light")
     if own is None:
         base = printer or _num(mat["Curing"].get("Light Intensity"), 1.0) or 1.0
-        return base, base
-    return max(own, printer or own), own
+        fast, regular = base, base
+    else:
+        fast, regular = max(own, printer or own), own
+    # a file may cap it instead (3Delta Tray Rose: "Burn-In Light Intensity/Maximum=2 ;dont touch this")
+    cap = _num(mat["Curing"].get("Burn-In Light Intensity/Maximum"))
+    if cap:
+        fast, regular = min(fast, cap), min(regular, cap)
+    return fast, regular
 
 
 def layer_energy(mat: dict, layer: float, intensity: float | None = None) -> float:
