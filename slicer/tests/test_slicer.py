@@ -12383,8 +12383,9 @@ def test_resin_bottle_photos_shipped_for_the_labs_resins():
     from unislicer import asiga_build
     asiga = {"asiga_" + "".join(ch if ch.isalnum() else "_" for ch in name.lower()[6:])
              for name in asiga_build.material_files()}           # one photo per Asiga material, for every printer
+    shared = {photo for _key, photo in pi._ASIGA_OPEN_PHOTOS}     # one bottle shared by a maker's resins
     for n in names:
-        assert n[:-4] in mats or n[:-4] in asiga, n
+        assert n[:-4] in mats or n[:-4] in asiga or n[:-4] in shared, n
         img = QImage(os.path.join(pi.MATERIAL_BUILTIN_DIR, n))
         assert (img.width(), img.height()) == (166, 256) and img.hasAlphaChannel(), n
     for pid in ("fgm_voxelprint_ceramic_lt", "fgm_voxelprint_temp", "fgm_voxelprint_splint_tough",
