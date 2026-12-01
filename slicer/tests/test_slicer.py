@@ -13344,3 +13344,20 @@ def test_asiga_3delta_materials_from_the_lab():
     mats = profiles.load("materials")
     for pid, kind in (("asigabuild_ultra_3delta_gingiva_mask", "gingiva"), ("asigabuild_max_2_3delta_tray_rose", "other")):
         assert mats[pid]["vendor"] == "DeltaMed" and mats[pid]["resin_type"] == kind and mats[pid]["calculated"]
+
+
+def test_deltamed_3delta_estimate_profiles_on_the_cs_plus():
+    """The lab asked for the 3Delta Tray Rose and Gingiva Mask on the Phrozen Sonic CS+ as an estimate: the
+    curve and first layers from DeltaMed's Asiga files, the level of Saremco Crowntec on the CS+ (Phrozen's
+    own times) - marked as an estimate until an exposure test. Offered on the CS+ only, under DeltaMed."""
+    mats = profiles.load("materials")
+    tray, gum = mats["deltamed_3delta_tray_rose_cs_plus"], mats["deltamed_3delta_gingiva_mask_cs_plus"]
+    for m in (tray, gum):
+        assert m["vendor"] == "DeltaMed" and m["printers"] == ["phrozen_sonic_cs_plus"] and m["estimate"]
+        assert not profiles.hidden_on("phrozen_sonic_cs_plus", m) and profiles.hidden_on("phrozen_sonic_ls_plus", m)
+        assert "(estimate)" in profiles.display_name(m, "en")
+    assert tray["resin_type"] == "other" and gum["resin_type"] == "gingiva"
+    cfg = profiles.build_config("phrozen_sonic_cs_plus", "deltamed_3delta_tray_rose_cs_plus", None, {"sla_layer_height": 0.1})
+    assert abs(cfg["shrink_xy"] - 1.0) < 1e-9                       # XY Scale 1.01 in the file
+    thin = profiles.build_config("phrozen_sonic_cs_plus", "deltamed_3delta_tray_rose_cs_plus", None, {"sla_layer_height": 0.05})
+    assert thin["exposure_time"] < cfg["exposure_time"]               # thicker layers longer, along the file's curve
