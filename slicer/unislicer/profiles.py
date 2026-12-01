@@ -67,9 +67,29 @@ def files_stamp() -> tuple:
     now = time.monotonic()
     if _STAMP[1] is not None and now - _STAMP[0] < 5.0:
         return _STAMP[1]
+    if _STAMP[1] is not None:
+        # stale: the files are looked at on a thread of their own, and the last stamp is used meanwhile - the
+        # lab's performance log (2026-11-30) still had the window stop 0.9-1.8 s every few seconds in this look
+        # (getmtime, on the window's thread). A file edited by hand shows a few seconds later; a save from the
+        # program clears the stamp and is read at once.
+        if not _STAMP_BUSY.locked():
+            _STAMP[0] = now                           # one look at a time
+            threading.Thread(target=_refresh_stamp, name="profile-stamp", daemon=True).start()
+        return _STAMP[1]
     _STAMP[1] = _files_stamp()
     _STAMP[0] = now
     return _STAMP[1]
+
+
+_STAMP_BUSY = threading.Lock()
+
+
+def _refresh_stamp() -> None:
+    with _STAMP_BUSY:
+        fresh = _files_stamp()
+        if _STAMP[1] is not None:                    # not cleared by a save meanwhile (that one reads it itself)
+            _STAMP[1] = fresh
+            _STAMP[0] = time.monotonic()
 
 
 def _files_stamp() -> tuple:
