@@ -970,10 +970,135 @@ class _MqttLink:
                 pass
 
 
+class _V2Session:
+    """One lasting MQTT link to an SDCP V1/V2 printer (kept between the dashboard's looks): the printer
+    pushes its full state (layer, file, transfer) every few seconds over it; commands wait for their answer."""
+
+    ALL: dict = {}                     # host -> session
+
+    def __init__(self, host: str, hello: dict, timeout: float = 10.0):
+        import threading
+        self.host, self.board, self.ident = host, hello["mainboard_id"], hello.get("id", "")
+        self.timeout = timeout
+        self.cv = threading.Condition()
+        self.responses: dict = {}
+        self.status: dict = {}
+        self.seq = 0
+        self.alive = True
+        self.send_lock = threading.Lock()
+        self.link = _MqttLink(host, timeout)
+        self.link.open()
+        threading.Thread(target=self._read, name=f"sdcp-{host}", daemon=True).start()
+        self.command(0)
+        self.command(1)
+        self.command(512, {"TimePeriod": 5000})        # its state every 5 s
+
+    @classmethod
+    def get(cls, host: str, hello: dict) -> "_V2Session":
+        s = cls.ALL.get(host)
+        if s is None or not s.alive:
+            s = cls.ALL[host] = cls(host, hello)
+        return s
+
+    def _read(self):
+        try:
+            while self.alive:
+                topic, payload = self.link.next_message(time.time() + 60)
+                j = _json(payload) or {}
+                d = j.get("Data") or {}
+                with self.cv:
+                    if topic.startswith("/sdcp/response/"):
+                        self.responses[d.get("RequestID")] = d.get("Data") or {}
+                    elif topic.startswith("/sdcp/status/") and isinstance(d.get("Status"), dict):
+                        self.status = d["Status"]
+                        self.seq += 1
+                        _keep_raw(f"sdcp_{self.host}.json", j)
+                    self.cv.notify_all()
+        except (OSError, NetworkError):
+            pass
+        finally:
+            self.close()
+
+    def close(self):
+        self.alive = False
+        self.link.close()
+        with self.cv:
+            self.cv.notify_all()
+
+    def command(self, cmd: int, data=None, wait: float | None = None) -> dict:
+        rid = uuid.uuid4().hex
+        with self.send_lock:
+            self.link.publish(f"/sdcp/request/{self.board}", json.dumps(
+                {"Id": self.ident, "Data": {"Cmd": cmd, "Data": data, "From": 0, "MainboardID": self.board,
+                                            "RequestID": rid, "TimeStamp": int(time.time() * 1000)}}))
+        end = time.time() + (wait or self.timeout)
+        with self.cv:
+            while rid not in self.responses:
+                if not self.alive:
+                    raise NetworkError("the printer closed the connection")
+                left = end - time.time()
+                if left <= 0:
+                    raise NetworkError("no answer from the printer")
+                self.cv.wait(left)
+            res = self.responses.pop(rid)
+        if res.get("Ack", 0):
+            raise NetworkError(f"printer refused: code {res.get('Ack')}")
+        return res
+
+    def next_status(self, after: int, timeout: float) -> tuple[int, dict]:
+        end = time.time() + timeout
+        with self.cv:
+            while self.seq <= after:
+                if not self.alive:
+                    raise NetworkError("the printer closed the connection")
+                left = end - time.time()
+                if left <= 0:
+                    raise NetworkError("no answer from the printer")
+                self.cv.wait(left)
+            return self.seq, dict(self.status)
+
+
+def _keep_raw(name: str, data) -> None:
+    """A printer's last raw answer in ~/.unislicer (to check the dashboard against)."""
+    try:
+        d = os.path.join(os.path.expanduser("~"), ".unislicer")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, name), "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+    except (OSError, TypeError, ValueError):
+        pass
+
+
+def sdcp_state(st: dict) -> dict:
+    """The dashboard's view of an SDCP status block (V1/V2 and V3 share these names)."""
+    info = st.get("PrintInfo") if isinstance(st.get("PrintInfo"), dict) else {}
+    cur = st.get("CurrentStatus")
+    cur = cur[0] if isinstance(cur, list) and cur else cur
+    ps = info.get("Status")
+    if cur in (0, None) and ps in (None, 0, 8, 9, 16):
+        state = "idle"
+    elif ps in (5, 6):
+        state = "paused"
+    elif cur in (0, None):
+        state = "idle"
+    else:
+        state = "printing" if info else "busy"
+    layer, layers = info.get("CurrentLayer"), info.get("TotalLayer")
+    out = {"state": state, "file": info.get("Filename", "") or "",
+           "layer": layer if isinstance(layer, int) else None,
+           "layers": layers if isinstance(layers, int) and layers > 0 else None}
+    tot, now_t = info.get("TotalTicks"), info.get("CurrentTicks")
+    if state in ("printing", "paused") and isinstance(tot, (int, float)) and isinstance(now_t, (int, float)) \
+            and tot > now_t >= 0:
+        out["remaining_s"] = (tot - now_t) / 1000.0          # ticks are milliseconds
+    return out
+
+
 class _SdcpMqtt:
     """SDCP V1/V2 printers (the lab's Phrozen Sonic XL 4K Plus, firmware V1.1.4, protocol V2.0.0): no open
-    port; state from their answer to M99999, commands over MQTT (the printer connects back to UniSlicer),
-    files fetched by the printer over HTTP from UniSlicer."""
+    port; they connect back to UniSlicer over MQTT (after "M66666 <port>" on UDP 3000) and fetch files over
+    HTTP from it. The link is kept, so the dashboard reads the layer and file every few seconds; without it
+    (the Windows firewall blocks the printer) only printing / free comes from the printer's UDP answer."""
 
     def __init__(self, p: NetPrinter, timeout: float = 10.0):
         self.p, self.timeout = p, timeout
@@ -988,66 +1113,25 @@ class _SdcpMqtt:
             _remember(self.p)
         return h
 
+    def _session(self) -> _V2Session:
+        s = _V2Session.ALL.get(self.p.host)
+        if s is not None and s.alive:
+            return s
+        return _V2Session.get(self.p.host, self._hello())
+
     def test(self) -> str:
         h = self._hello()
         return f"{h['name']} · FW {h['firmware']} · SDCP {h.get('protocol', '')}".strip(" ·")
 
     def status(self) -> dict:
-        st = self._hello().get("status") or {}
-        info = st.get("PrintInfo") if isinstance(st.get("PrintInfo"), dict) else {}
-        cur = st.get("CurrentStatus")
-        cur = cur[0] if isinstance(cur, list) and cur else cur
-        ps = info.get("Status")
-        if cur in (0, None):
-            state = "idle"
-        elif ps in (5, 6):
-            state = "paused"
-        elif ps in (9, 16):
-            state = "complete"
-        elif info:
-            state = "printing"
-        else:
-            state = "busy"
-        layer, layers = info.get("CurrentLayer"), info.get("TotalLayer")
-        return {"state": state, "file": info.get("Filename", "") if state != "idle" else "",
-                "layer": layer if isinstance(layer, int) else None,
-                "layers": layers if isinstance(layers, int) and layers > 0 else None}
-
-    def _session(self, work):
-        h = self._hello()
-        link = _MqttLink(self.p.host, self.timeout)
         try:
-            link.open()
-            board = h["mainboard_id"]
-
-            def command(cmd, data=None, wait=None):
-                rid = uuid.uuid4().hex
-                link.publish(f"/sdcp/request/{board}", json.dumps(
-                    {"Id": h.get("id", ""), "Data": {"Cmd": cmd, "Data": data, "From": 0, "MainboardID": board,
-                                                     "RequestID": rid, "TimeStamp": int(time.time() * 1000)}}))
-                end = time.time() + (wait or self.timeout)
-                while True:
-                    topic, payload = link.next_message(end)
-                    j = _json(payload) or {}
-                    d = j.get("Data") or {}
-                    if topic.startswith("/sdcp/response/") and d.get("RequestID") == rid:
-                        res = d.get("Data") or {}
-                        if res.get("Ack", 0):
-                            raise NetworkError(f"printer refused: code {res.get('Ack')}")
-                        return res
-
-            command(0)
-            command(1)
-            command(512, {"TimePeriod": 5000})
-            try:
-                return work(command, link, board)
-            finally:
-                try:
-                    command(64, wait=3)
-                except NetworkError:
-                    pass
-        finally:
-            link.close()
+            s = self._session()
+            seq = s.seq
+            s.command(0)                                       # asks for its state now
+            _, st = s.next_status(seq, 4.0)
+            return sdcp_state(st)
+        except NetworkError:
+            return sdcp_state(self._hello().get("status") or {})
 
     def upload(self, path: str, name: str, progress=None, cancelled=None) -> None:
         import http.server
@@ -1077,42 +1161,39 @@ class _SdcpMqtt:
         httpd = http.server.ThreadingHTTPServer(("", 0), Handler)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         try:
-            def work(command, link, board):
-                command(256, {"Check": 0, "CleanCache": 1, "Compress": 0, "FileSize": size, "Filename": name,
-                              "MD5": md5.hexdigest(),
-                              "URL": f"http://${{ipaddr}}:{httpd.server_address[1]}{route}"})
-                busy = False
-                while True:
-                    if cancelled and cancelled():
-                        raise NetworkError("cancelled")
-                    topic, payload = link.next_message(time.time() + 60)
-                    if not topic.startswith("/sdcp/status/"):
-                        continue
-                    st = ((_json(payload) or {}).get("Data") or {}).get("Status") or {}
-                    fi = st.get("FileTransferInfo") or {}
-                    total = fi.get("FileTotalSize") or size
-                    if progress and isinstance(fi.get("DownloadOffset"), int):
-                        progress(min(1.0, fi["DownloadOffset"] / max(total, 1)))
-                    cur = st.get("CurrentStatus")
-                    cur = cur[0] if isinstance(cur, list) and cur else cur
-                    busy = busy or cur not in (0, None)
-                    whole = isinstance(fi.get("DownloadOffset"), int) and fi["DownloadOffset"] >= total
-                    if cur == 0 and fi.get("Status") == 2 and (busy or whole):   # not an earlier file's "done"
-                        if progress:
-                            progress(1.0)
-                        return
-                    if fi.get("Status") == 3:
-                        raise NetworkError("upload refused: the printer could not fetch the file")
-            self._session(work)
+            s = self._session()
+            seq = s.seq
+            s.command(256, {"Check": 0, "CleanCache": 1, "Compress": 0, "FileSize": size, "Filename": name,
+                            "MD5": md5.hexdigest(),
+                            "URL": f"http://${{ipaddr}}:{httpd.server_address[1]}{route}"})
+            busy = False
+            while True:
+                if cancelled and cancelled():
+                    raise NetworkError("cancelled")
+                seq, st = s.next_status(seq, 60)
+                fi = st.get("FileTransferInfo") or {}
+                total = fi.get("FileTotalSize") or size
+                if progress and isinstance(fi.get("DownloadOffset"), int):
+                    progress(min(1.0, fi["DownloadOffset"] / max(total, 1)))
+                cur = st.get("CurrentStatus")
+                cur = cur[0] if isinstance(cur, list) and cur else cur
+                busy = busy or cur not in (0, None)
+                whole = isinstance(fi.get("DownloadOffset"), int) and fi["DownloadOffset"] >= total
+                if cur == 0 and fi.get("Status") == 2 and (busy or whole):   # not an earlier file's "done"
+                    if progress:
+                        progress(1.0)
+                    return
+                if fi.get("Status") == 3:
+                    raise NetworkError("upload refused: the printer could not fetch the file")
         finally:
             httpd.shutdown()
             httpd.server_close()
 
     def start(self, name: str) -> None:
-        self._session(lambda command, link, board: command(128, {"Filename": name, "StartLayer": 0}))
+        self._session().command(128, {"Filename": name, "StartLayer": 0})
 
     def control(self, action):
-        self._session(lambda command, link, board: command({"pause": 129, "stop": 130, "resume": 131}[action]))
+        self._session().command({"pause": 129, "stop": 130, "resume": 131}[action])
 
 
 _UDP_HOSTS: set[str] = set()      # hosts found to speak the older UDP protocol (asked once per run)

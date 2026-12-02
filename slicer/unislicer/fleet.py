@@ -134,11 +134,8 @@ class Tracker:
         elif card.kind in (IDLE_K, DONE) and card.key in self.was_printing:
             self.finished[card.key] = (card.file or self.was_printing.pop(card.key), now)
             self.was_printing.pop(card.key, None)
-        # idle with its last print at its last layer (the LS+: "480 / 480 · 100%", shown as free): finished too,
-        # until its plate is emptied
-        if (card.kind == IDLE_K and card.layers and card.layer == card.layers and card.file
-                and self.emptied_files.get(card.key) != card.file):
-            self.finished.setdefault(card.key, (card.file, now))
+        # an idle printer still showing an old print at its last layer is NOT taken as finished: the lab's LS+
+        # showed "480 / 480" long after its plate was emptied - only a print seen ending here counts
         if card.key in self.finished and card.kind in (IDLE_K, DONE):
             card.kind = DONE
             if not card.file:
@@ -280,6 +277,10 @@ def formlabs_card(dev: dict, tracker: Tracker, now: float | None = None) -> Card
         if str(_dig(run, "status") or "").upper() in ("PRINTING", "PREPRINT", "POSTPRINT", "PAUSING", "PAUSED"):
             state = str(_dig(run, "status")).lower()
             card.state = state
+    if card.remaining_s is None:
+        ms = _num(dev.get("estimated_print_time_remaining_ms"))
+        if ms is not None and ms > 0 and card.state in ("printing", "paused", "pausing", "preprint"):
+            card.remaining_s = ms / 1000.0
     card.kind = kind_of(card.state)
     if dev.get("is_connected") is False or str(dev.get("connection_type", "")).upper() == "DISCONNECTED":
         card.kind, card.error = OFF, "not connected"
@@ -287,15 +288,29 @@ def formlabs_card(dev: dict, tracker: Tracker, now: float | None = None) -> Card
     cart = dev.get("cartridge_status")
     cart = cart[0] if isinstance(cart, list) and cart else (cart if isinstance(cart, dict) else {})
     resin = _dig(cart, "material_name", "material", "display_name") or _dig(tank, "material_name", "material")
+    carts = dev.get("cartridge_data") if isinstance(dev.get("cartridge_data"), dict) else {}
+    carts = [c for k, c in carts.items() if k and isinstance(c, dict) and c.get("cartridgeMaterialCode")]
+    if not resin and (carts or dev.get("tank_material_code")):
+        code = (carts[0].get("cartridgeMaterialCode") if carts else "") or dev.get("tank_material_code", "")
+        resin = FORMLABS_CODES.get(code, code)
     card.resin = str(resin or "")
     left = _num(_dig(cart, "remaining_volume_ml", "volume_remaining_ml", "remaining_ml"))
     if left is None:
         left = _num(_dig(cart, "remaining_volume", "volume_remaining"))
+    if left is None and carts:
+        vals = [_num(c.get("cartridgeOriginalVolume_mL")) - _num(c.get("cartridgeEstimatedVolumeDispensed_mL"))
+                for c in carts if (_num(c.get("cartridgeOriginalVolume_mL")) or 0) > 0
+                and _num(c.get("cartridgeEstimatedVolumeDispensed_mL")) is not None]
+        left = float(sum(vals)) if vals else None          # Form 4BL: two cartridges
     card.resin_left_ml = left
     if card.resin_left_ml is not None and card.resin_left_ml < 100:
         card.warnings.append(("low_resin", card.resin_left_ml))
     tracker.note(card, now)
     return card
+
+
+FORMLABS_CODES = {"FLGPGR05": "Grey V5", "FLGPBK05": "Black V5", "FLGPWH05": "White V5", "FLGPCL05": "Clear V5",
+                  "FLGPGR04": "Grey V4", "FLGPCL04": "Clear V4", "FLGPBK04": "Black V4", "FLGPWH04": "White V4"}
 
 
 def real_devices(devs) -> list[dict]:
@@ -309,8 +324,9 @@ def real_devices(devs) -> list[dict]:
         ident = str(d.get("id") or d.get("serial") or d.get("name") or "").strip()
         product = str(d.get("product_name") or d.get("machine_type_id") or "").strip()
         has_ip = any(str(d.get(k) or "").strip() for k in ("ip_address", "ip", "address"))
-        if d.get("is_virtual") or d.get("virtual"):
-            continue
+        if d.get("is_virtual") or d.get("virtual") or str(d.get("connection_type", "")).upper() == "VIRTUAL" \
+                or str(d.get("status", "")).lower() == "virtual printer":
+            continue                       # PreForm Server's "virtual printers" (one per machine type)
         if not has_ip and (not ident or ident.replace(" ", "").lower() == product.replace(" ", "").lower()):
             continue
         out.append(d)

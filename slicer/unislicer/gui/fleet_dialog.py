@@ -129,7 +129,10 @@ class FleetDialog(QDialog):
         super().__init__(main)
         self.main = main
         self.setWindowTitle(tr("fleet_title"))
+        self.setWindowFlags(self.windowFlags() | Qt.WindowMaximizeButtonHint | Qt.WindowMinimizeButtonHint)
+        self.setSizeGripEnabled(True)
         self.resize(1240, 720)
+        self._columns = COLUMNS
         self.tracker = fleet.Tracker()
         self.queue = print_queue.Queue.shared()
         self.printers = network.load_printers()
@@ -205,7 +208,7 @@ class FleetDialog(QDialog):
             w.menu_wanted.connect(self._menu)
             if w.emptied_btn is not None:
                 w.emptied_btn.clicked.connect(lambda _=False, k=c.key: self._emptied(k))
-            self.grid.addWidget(w, i // COLUMNS, i % COLUMNS)
+            self.grid.addWidget(w, i // self._columns, i % self._columns)
         s = fleet.summary(self.cards)
         text = tr("fleet_summary").format(s[fleet.PRINTING_K], s[fleet.IDLE_K] + s[fleet.QUEUE_K],
                                           s[fleet.DONE], s[fleet.ATTENTION] + s[fleet.OFF])
@@ -213,6 +216,18 @@ class FleetDialog(QDialog):
             text += "  |  " + tr("fleet_next").format(s["next"][0], fmt_time(s["next"][1]))
         self.summary.setText(text)
         self.updated.setText(tr("fleet_updated").format(time.strftime("%H:%M:%S")))
+
+    def columns_for(self, width: int) -> int:
+        """As many cards side by side as the window holds (4 at the usual size, more on a full screen)."""
+        return max(1, min(8, (width - 40) // 300))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        n = self.columns_for(self.width())
+        if n != self._columns:
+            self._columns = n
+            if self.cards:
+                self.show_cards(self.cards)
 
     def _emptied(self, key: str):
         self.tracker.emptied(key)

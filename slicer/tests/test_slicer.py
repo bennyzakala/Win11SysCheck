@@ -13455,6 +13455,11 @@ def test_printers_dashboard_window(tmp_path):
         done.emptied_btn.click(); app.processEvents()
         assert all(c.kind != fleet.DONE for c in d.cards)
         assert callable(w.fleet_dialog)
+        from PySide6.QtCore import Qt
+        assert d.windowFlags() & Qt.WindowMaximizeButtonHint                # can fill the screen
+        assert d.columns_for(1240) == 4 and d.columns_for(1920) == 6
+        d.show(); d.resize(1920, 1000); app.processEvents()
+        assert d._columns == 6
         print("ok")
     ''')
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -13499,16 +13504,20 @@ def test_a_phrozen_printer_whose_address_changed_is_found_again(tmp_path, monkey
     monkeypatch.setattr(network, "_remember", lambda p, folder=None: None)
     moved = network.NetPrinter("Sonic XL 4K PLUS", "sdcp", "192.168.10.248", mainboard_id="MB1")
     assert network.printer_status(moved) == {"state": "printing"} and calls == ["192.168.10.248", "192.168.10.77"]
-    # the dashboard: the reason in words, the picture from the name, and the LS+ "480 / 480" shown finished
+    # the dashboard: the reason in words, the picture from the name; the LS+ still showing an OLD print at
+    # "480 / 480" is free (the lab: it was not working), only a print seen ending is "finished"
     assert fleet.error_code("[WinError 10061] No connection could be made") == "refused"
     assert fleet.guess_printer_id("Sonic XL 4K PLUS") == "phrozen_sonic_xl_4k_plus"
     assert fleet.guess_printer_id("Asiga MAX 2 (53 µm)") == "asiga_max2_53"
     t = fleet.Tracker()
     ls = network.NetPrinter("Sonic LS+", "sdcp", "192.168.10.90")
     c = fleet.network_card(ls, {"state": "idle", "file": "dies.prz", "layer": 480, "layers": 480}, "", t, None, now=1.0)
-    assert c.kind == fleet.DONE and c.printer_id == "phrozen_sonic_ls_plus"
+    assert c.kind == fleet.IDLE_K and c.printer_id == "phrozen_sonic_ls_plus"
+    fleet.network_card(ls, {"state": "printing", "file": "next.prz", "layer": 479, "layers": 480}, "", t, None, now=2.0)
+    c = fleet.network_card(ls, {"state": "idle", "file": "next.prz", "layer": 480, "layers": 480}, "", t, None, now=3.0)
+    assert c.kind == fleet.DONE
     t.emptied(ls.id)
-    c = fleet.network_card(ls, {"state": "idle", "file": "dies.prz", "layer": 480, "layers": 480}, "", t, None, now=2.0)
+    c = fleet.network_card(ls, {"state": "idle", "file": "next.prz", "layer": 480, "layers": 480}, "", t, None, now=4.0)
     assert c.kind == fleet.IDLE_K
 
 
@@ -13762,6 +13771,34 @@ def test_asiga_live_state_over_opc_ua(monkeypatch):
     assert network.printer_status(network.NetPrinter("Ultra", "asiga", "10.0.0.9"))["state"] == "queue"
 
 
+def test_dashboard_formlabs_from_the_labs_real_preform_server_answer():
+    """The lab's PreForm Server answer (2026-12-02): 13 "virtual printers" (one per machine type) are not shown;
+    the Form 4B and 4BL printing show their time left, their resin and what is left in the cartridges."""
+    from unislicer import fleet
+    virt = {"connection_type": "VIRTUAL", "id": "Form 4B", "product_name": "Form 4B", "status": "Virtual Printer",
+            "is_connected": True, "estimated_print_time_remaining_ms": -1}
+    b = {"cartridge_data": {"04605ee2dc2490": {"cartridgeEstimatedVolumeDispensed_mL": 0,
+                                               "cartridgeMaterialCode": "FLGPGR05", "cartridgeOriginalVolume_mL": 1000}},
+         "connection_type": "ETHERNET", "estimated_print_time_remaining_ms": 3523457.61359, "id": "Form4-DelicateFawn",
+         "ip_address": "192.168.10.41", "is_connected": True, "product_name": "Form 4B", "status": "Printing"}
+    bl = {"cartridge_data": {"04715ee2dc2490": {"cartridgeEstimatedVolumeDispensed_mL": 700,
+                                                "cartridgeMaterialCode": "FLGPGR05", "cartridgeOriginalVolume_mL": 1000},
+                             "04ac57e2dc2490": {"cartridgeEstimatedVolumeDispensed_mL": 200,
+                                                "cartridgeMaterialCode": "FLGPGR05", "cartridgeOriginalVolume_mL": 1000}},
+          "connection_type": "ETHERNET", "estimated_print_time_remaining_ms": 4772172.788901, "id": "Form4L-MachoYak",
+          "ip_address": "192.168.10.249", "is_connected": True, "product_name": "Form 4BL", "status": "Printing"}
+    cure = {"connection_type": "WIFI", "id": "InfamousTuraco", "ip_address": "192.168.10.118", "is_connected": True,
+            "product_name": "Form Cure L", "status": "Idle"}
+    real = fleet.real_devices([cure, virt, b, bl])
+    assert [d["id"] for d in real] == ["InfamousTuraco", "Form4-DelicateFawn", "Form4L-MachoYak"]
+    cb = fleet.formlabs_card(b, fleet.Tracker(), now=0.0)
+    assert cb.kind == fleet.PRINTING_K and abs(cb.remaining_s - 3523.46) < 0.01 and cb.resin == "Grey V5"
+    assert cb.resin_left_ml == 1000.0
+    cbl = fleet.formlabs_card(bl, fleet.Tracker(), now=0.0)
+    assert cbl.resin_left_ml == 1100.0 and cbl.printer_id == "formlabs_form4bl"
+    assert fleet.formlabs_card(cure, fleet.Tracker(), now=0.0).kind == fleet.IDLE_K
+
+
 def test_dashboard_shows_only_the_labs_own_formlabs_machines():
     """PreForm Server also lists every machine type it can prepare for (Form 2, Fuse 1, Form Cell... - the lab
     saw them all as "Printing" cards): only machines with their own name or address are shown, and a
@@ -13880,6 +13917,8 @@ class _FakeSdcpV2:
                     self.status = {"CurrentStatus": 1, "PrintInfo": dict(self.status["PrintInfo"], Status=6)}
                 elif d["Cmd"] == 64:
                     break
+                if d["Cmd"] != 256:                                # its state after each command
+                    pub(f"/sdcp/status/{self.BOARD}", {"Data": {"Status": self.status}})
         except OSError:
             pass
         finally:
@@ -13898,6 +13937,8 @@ def test_phrozen_xl_sdcp_v2_is_driven_over_mqtt(tmp_path, monkeypatch):
     try:
         monkeypatch.setattr(network, "SDCP_UDP_PORT", fake.port)
         monkeypatch.setattr(network, "_MQTT_HOSTS", set())
+        monkeypatch.setattr(network._V2Session, "ALL", {})
+        monkeypatch.setattr(network, "_keep_raw", lambda name, data: None)
         monkeypatch.setattr(network, "_UDP_HOSTS", set())
         monkeypatch.setattr(network, "_remember", lambda p, folder=None: None)
         closed = socket.socket()
@@ -13913,10 +13954,18 @@ def test_phrozen_xl_sdcp_v2_is_driven_over_mqtt(tmp_path, monkeypatch):
         seen = []
         network.send(p, str(f), start=True, progress=seen.append)
         assert fake.got == data and seen[-1] == 1.0
-        assert fake.cmds[:4] == [0, 1, 512, 256] and 128 in fake.cmds and fake.cmds.count(64) == 2
+        assert fake.cmds[:3] == [0, 1, 512] and 256 in fake.cmds and 128 in fake.cmds
         st = network.printer_status(p)
         assert st == {"state": "printing", "file": "crowns.ctb", "layer": 30, "layers": 120}
+        fake.status["PrintInfo"].update(TotalTicks=600000, CurrentTicks=150000)
+        assert network.printer_status(p)["remaining_s"] == 450.0          # from the printer's own clock
         network.control(p, "pause")
+        assert network.printer_status(p)["state"] == "paused"
+        assert len(network._V2Session.ALL) == 1                           # one lasting link, not one per look
+        # the firewall blocks the printer from connecting back: free / printing still comes from its UDP answer
+        network._V2Session.ALL.clear()
+        monkeypatch.setattr(network._V2Session, "get", classmethod(lambda cls, h, hello: (_ for _ in ()).throw(
+            network.NetworkError("unreachable: the printer did not connect back"))))
         assert network.printer_status(p)["state"] == "paused"
     finally:
         fake.close()
