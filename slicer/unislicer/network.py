@@ -967,7 +967,8 @@ class _SdcpAuto:
         try:
             socket.create_connection((self.p.host, self.p.port or 3030), 2.0).close()
             return _Sdcp(self.p)
-        except ConnectionRefusedError:
+        except OSError as e:
+            # refused (on Windows a refused port can also show as a time-out): does it answer on UDP 3000?
             hits = discover(1.5, [self.p.host])
             if hits and hits[0].get("legacy"):
                 _UDP_HOSTS.add(self.p.host)
@@ -975,9 +976,9 @@ class _SdcpAuto:
                     self.p.mainboard_id = hits[0]["mainboard_id"]
                     _remember(self.p)
                 return _ChituUdp(self.p)
-            raise
-        except OSError:
-            return _Sdcp(self.p)     # times out / unreachable: let it report that its own way
+            if isinstance(e, ConnectionRefusedError):
+                raise
+            return _Sdcp(self.p)     # unreachable: let it report that its own way
 
     def test(self):
         return self._pick().test()
