@@ -410,7 +410,9 @@ def _sdcp_parse(raw: bytes, addr: str) -> dict | None:
     return {"kind": "sdcp", "name": a.get("Name") or a.get("MachineName") or addr,
             "model": a.get("MachineName", ""), "host": a.get("MainboardIP") or addr,
             "mainboard_id": a.get("MainboardID", ""), "firmware": a.get("FirmwareVersion", ""),
-            "resolution": a.get("Resolution", ""), "brand": a.get("BrandName", "")}
+            "resolution": a.get("Resolution", ""), "brand": a.get("BrandName", ""),
+            "protocol": a.get("ProtocolVersion", ""), "id": j.get("Id", ""),
+            "status": d.get("Status") if isinstance(d.get("Status"), dict) else {}}
 
 
 def discover(timeout: float = 2.0, targets: list[str] | None = None) -> list[dict]:
@@ -850,8 +852,272 @@ class _Sdcp:
             raise NetworkError(f"printer refused: code {ack}")
 
 
+# ---------------------------------------------------------------- SDCP V1/V2 (MQTT): Phrozen XL 4K Plus...
+class _MqttLink:
+    """The tiny MQTT broker an SDCP V1/V2 printer talks to. Those printers keep no port open: told
+    "M66666 <port>" on UDP 3000, the printer connects to this computer as an MQTT client, subscribes to
+    /sdcp/request/<board> and publishes /sdcp/response|status|attributes/<board> (as in vvuk/cassini)."""
+
+    def __init__(self, host: str, timeout: float = 10.0):
+        self.host, self.timeout = host, timeout
+        self.srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.srv.bind(("", 0))
+        self.srv.listen(1)
+        self.port = self.srv.getsockname()[1]
+        self.conn = None
+        self.buf = b""
+        self.pid = 0
+        self.topics: set[str] = set()
+
+    @staticmethod
+    def _len(n: int) -> bytes:
+        out = bytearray()
+        while True:
+            d, n = n % 128, n // 128
+            out.append(d | (0x80 if n else 0))
+            if not n:
+                return bytes(out)
+
+    def _send(self, ptype: int, body: bytes, flags: int = 0):
+        self.conn.sendall(bytes([ptype << 4 | flags]) + self._len(len(body)) + body)
+
+    def _packet(self, deadline: float):
+        while True:
+            if len(self.buf) >= 2:
+                n, mult, i = 0, 1, 1
+                while i < len(self.buf):
+                    n += (self.buf[i] & 0x7F) * mult
+                    mult *= 128
+                    i += 1
+                    if not self.buf[i - 1] & 0x80:
+                        break
+                else:
+                    i = None
+                if i is not None and len(self.buf) >= i + n:
+                    head, body = self.buf[0], self.buf[i:i + n]
+                    self.buf = self.buf[i + n:]
+                    return head >> 4, head & 0x0F, body
+            left = deadline - time.time()
+            if left <= 0:
+                raise NetworkError("no answer from the printer")
+            self.conn.settimeout(left)
+            try:
+                chunk = self.conn.recv(65536)
+            except socket.timeout as e:
+                raise NetworkError("no answer from the printer") from e
+            if not chunk:
+                raise NetworkError("the printer closed the connection")
+            self.buf += chunk
+
+    def open(self):
+        u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            u.sendto(f"M66666 {self.port}".encode(), (self.host, SDCP_UDP_PORT))
+        finally:
+            u.close()
+        self.srv.settimeout(self.timeout)
+        try:
+            self.conn, _ = self.srv.accept()
+        except socket.timeout as e:
+            raise NetworkError("unreachable: the printer did not connect back to UniSlicer (port "
+                               f"{self.port}) - allow UniSlicer in the Windows firewall (private network)") from e
+        end = time.time() + self.timeout
+        while not self.topics:
+            ptype, flags, body = self._packet(end)
+            self._handle(ptype, flags, body)
+
+    def _handle(self, ptype, flags, body):
+        """Answer what the printer sends; returns (topic, payload) for a PUBLISH."""
+        if ptype == 1:                                     # CONNECT
+            self._send(2, b"\x00\x00")
+        elif ptype == 8:                                   # SUBSCRIBE
+            pid, rest = body[:2], body[2:]
+            n = struct.unpack("!H", rest[:2])[0]
+            self.topics.add(rest[2:2 + n].decode("utf-8", "replace"))
+            qos = rest[2 + n] if len(rest) > 2 + n else 0
+            self._send(9, pid + bytes([qos]))
+        elif ptype == 12:                                  # PINGREQ
+            self._send(13, b"")
+        elif ptype == 3:                                   # PUBLISH
+            n = struct.unpack("!H", body[:2])[0]
+            topic = body[2:2 + n].decode("utf-8", "replace")
+            pos = 2 + n
+            if (flags >> 1) & 3:
+                pid = body[pos:pos + 2]
+                pos += 2
+                self._send(4, pid)                         # PUBACK
+            return topic, body[pos:]
+        return None
+
+    def publish(self, topic: str, payload: str):
+        self.pid = self.pid % 65535 + 1
+        t = topic.encode()
+        # as cassini (tested on these printers): a packet id is always sent
+        self._send(3, struct.pack("!H", len(t)) + t + struct.pack("!H", self.pid) + payload.encode())
+
+    def next_message(self, deadline: float):
+        while True:
+            got = self._handle(*self._packet(deadline))
+            if got:
+                return got
+
+    def close(self):
+        for s in (self.conn, self.srv):
+            try:
+                if s is not None:
+                    s.close()
+            except OSError:
+                pass
+
+
+class _SdcpMqtt:
+    """SDCP V1/V2 printers (the lab's Phrozen Sonic XL 4K Plus, firmware V1.1.4, protocol V2.0.0): no open
+    port; state from their answer to M99999, commands over MQTT (the printer connects back to UniSlicer),
+    files fetched by the printer over HTTP from UniSlicer."""
+
+    def __init__(self, p: NetPrinter, timeout: float = 10.0):
+        self.p, self.timeout = p, timeout
+
+    def _hello(self) -> dict:
+        hits = [h for h in discover(1.5, [self.p.host]) if not h.get("legacy")]
+        if not hits:
+            raise NetworkError("unreachable: no SDCP reply from " + self.p.host)
+        h = hits[0]
+        if h.get("mainboard_id") and h["mainboard_id"] != self.p.mainboard_id:
+            self.p.mainboard_id = h["mainboard_id"]
+            _remember(self.p)
+        return h
+
+    def test(self) -> str:
+        h = self._hello()
+        return f"{h['name']} · FW {h['firmware']} · SDCP {h.get('protocol', '')}".strip(" ·")
+
+    def status(self) -> dict:
+        st = self._hello().get("status") or {}
+        info = st.get("PrintInfo") if isinstance(st.get("PrintInfo"), dict) else {}
+        cur = st.get("CurrentStatus")
+        cur = cur[0] if isinstance(cur, list) and cur else cur
+        ps = info.get("Status")
+        if cur in (0, None):
+            state = "idle"
+        elif ps in (5, 6):
+            state = "paused"
+        elif ps in (9, 16):
+            state = "complete"
+        elif info:
+            state = "printing"
+        else:
+            state = "busy"
+        layer, layers = info.get("CurrentLayer"), info.get("TotalLayer")
+        return {"state": state, "file": info.get("Filename", "") if state != "idle" else "",
+                "layer": layer if isinstance(layer, int) else None,
+                "layers": layers if isinstance(layers, int) and layers > 0 else None}
+
+    def _session(self, work):
+        h = self._hello()
+        link = _MqttLink(self.p.host, self.timeout)
+        try:
+            link.open()
+            board = h["mainboard_id"]
+
+            def command(cmd, data=None, wait=None):
+                rid = uuid.uuid4().hex
+                link.publish(f"/sdcp/request/{board}", json.dumps(
+                    {"Id": h.get("id", ""), "Data": {"Cmd": cmd, "Data": data, "From": 0, "MainboardID": board,
+                                                     "RequestID": rid, "TimeStamp": int(time.time() * 1000)}}))
+                end = time.time() + (wait or self.timeout)
+                while True:
+                    topic, payload = link.next_message(end)
+                    j = _json(payload) or {}
+                    d = j.get("Data") or {}
+                    if topic.startswith("/sdcp/response/") and d.get("RequestID") == rid:
+                        res = d.get("Data") or {}
+                        if res.get("Ack", 0):
+                            raise NetworkError(f"printer refused: code {res.get('Ack')}")
+                        return res
+
+            command(0)
+            command(1)
+            command(512, {"TimePeriod": 5000})
+            try:
+                return work(command, link, board)
+            finally:
+                try:
+                    command(64, wait=3)
+                except NetworkError:
+                    pass
+        finally:
+            link.close()
+
+    def upload(self, path: str, name: str, progress=None, cancelled=None) -> None:
+        import http.server
+        import threading
+        size = os.path.getsize(path)
+        md5 = hashlib.md5()
+        with open(path, "rb") as fh:
+            for block in iter(lambda: fh.read(1 << 20), b""):
+                md5.update(block)
+        route = "/" + uuid.uuid4().hex + os.path.splitext(name)[1].lower()
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                if self.path != route:
+                    self.send_error(404)
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(size))
+                self.end_headers()
+                with open(path, "rb") as f:
+                    shutil.copyfileobj(f, self.wfile, 1 << 16)
+
+            def log_message(self, *a):
+                pass
+
+        httpd = http.server.ThreadingHTTPServer(("", 0), Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        try:
+            def work(command, link, board):
+                command(256, {"Check": 0, "CleanCache": 1, "Compress": 0, "FileSize": size, "Filename": name,
+                              "MD5": md5.hexdigest(),
+                              "URL": f"http://${{ipaddr}}:{httpd.server_address[1]}{route}"})
+                busy = False
+                while True:
+                    if cancelled and cancelled():
+                        raise NetworkError("cancelled")
+                    topic, payload = link.next_message(time.time() + 60)
+                    if not topic.startswith("/sdcp/status/"):
+                        continue
+                    st = ((_json(payload) or {}).get("Data") or {}).get("Status") or {}
+                    fi = st.get("FileTransferInfo") or {}
+                    total = fi.get("FileTotalSize") or size
+                    if progress and isinstance(fi.get("DownloadOffset"), int):
+                        progress(min(1.0, fi["DownloadOffset"] / max(total, 1)))
+                    cur = st.get("CurrentStatus")
+                    cur = cur[0] if isinstance(cur, list) and cur else cur
+                    busy = busy or cur not in (0, None)
+                    whole = isinstance(fi.get("DownloadOffset"), int) and fi["DownloadOffset"] >= total
+                    if cur == 0 and fi.get("Status") == 2 and (busy or whole):   # not an earlier file's "done"
+                        if progress:
+                            progress(1.0)
+                        return
+                    if fi.get("Status") == 3:
+                        raise NetworkError("upload refused: the printer could not fetch the file")
+            self._session(work)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+
+    def start(self, name: str) -> None:
+        self._session(lambda command, link, board: command(128, {"Filename": name, "StartLayer": 0}))
+
+    def control(self, action):
+        self._session(lambda command, link, board: command({"pause": 129, "stop": 130, "resume": 131}[action]))
+
+
 _UDP_HOSTS: set[str] = set()      # hosts found to speak the older UDP protocol (asked once per run)
 _UDP_LOCAL: dict[str, int] = {}   # host -> local port its answers come to (3000 on some boards)
+_MQTT_HOSTS: set[str] = set()     # hosts found to speak SDCP V1/V2 (no port 3030, MQTT back to UniSlicer)
 
 
 def chitu_probe(host: str, timeout: float = 1.5) -> list[dict]:
@@ -999,12 +1265,17 @@ class _SdcpAuto:
     def _pick(self):
         if self.p.host in _UDP_HOSTS:
             return _ChituUdp(self.p)
+        if self.p.host in _MQTT_HOSTS:
+            return _SdcpMqtt(self.p)
         try:
             socket.create_connection((self.p.host, self.p.port or 3030), 2.0).close()
             return _Sdcp(self.p)
         except OSError as e:
             # refused (on Windows a refused port can also show as a time-out): does it answer on UDP 3000?
             hits = discover(1.5, [self.p.host]) or chitu_probe(self.p.host)
+            if hits and not hits[0].get("legacy"):
+                _MQTT_HOSTS.add(self.p.host)       # answers SDCP but keeps no port open: V1/V2 over MQTT
+                return _SdcpMqtt(self.p)
             if hits and hits[0].get("legacy"):
                 _UDP_HOSTS.add(self.p.host)
                 if hits[0].get("mainboard_id") and not self.p.mainboard_id:

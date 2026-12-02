@@ -13730,9 +13730,11 @@ def test_asiga_live_state_over_opc_ua(monkeypatch):
                 c.sendall(r)
         c.close()
 
-    threading.Thread(target=serve, daemon=True).start()
+    th = threading.Thread(target=serve, daemon=True)
+    th.start()
     try:
         v = asiga_opcua.read_status("127.0.0.1", port, timeout=3)
+        th.join(5)                         # the fake printer has read the last message (CLOF) too
     finally:
         srv.close()
     assert v["State"] == "Idle" and v["SerialNumber"] == "5491AF902368" and v["CurrentBuildName"] == "20261201-1547"
@@ -13775,3 +13777,146 @@ def test_dashboard_shows_only_the_labs_own_formlabs_machines():
     card = fleet.formlabs_card(real[0], fleet.Tracker(), now=0.0)
     assert card.kind == fleet.IDLE_K
     assert fleet.kind_of("READY_TO_PRINT") == fleet.IDLE_K and fleet.kind_of("printing") == fleet.PRINTING_K
+
+
+class _FakeSdcpV2:
+    """The lab's Phrozen XL 4K Plus (SDCP V2.0.0, firmware V1.1.4): answers M99999 with JSON, keeps no port
+    open, and on "M66666 <port>" connects back as an MQTT client; fetches uploads over HTTP."""
+
+    BOARD = "754a8500f8c50100"
+
+    def __init__(self):
+        import socket, threading
+        self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.udp.bind(("127.0.0.1", 0))
+        self.port = self.udp.getsockname()[1]
+        self.status = {"CurrentStatus": 0, "PreviousStatus": 3}
+        self.got, self.cmds, self.done = b"", [], False
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def hello(self):
+        import json
+        return json.dumps({"Id": "85afdcf49a2d440989d1539bf7cf8204", "Data": {"Attributes": {
+            "Name": "Sonic XL 4K PLUS", "MachineName": "default", "BrandName": "default", "ProtocolVersion": "V2.0.0",
+            "FirmwareVersion": "V1.1.4", "Resolution": "3840x2400", "MainboardIP": "127.0.0.1",
+            "MainboardID": self.BOARD, "SDCPStatus": 0, "Capabilities": ["FILE_TRANSFER", "PRINT_CONTROL"]},
+            "Status": self.status}}).encode()
+
+    def run(self):
+        import socket, threading
+        while True:
+            try:
+                raw, addr = self.udp.recvfrom(65536)
+            except OSError:
+                return
+            if raw == b"M99999":
+                self.udp.sendto(self.hello(), addr)
+            elif raw.startswith(b"M66666 "):
+                threading.Thread(target=self.mqtt, args=(addr[0], int(raw.split()[1])), daemon=True).start()
+
+    def mqtt(self, host, port):
+        import json, socket, struct, urllib.request
+        c = socket.create_connection((host, port), 5)
+        c.settimeout(10)
+
+        def send(t, body, flags=0):
+            c.sendall(bytes([t << 4 | flags, len(body)]) if len(body) < 128 else
+                      bytes([t << 4 | flags, (len(body) % 128) | 0x80, len(body) // 128]))
+            c.sendall(body)
+
+        def pub(topic, obj):
+            t = topic.encode()
+            send(3, struct.pack("!H", len(t)) + t + b"\x00\x07" + json.dumps(obj).encode(), flags=2)   # QoS 1
+
+        cid = b"754a8500f8c50100"
+        send(1, b"\x00\x04MQTT\x04\x02\x00\x3c" + struct.pack("!H", len(cid)) + cid)
+        buf = b""
+
+        def packet():
+            nonlocal buf
+            while True:
+                if len(buf) >= 2:
+                    n, mult, i = 0, 1, 1
+                    while True:
+                        n += (buf[i] & 0x7F) * mult
+                        mult *= 128
+                        i += 1
+                        if not buf[i - 1] & 0x80:
+                            break
+                    if len(buf) >= i + n:
+                        h, b = buf[0], buf[i:i + n]
+                        buf = buf[i + n:]
+                        return h >> 4, b
+                d = c.recv(65536)
+                if not d:
+                    raise OSError("closed")
+                buf += d
+        assert packet()[0] == 2                                    # CONNACK
+        topic = f"/sdcp/request/{self.BOARD}".encode()
+        send(8, b"\x00\x01" + struct.pack("!H", len(topic)) + topic + b"\x01", flags=2)
+        assert packet()[0] == 9                                    # SUBACK
+        try:
+            while True:
+                t, body = packet()
+                if t != 3:
+                    continue
+                n = struct.unpack("!H", body[:2])[0]
+                req = json.loads(body[2 + n + 2:])                 # a packet id always comes (as cassini)
+                d = req["Data"]
+                self.cmds.append(d["Cmd"])
+                pub(f"/sdcp/response/{self.BOARD}", {"Data": {"RequestID": d["RequestID"], "Cmd": d["Cmd"],
+                                                              "Data": {"Ack": 0}}})
+                if d["Cmd"] == 256:
+                    url = d["Data"]["URL"].replace("${ipaddr}", host)
+                    self.got = urllib.request.urlopen(url, timeout=5).read()
+                    for off, cur in ((0, 1), (len(self.got) // 2, 1), (len(self.got), 0)):
+                        pub(f"/sdcp/status/{self.BOARD}", {"Data": {"Status": {"CurrentStatus": cur,
+                            "FileTransferInfo": {"Status": 2 if cur == 0 else 1, "DownloadOffset": off,
+                                                 "FileTotalSize": len(self.got), "Filename": d["Data"]["Filename"]}}}})
+                elif d["Cmd"] == 128:
+                    self.status = {"CurrentStatus": 1, "PrintInfo": {"Status": 2, "CurrentLayer": 30,
+                                                                      "TotalLayer": 120, "Filename": d["Data"]["Filename"]}}
+                elif d["Cmd"] == 129:
+                    self.status = {"CurrentStatus": 1, "PrintInfo": dict(self.status["PrintInfo"], Status=6)}
+                elif d["Cmd"] == 64:
+                    break
+        except OSError:
+            pass
+        finally:
+            c.close()
+
+    def close(self):
+        self.udp.close()
+
+
+def test_phrozen_xl_sdcp_v2_is_driven_over_mqtt(tmp_path, monkeypatch):
+    """The lab's XL 4K Plus answers M99999 with SDCP V2.0.0 but keeps no port open (every TCP port closed): it
+    is watched from its answer, and sent a file / started / paused by letting it connect back over MQTT."""
+    import socket
+    from unislicer import network
+    fake = _FakeSdcpV2()
+    try:
+        monkeypatch.setattr(network, "SDCP_UDP_PORT", fake.port)
+        monkeypatch.setattr(network, "_MQTT_HOSTS", set())
+        monkeypatch.setattr(network, "_UDP_HOSTS", set())
+        monkeypatch.setattr(network, "_remember", lambda p, folder=None: None)
+        closed = socket.socket()
+        closed.bind(("127.0.0.1", 0))
+        tcp = closed.getsockname()[1]
+        closed.close()
+        p = network.NetPrinter("XL", "sdcp", "127.0.0.1", port=tcp)
+        assert "V2.0.0" in network.test_connection(p) and p.mainboard_id == fake.BOARD
+        assert network.printer_status(p)["state"] == "idle"
+        f = tmp_path / "crowns.ctb"
+        data = bytes(range(256)) * 300
+        f.write_bytes(data)
+        seen = []
+        network.send(p, str(f), start=True, progress=seen.append)
+        assert fake.got == data and seen[-1] == 1.0
+        assert fake.cmds[:4] == [0, 1, 512, 256] and 128 in fake.cmds and fake.cmds.count(64) == 2
+        st = network.printer_status(p)
+        assert st == {"state": "printing", "file": "crowns.ctb", "layer": 30, "layers": 120}
+        network.control(p, "pause")
+        assert network.printer_status(p)["state"] == "paused"
+    finally:
+        fake.close()
