@@ -7595,7 +7595,37 @@ class MainWindow(QMainWindow):
         show = not self.assistant_wrap.isVisible()
         self.assistant_wrap.setVisible(show)
         if show:
+            self._stop_assistant_blink()
             self._refresh_suggestions()
+
+    # the assistant never opens by itself (the lab: "make the lamp blink - I choose whether to open it", also
+    # after slicing): something new for it - a problem found, a print to report on - makes its lamp blink until
+    # the user opens it
+    def _blink_assistant(self):
+        if self.assistant_wrap.isVisible():
+            return
+        t = getattr(self, "_assistant_blink", None)
+        if t is None:
+            t = self._assistant_blink = QTimer(self)
+            t.setInterval(550)
+            self._assistant_blink_on = False
+
+            def tick():
+                self._assistant_blink_on = not self._assistant_blink_on
+                color = theme.WARNING if self._assistant_blink_on else theme.TEXT
+                self.assistant_btn.setIcon(theme.icon("bulb", color, 18))
+            t.timeout.connect(tick)
+        if not t.isActive():
+            t.start()
+
+    def assistant_blinking(self) -> bool:
+        t = getattr(self, "_assistant_blink", None)
+        return bool(t is not None and t.isActive())
+
+    def _stop_assistant_blink(self):
+        t = getattr(self, "_assistant_blink", None)
+        if t is not None and t.isActive():
+            t.stop()
 
     def _schedule_suggestions(self):
         self._suggest_timer.start()
@@ -7851,7 +7881,7 @@ class MainWindow(QMainWindow):
         new = {s.id for s in problems} - self._seen_problems
         if new:
             self._seen_problems |= new
-            self.assistant_wrap.show()
+            self._blink_assistant()                   # not opened: its lamp blinks, the user chooses
         self._analyse_orientations()
 
     def _orient_key(self, o: SceneObject) -> bytes:
@@ -7971,8 +8001,8 @@ class MainWindow(QMainWindow):
 
     def _ask_print_feedback(self):
         self.assistant_panel.ask_print_feedback()
-        self.assistant_wrap.show()
         self._refresh_suggestions()
+        self._blink_assistant()                       # after slicing / sending: blinks, does not open
 
     def _on_print_report(self, outcome):
         cfg = self.settings.config()

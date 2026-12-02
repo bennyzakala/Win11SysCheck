@@ -228,7 +228,7 @@ loading included.</p>
     ("assistant", "The assistant", """
 <p>The {t:assistant} checks the models in the background, learns from your changes (layouts, support corrections,
 settings) and suggests improvements in the assistant panel. A plate layout you taught it is used by
-{t:auto_layout}.</p>
+{t:auto_layout}. The panel never opens by itself: when there is something new (a problem found, or after slicing and sending) the {t:assistant} lamp blinks, and you choose whether to open it.</p>
 """),
     ("trouble", "Troubleshooting", """
 <table class="grid">

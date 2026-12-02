@@ -13549,3 +13549,30 @@ def test_the_dashboard_starts_preform_server_to_see_the_formlabs_printers(monkey
     w2 = fleet.FormlabsWatcher()
     assert w2.poll() == [] and w2.note == "not_installed"
     assert fleet.formlabs_note_card("starting").kind == fleet.INFO
+
+
+def test_the_assistant_lamp_blinks_instead_of_opening(tmp_path):
+    """The lab: the assistant's window kept opening by itself (a problem found, after slicing). It no longer
+    opens: its lamp button blinks until the user opens it - their choice."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer.gui.main_window import MainWindow
+        w = MainWindow(); w.show(); app.processEvents()
+        w.assistant_wrap.hide(); app.processEvents()
+        w._ask_print_feedback(); app.processEvents()             # what slicing / sending asks for
+        assert not w.assistant_wrap.isVisible() and w.assistant_blinking()
+        w._toggle_assistant(); app.processEvents()               # the user opens it
+        assert w.assistant_wrap.isVisible() and not w.assistant_blinking()
+        w._blink_assistant()                                     # already open: nothing blinks
+        assert not w.assistant_blinking()
+        print("ok")
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _home = str(tmp_path / "home")
+    env = dict(os.environ, HOME=_home, USERPROFILE=_home)
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
