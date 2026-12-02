@@ -86,7 +86,9 @@ class CardWidget(QFrame):
         if card.kind == fleet.QUEUE_K:
             lines.append(tr("fleet_asiga_note"))
         if card.kind == fleet.OFF:
-            lines.append(tr("fleet_off").format((card.error or "")[:70]))
+            code = card.error_kind
+            lines.append(tr("fleet_err_" + code).format(card.where) if code
+                         else tr("fleet_off").format((card.error or "")[:70]))
         for w in card.warnings:
             if w[0] == "low_resin":
                 lines.append("⚠ " + tr("fleet_low_resin").format(w[1]))

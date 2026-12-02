@@ -13461,3 +13461,51 @@ def test_printers_dashboard_window(tmp_path):
     env = dict(os.environ, HOME=_home, USERPROFILE=_home)
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def test_a_phrozen_printer_whose_address_changed_is_found_again(tmp_path, monkeypatch):
+    """The lab's Phrozen printers kept "losing the network": the dashboard showed WinError 10061 (connection
+    refused) at addresses another device now held - the router had given the printer another address (and the
+    XL 4K Plus had been added three times, once per address). A printer that cannot be reached is now looked
+    for on the network by its board id, its new address is saved and the request tried again there."""
+    from unislicer import fleet, network
+    folder = str(tmp_path)
+    xl = network.NetPrinter("Sonic XL 4K PLUS", "sdcp", "192.168.10.68", mainboard_id="MB1")
+    other = network.NetPrinter("LS+", "sdcp", "192.168.10.90", mainboard_id="MB2")
+    network.save_printers([xl, other], folder)
+    monkeypatch.setattr(network, "discover", lambda timeout=2.0, targets=None: [
+        {"host": "192.168.10.77", "mainboard_id": "MB1", "name": "Sonic XL 4K PLUS"},
+        {"host": "192.168.10.90", "mainboard_id": "MB2", "name": "LS+"}])
+    assert network.relocate(xl, folder=folder) and xl.host == "192.168.10.77"
+    saved = {p.id: p for p in network.load_printers(folder)}
+    assert saved[xl.id].host == "192.168.10.77" and saved[other.id].host == "192.168.10.90"
+    assert not network.relocate(other, folder=folder)                # still where it was: nothing to do
+    gone = network.NetPrinter("Lost", "sdcp", "192.168.10.5", mainboard_id="MB9")
+    assert not network.relocate(gone, folder=folder) and gone.host == "192.168.10.5"
+    # a status that fails at the old address is asked again at the new one
+    calls = []
+
+    class Fake:
+        def __init__(self, p):
+            self.p = p
+
+        def status(self):
+            calls.append(self.p.host)
+            if self.p.host != "192.168.10.77":
+                raise ConnectionRefusedError("[WinError 10061] No connection could be made")
+            return {"state": "printing"}
+    monkeypatch.setattr(network, "client", Fake)
+    monkeypatch.setattr(network, "_remember", lambda p, folder=None: None)
+    moved = network.NetPrinter("Sonic XL 4K PLUS", "sdcp", "192.168.10.248", mainboard_id="MB1")
+    assert network.printer_status(moved) == {"state": "printing"} and calls == ["192.168.10.248", "192.168.10.77"]
+    # the dashboard: the reason in words, the picture from the name, and the LS+ "480 / 480" shown finished
+    assert fleet.error_code("[WinError 10061] No connection could be made") == "refused"
+    assert fleet.guess_printer_id("Sonic XL 4K PLUS") == "phrozen_sonic_xl_4k_plus"
+    assert fleet.guess_printer_id("Asiga MAX 2 (53 µm)") == "asiga_max2_53"
+    t = fleet.Tracker()
+    ls = network.NetPrinter("Sonic LS+", "sdcp", "192.168.10.90")
+    c = fleet.network_card(ls, {"state": "idle", "file": "dies.prz", "layer": 480, "layers": 480}, "", t, None, now=1.0)
+    assert c.kind == fleet.DONE and c.printer_id == "phrozen_sonic_ls_plus"
+    t.emptied(ls.id)
+    c = fleet.network_card(ls, {"state": "idle", "file": "dies.prz", "layer": 480, "layers": 480}, "", t, None, now=2.0)
+    assert c.kind == fleet.IDLE_K

@@ -1611,5 +1611,8 @@
  "Pause print": "إيقاف الطباعة مؤقتًا",
  "Resume print": "متابعة الطباعة",
  "Stop print…": "إيقاف الطباعة…",
- "Stop the print on {}? It cannot be continued afterwards.": "إيقاف الطباعة على {}؟ لا يمكن متابعتها بعد ذلك."
+ "Stop the print on {}? It cannot be continued afterwards.": "إيقاف الطباعة على {}؟ لا يمكن متابعتها بعد ذلك.",
+ "{} refused the connection: the printer's address has probably changed, and it was not found on the network. Reserving its address in the router is recommended.": "رفض {} الاتصال: ربما تغيّر عنوان الطابعة ولم يُعثر عليها في الشبكة. يُنصح بتثبيت عنوانها في الراوتر.",
+ "No answer from {}: the printer is off, asleep or not on the network": "لا رد من {}: الطابعة مطفأة أو في وضع السكون أو خارج الشبكة",
+ "{} cannot be reached from this computer": "لا يمكن الوصول إلى {} من هذا الكمبيوتر"
 }

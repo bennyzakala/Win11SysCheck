@@ -1611,5 +1611,8 @@
  "Pause print": "Приостановить печать",
  "Resume print": "Продолжить печать",
  "Stop print…": "Остановить печать…",
- "Stop the print on {}? It cannot be continued afterwards.": "Остановить печать на {}? Продолжить её потом будет нельзя."
+ "Stop the print on {}? It cannot be continued afterwards.": "Остановить печать на {}? Продолжить её потом будет нельзя.",
+ "{} refused the connection: the printer's address has probably changed, and it was not found on the network. Reserving its address in the router is recommended.": "{} отклонил подключение: вероятно, адрес принтера изменился, и он не найден в сети. Рекомендуется закрепить его адрес в роутере.",
+ "No answer from {}: the printer is off, asleep or not on the network": "Нет ответа от {}: принтер выключен, спит или не в сети",
+ "{} cannot be reached from this computer": "{} недоступен с этого компьютера"
 }

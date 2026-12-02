@@ -743,6 +743,7 @@ class _Sdcp:
             if not hits:
                 raise NetworkError("unreachable: no SDCP reply from " + self.p.host)
             self.p.mainboard_id = hits[0]["mainboard_id"]
+            _remember(self.p)                  # kept: it finds the printer again when its address changes
         return self.p.mainboard_id
 
     def _request(self, cmd: int, data: dict, want: str = "response", timeout: float = 8.0) -> dict:
@@ -997,7 +998,7 @@ def client(p: NetPrinter):
 
 
 def test_connection(p: NetPrinter) -> str:
-    return client(p).test()
+    return _relocating(p, lambda: client(p).test())
 
 
 def send(p: NetPrinter, path: str, name: str | None = None, start: bool = False,
@@ -1006,9 +1007,10 @@ def send(p: NetPrinter, path: str, name: str | None = None, start: bool = False,
     name = name or os.path.basename(path)
     c = client(p)
     if p.kind == "sdcp":
-        c.upload(path, name, progress, cancelled)
+        # not reached at its address (the router gave it another one): found again, the upload starts over
+        _relocating(p, lambda: client(p).upload(path, name, progress, cancelled))
         if start:
-            c.start(name)
+            client(p).start(name)
     else:
         c.upload(path, name, progress, cancelled, start=start)
     if p.kind == "asiga":
@@ -1039,8 +1041,55 @@ def send_to_cure_units(path: str, name: str, folder: str | None = None) -> list:
     return out
 
 
+def _remember(p: NetPrinter, folder: str | None = None) -> None:
+    """Save a printer's address and board id into the saved list (by its id) - nothing else changes."""
+    try:
+        items = load_printers(folder)
+        for x in items:
+            if x.id == p.id and (x.host != p.host or x.mainboard_id != p.mainboard_id):
+                x.host, x.mainboard_id = p.host, p.mainboard_id
+                save_printers(items, folder)
+                return
+    except OSError:
+        pass
+
+
+def relocate(p: NetPrinter, timeout: float = 2.0, folder: str | None = None) -> bool:
+    """A Phrozen / SDCP printer whose address changed (the router gave it another one - the lab's XL 4K Plus
+    answered "connection refused" at its old address, another device had it): ask the network who is out
+    there and find it again by its board id (or, without one, by a name only it has). Its new address is
+    saved. True when it was found somewhere else."""
+    if p.kind != "sdcp":
+        return False
+    try:
+        hits = discover(timeout)
+    except OSError:
+        return False
+    match = [h for h in hits if p.mainboard_id and h.get("mainboard_id") == p.mainboard_id]
+    if not match and not p.mainboard_id:
+        named = [h for h in hits if (h.get("name") or "").strip().lower() == (p.name or "").strip().lower()]
+        match = named if len(named) == 1 else []
+    if not match or match[0]["host"] == p.host:
+        return False
+    p.host = match[0]["host"]
+    p.mainboard_id = match[0].get("mainboard_id") or p.mainboard_id
+    _remember(p, folder)
+    return True
+
+
+def _relocating(p: NetPrinter, fn):
+    """Run ``fn`` against the printer; if it cannot be reached at its address, look for it once on the network
+    and try again at the new address."""
+    try:
+        return fn()
+    except (OSError, NetworkError):
+        if relocate(p):
+            return fn()
+        raise
+
+
 def printer_status(p: NetPrinter) -> dict:
-    return client(p).status()
+    return _relocating(p, lambda: client(p).status())
 
 
 CONTROL_ACTIONS = ("pause", "resume", "stop")
@@ -1050,7 +1099,7 @@ def control(p: NetPrinter, action: str) -> None:
     """Pause, resume or stop the print running on a network printer."""
     if action not in CONTROL_ACTIONS:
         raise NetworkError("unknown action: " + action)
-    client(p).control(action)
+    _relocating(p, lambda: client(p).control(action))
 
 
 def can_control(kind: str) -> bool:

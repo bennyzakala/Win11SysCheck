@@ -53,6 +53,10 @@ class Card:
     can_control: bool = False
 
     @property
+    def error_kind(self) -> str:
+        return error_code(self.error)
+
+    @property
     def ends_at(self) -> float | None:
         return time.time() + self.remaining_s if self.remaining_s is not None else None
 
@@ -103,6 +107,7 @@ class Tracker:
         self.speed: dict = {}         # key -> seconds per layer
         self.was_printing: dict = {}  # key -> the file it was printing
         self.finished: dict = {}      # key -> (file, when)
+        self.emptied_files: dict = {}  # key -> the file whose plate was emptied
 
     def layer_rate(self, key: str, file: str, layer, now: float) -> float | None:
         if layer is None:
@@ -126,13 +131,20 @@ class Tracker:
         elif card.kind in (IDLE_K, DONE) and card.key in self.was_printing:
             self.finished[card.key] = (card.file or self.was_printing.pop(card.key), now)
             self.was_printing.pop(card.key, None)
+        # idle with its last print at its last layer (the LS+: "480 / 480 · 100%", shown as free): finished too,
+        # until its plate is emptied
+        if (card.kind == IDLE_K and card.layers and card.layer == card.layers and card.file
+                and self.emptied_files.get(card.key) != card.file):
+            self.finished.setdefault(card.key, (card.file, now))
         if card.key in self.finished and card.kind in (IDLE_K, DONE):
             card.kind = DONE
             if not card.file:
                 card.file = self.finished[card.key][0]
 
     def emptied(self, key: str) -> None:
-        self.finished.pop(key, None)
+        f = self.finished.pop(key, None)
+        if f:
+            self.emptied_files[key] = f[0]
 
 
 def _queue_info(card: Card, queue: print_queue.Queue | None, printer_key: str) -> None:
@@ -156,16 +168,57 @@ def _sent_estimate(queue: print_queue.Queue | None, printer_key: str, file: str,
     return None
 
 
+def guess_printer_id(name: str, kind: str = "") -> str:
+    """The UniSlicer printer profile a network printer's name points to ("Sonic LS+" -> phrozen_sonic_ls_plus,
+    "Sonic XL 4K PLUS" -> phrozen_sonic_xl_4k_plus) - its picture on the card; "" when none or several match."""
+    from . import profiles
+
+    def words(t):
+        t = t.lower().replace("+", " plus ")
+        return [w for w in re.split(r"[^a-z0-9]+", t) if w and w not in ("phrozen", "asiga", "formlabs", "dental")]
+    want = words(name or "")
+    if not want:
+        return ""
+    best, hits = 0, []
+    for pid, prof in profiles.load("printers").items():
+        if prof.get("hidden") or prof.get("replaced_by"):
+            continue
+        have = words(prof.get("name", ""))
+        if have and have == want:
+            return pid
+        score = len(set(want) & set(have)) if set(want) <= set(have) else 0
+        if score > best:
+            best, hits = score, [pid]
+        elif score and score == best:
+            hits.append(pid)
+    return hits[0] if len(hits) == 1 else ""
+
+
+def error_code(err: str) -> str:
+    """What an unreachable printer's error means: "refused" (WinError 10061 - another device has its old
+    address, or its network service is off), "timeout", "unreachable", or "" (shown as it came)."""
+    e = (err or "").lower()
+    if "10061" in e or "refused" in e:
+        return "refused"
+    if "10060" in e or "timed out" in e or "timeout" in e:
+        return "timeout"
+    if "unreachable" in e or "10065" in e or "10051" in e:
+        return "unreachable"
+    return ""
+
+
 def network_card(p: network.NetPrinter, status: dict | None, err: str, tracker: Tracker,
                  queue: print_queue.Queue | None = None, now: float | None = None) -> Card:
     now = time.time() if now is None else now
     vendor = {"sdcp": "Phrozen", "asiga": "Asiga", "asiga_cure": "Asiga", "folder": ""}.get(p.kind, p.kind.title())
     st = status or {}
-    card = Card(key=p.id, name=p.name or p.host, vendor=vendor, where=p.host, printer_id=p.printer_id,
+    card = Card(key=p.id, name=p.name or p.host, vendor=vendor, where=p.host,
+                printer_id=p.printer_id or guess_printer_id(p.name or "", p.kind),
                 state=str(st.get("state", "") or ""), file=str(st.get("file", "") or ""),
                 layer=st.get("layer") if isinstance(st.get("layer"), int) else None,
                 layers=st.get("layers") if isinstance(st.get("layers"), int) else None,
-                percent=_num(st.get("percent")), error=err, can_control=network.can_control(p.kind))
+                percent=_num(st.get("percent")), error=err,
+                can_control=network.can_control(p.kind))
     card.kind = kind_of(card.state, err)
     if card.percent is None and card.layer is not None and card.layers:
         card.percent = 100.0 * card.layer / card.layers
