@@ -14021,3 +14021,29 @@ def test_network_search_finds_asiga_printers_and_the_flash(monkeypatch):
     assert mx["printer_id"] == "" and "5491AF901682" in mx["name"]          # no model given: the user picks it
     assert hits[("192.168.10.185", "asiga_cure")]["name"] == "Asiga Flash" and ("192.168.10.185", "HEAD") in heads
     assert ("192.168.10.90", "sdcp") in hits
+
+
+def test_flip_gingiva_button_turns_the_auto_flip_on_and_off(tmp_path):
+    """A button on the top bar turns the automatic flip of gingiva masks (flat side up) on and off, kept for the
+    next start and the same as the More menu's item."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer.gui.main_window import MainWindow
+        w = MainWindow(); app.processEvents()
+        b = w.tissue_up_btn
+        assert b.isCheckable() and b.isChecked() and w.tissue_up_act.isChecked()
+        b.click(); app.processEvents()
+        assert not w.tissue_up_act.isChecked() and w.store.value("tissue_flat_up") == "false"
+        w.tissue_up_act.setChecked(True); app.processEvents()
+        assert b.isChecked() and w.store.value("tissue_flat_up") == "true"
+        print("ok")
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _home = str(tmp_path / "home")
+    env = dict(os.environ, HOME=_home, USERPROFILE=_home)
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]

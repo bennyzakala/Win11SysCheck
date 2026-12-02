@@ -620,6 +620,9 @@ class MainWindow(QMainWindow):
         shapes.setPopupMode(QToolButton.InstantPopup)
         tool("sparkle", tr("ocp_button"), tr("ocp_tip"), self.one_click_plate)
         tool("sparkle", tr("auto_prepare"), tr("auto_prepare_tip"), self.auto_prepare)
+        # gingiva masks turned flat side up on their own - on or off at a glance (also in More)
+        self.tissue_up_btn = tool("flat", tr("tissue_up_btn"), tr("tissue_up_tip"), None)
+        self.tissue_up_btn.setCheckable(True)
         arr = tool("arrange", tr("arrange"), tr("arrange_tip"), None)
         am = QMenu(self)
         am.addAction(theme.icon("arrange"), tr("layout_quick") + "\tA", lambda: self._act("arrange", "button", self.arrange_objects))
@@ -665,6 +668,11 @@ class MainWindow(QMainWindow):
         self.tissue_up_act.setCheckable(True)
         self.tissue_up_act.setChecked(self.store.value("tissue_flat_up", "true") == "true")
         self.tissue_up_act.toggled.connect(lambda on: self.store.setValue("tissue_flat_up", "true" if on else "false"))
+        self.tissue_up_btn.setChecked(self.tissue_up_act.isChecked())
+        self.tissue_up_btn.toggled.connect(self.tissue_up_act.setChecked)
+        self.tissue_up_act.toggled.connect(self.tissue_up_btn.setChecked)
+        self.tissue_up_act.toggled.connect(
+            lambda on: self.status.setText(tr("tissue_up_on" if on else "tissue_up_off")) if hasattr(self, "status") else None)
         # "Fast processing" is on unless the safe mode turned itself on after a native crash in the worker path
         self.safe_mode_act = mm.addAction(tr("safe_mode_menu"))
         self.safe_mode_act.setCheckable(True)

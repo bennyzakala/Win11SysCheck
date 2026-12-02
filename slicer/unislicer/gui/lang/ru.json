@@ -1619,5 +1619,9 @@
  "Starting PreForm Server in the background (up to a minute), then looking for the Formlabs printers on the network…": "Запуск PreForm Server в фоне (до минуты), затем поиск принтеров Formlabs в сети…",
  "Looking for the Formlabs printers on the network…": "Поиск принтеров Formlabs в сети…",
  "PreForm Server runs, but no Formlabs printer was found on the network. Check the printers are on and on the same network, or add them by address in the \"Send to Formlabs\" window.": "PreForm Server работает, но принтеры Formlabs в сети не найдены. Проверьте, что они включены и в той же сети, или добавьте их по адресу в окне «Отправить в Formlabs».",
- "{} refused the connection: the printer is on the network but does not take UniSlicer's kind of connection (its network service is off or it speaks another protocol), or its address changed.": "{} отклонил подключение: принтер в сети, но не принимает подключение UniSlicer (его сетевая служба выключена или он использует другой протокол), либо его адрес изменился."
+ "{} refused the connection: the printer is on the network but does not take UniSlicer's kind of connection (its network service is off or it speaks another protocol), or its address changed.": "{} отклонил подключение: принтер в сети, но не принимает подключение UniSlicer (его сетевая служба выключена или он использует другой протокол), либо его адрес изменился.",
+ "Flip gingiva": "Переворот десны",
+ "On: gingiva masks are turned flat side up automatically. Off: they stay as they came from the design.": "Вкл: маски десны автоматически поворачиваются плоской стороной вверх. Выкл: остаются как пришли из проекта.",
+ "Flip gingiva on: gingiva masks will be turned flat side up": "Переворот десны включён: маски десны будут повёрнуты плоской стороной вверх",
+ "Flip gingiva off: gingiva masks stay as they came": "Переворот десны выключен: маски десны остаются как пришли"
 }

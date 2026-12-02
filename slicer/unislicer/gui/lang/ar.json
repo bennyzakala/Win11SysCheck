@@ -1619,5 +1619,9 @@
  "Starting PreForm Server in the background (up to a minute), then looking for the Formlabs printers on the network…": "جارٍ تشغيل PreForm Server في الخلفية (حتى دقيقة)، ثم البحث عن طابعات Formlabs في الشبكة…",
  "Looking for the Formlabs printers on the network…": "جارٍ البحث عن طابعات Formlabs في الشبكة…",
  "PreForm Server runs, but no Formlabs printer was found on the network. Check the printers are on and on the same network, or add them by address in the \"Send to Formlabs\" window.": "PreForm Server يعمل، لكن لم يُعثر على أي طابعة Formlabs في الشبكة. تأكد أن الطابعات تعمل وعلى نفس الشبكة، أو أضفها بالعنوان في نافذة «إرسال إلى Formlabs».",
- "{} refused the connection: the printer is on the network but does not take UniSlicer's kind of connection (its network service is off or it speaks another protocol), or its address changed.": "رفض {} الاتصال: الطابعة على الشبكة لكنها لا تقبل نوع اتصال UniSlicer (خدمة الشبكة فيها مطفأة أو تستخدم بروتوكولًا آخر)، أو تغيّر عنوانها."
+ "{} refused the connection: the printer is on the network but does not take UniSlicer's kind of connection (its network service is off or it speaks another protocol), or its address changed.": "رفض {} الاتصال: الطابعة على الشبكة لكنها لا تقبل نوع اتصال UniSlicer (خدمة الشبكة فيها مطفأة أو تستخدم بروتوكولًا آخر)، أو تغيّر عنوانها.",
+ "Flip gingiva": "قلب اللثة",
+ "On: gingiva masks are turned flat side up automatically. Off: they stay as they came from the design.": "تشغيل: تُقلب أقنعة اللثة تلقائيًا بالجانب المسطح للأعلى. إيقاف: تبقى كما جاءت من التصميم.",
+ "Flip gingiva on: gingiva masks will be turned flat side up": "قلب اللثة مُفعّل: ستُقلب أقنعة اللثة بالجانب المسطح للأعلى",
+ "Flip gingiva off: gingiva masks stay as they came": "قلب اللثة متوقف: تبقى أقنعة اللثة كما جاءت"
 }
