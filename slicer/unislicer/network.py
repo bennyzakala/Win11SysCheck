@@ -851,6 +851,37 @@ class _Sdcp:
 
 
 _UDP_HOSTS: set[str] = set()      # hosts found to speak the older UDP protocol (asked once per run)
+_UDP_LOCAL: dict[str, int] = {}   # host -> local port its answers come to (3000 on some boards)
+
+
+def chitu_probe(host: str, timeout: float = 1.5) -> list[dict]:
+    """A printer that did not answer M99999 to UniSlicer's own port: some ChiTu boards answer only to port
+    3000, or only to M4000. Ask both ways; any "ok" answer means it speaks the UDP protocol."""
+    for local in (SDCP_UDP_PORT, 0):
+        for cmd in (b"M99999", b"M4000"):
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                s.bind(("", local))
+                s.settimeout(timeout)
+                s.sendto(cmd, (host, SDCP_UDP_PORT))
+                end = time.time() + timeout
+                while time.time() < end:
+                    raw, (addr, _p) = s.recvfrom(65536)
+                    if addr != host or raw == cmd:
+                        continue
+                    if raw[:2] == b"ok":
+                        info = _chitu_parse(raw, addr) or {"kind": "sdcp", "legacy": True, "name": host, "model":
+                                                           "ChiTu (UDP)", "host": host, "mainboard_id": "",
+                                                           "firmware": "", "resolution": "", "brand": ""}
+                        info["host"] = host
+                        _UDP_LOCAL[host] = local      # it answers to that port only: talk from it
+                        return [info]
+            except OSError:
+                pass
+            finally:
+                s.close()
+    return []
 
 
 class _ChituUdp:
@@ -869,6 +900,10 @@ class _ChituUdp:
             s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             s.settimeout(timeout)
             try:
+                local = _UDP_LOCAL.get(self.p.host, 0)
+                if local:
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    s.bind(("", local))
                 s.sendto(data, (self.p.host, SDCP_UDP_PORT))
                 parts = []
                 while True:
@@ -969,7 +1004,7 @@ class _SdcpAuto:
             return _Sdcp(self.p)
         except OSError as e:
             # refused (on Windows a refused port can also show as a time-out): does it answer on UDP 3000?
-            hits = discover(1.5, [self.p.host])
+            hits = discover(1.5, [self.p.host]) or chitu_probe(self.p.host)
             if hits and hits[0].get("legacy"):
                 _UDP_HOSTS.add(self.p.host)
                 if hits[0].get("mainboard_id") and not self.p.mainboard_id:

@@ -13758,3 +13758,20 @@ def test_asiga_live_state_over_opc_ua(monkeypatch):
         raise OSError("refused")
     monkeypatch.setattr(asiga_opcua, "read_status", down)
     assert network.printer_status(network.NetPrinter("Ultra", "asiga", "10.0.0.9"))["state"] == "queue"
+
+
+def test_dashboard_shows_only_the_labs_own_formlabs_machines():
+    """PreForm Server also lists every machine type it can prepare for (Form 2, Fuse 1, Form Cell... - the lab
+    saw them all as "Printing" cards): only machines with their own name or address are shown, and a
+    READY_TO_PRINT printer is free, not printing."""
+    from unislicer import fleet
+    devs = [{"id": "Form 2", "product_name": "Form 2", "printer_status": {"status": "READY_TO_PRINT"}},
+            {"id": "Fuse 1+", "product_name": "Fuse 1+"},
+            {"id": "FormCell", "product_name": "Form Cell"},
+            {"id": "Form4-DelicateFawn", "product_name": "Form 4B", "printer_status": {"status": "READY_TO_PRINT"}},
+            {"id": "Form 4L", "product_name": "Form 4L", "ip_address": "192.168.10.77"}]
+    real = fleet.real_devices(devs)
+    assert [d["id"] for d in real] == ["Form4-DelicateFawn", "Form 4L"]
+    card = fleet.formlabs_card(real[0], fleet.Tracker(), now=0.0)
+    assert card.kind == fleet.IDLE_K
+    assert fleet.kind_of("READY_TO_PRINT") == fleet.IDLE_K and fleet.kind_of("printing") == fleet.PRINTING_K

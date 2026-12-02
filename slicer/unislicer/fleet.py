@@ -13,6 +13,7 @@ Pure logic (no Qt): fleet_dialog shows the cards; the tests feed it made-up answ
 from __future__ import annotations
 
 import re
+import os
 import time
 from dataclasses import dataclass, field
 
@@ -87,6 +88,8 @@ def kind_of(state: str, err: str = "") -> str:
         return ATTENTION
     if s in PAUSED:
         return PAUSED_K
+    if "ready" in s or "idle" in s:
+        return IDLE_K                       # Formlabs: READY_TO_PRINT is a free printer, not a printing one
     if s in PRINTING or "print" in s:
         return PRINTING_K
     if s in FINISHED:
@@ -295,13 +298,44 @@ def formlabs_card(dev: dict, tracker: Tracker, now: float | None = None) -> Card
     return card
 
 
+def real_devices(devs) -> list[dict]:
+    """Only the lab's own Formlabs machines. PreForm Server also lists every machine TYPE it can prepare for
+    ("Form 2", "Fuse 1", "Form Cell"... - no serial name, the lab saw them all as cards); a real machine has
+    its own name ("Form4-DelicateFawn") or an address."""
+    out = []
+    for d in devs or []:
+        if not isinstance(d, dict):
+            continue
+        ident = str(d.get("id") or d.get("serial") or d.get("name") or "").strip()
+        product = str(d.get("product_name") or d.get("machine_type_id") or "").strip()
+        has_ip = any(str(d.get(k) or "").strip() for k in ("ip_address", "ip", "address"))
+        if d.get("is_virtual") or d.get("virtual"):
+            continue
+        if not has_ip and (not ident or ident.replace(" ", "").lower() == product.replace(" ", "").lower()):
+            continue
+        out.append(d)
+    return out
+
+
+def _dump_devices(r) -> None:
+    """PreForm Server's raw answer, kept in ~/.unislicer/formlabs_devices.json (to check the cards against)."""
+    try:
+        import json
+        d = os.path.join(os.path.expanduser("~"), ".unislicer")
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "formlabs_devices.json"), "w", encoding="utf-8") as f:
+            json.dump(r, f, ensure_ascii=False, indent=1)
+    except Exception:
+        pass
+
+
 def formlabs_devices(timeout: float = 2.0) -> list[dict]:
     """The printers PreForm Server knows, if it runs on this computer ([] when it does not)."""
     from . import formlabs
     try:
         c = formlabs.Client(timeout=timeout)
         _, r = c.request("GET", "/devices/", timeout=timeout)
-        return [d for d in (r or {}).get("devices", []) or [] if isinstance(d, dict)]
+        return real_devices((r or {}).get("devices", []) or [])
     except Exception:
         return []
 
@@ -353,7 +387,8 @@ class FormlabsWatcher:
                 self._last_discover = now
                 self.client.discover(8)
             _, r = self.client.request("GET", "/devices/", timeout=4.0)
-            devs = [d for d in (r or {}).get("devices", []) or [] if isinstance(d, dict)]
+            _dump_devices(r)
+            devs = real_devices((r or {}).get("devices", []) or [])
         except Exception:
             devs = []
         self.note = "" if devs else "no_printers"
