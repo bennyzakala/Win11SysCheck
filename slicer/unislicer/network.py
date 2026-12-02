@@ -1128,7 +1128,12 @@ class _SdcpMqtt:
             s = self._session()
             seq = s.seq
             s.command(0)                                       # asks for its state now
-            _, st = s.next_status(seq, 4.0)
+            seq, st = s.next_status(seq, 4.0)
+            while True:                                        # an earlier state can still be on its way:
+                try:                                           # the newest within a moment is the answer
+                    seq, st = s.next_status(seq, 0.4)
+                except NetworkError:
+                    break
             return sdcp_state(st)
         except NetworkError:
             return sdcp_state(self._hello().get("status") or {})
