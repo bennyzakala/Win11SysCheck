@@ -12,7 +12,7 @@ from .i18n import tr
 from .worker import Task
 
 KIND_LABEL = {
-    "sdcp": ("ELEGOO / ChiTu Wi-Fi (SDCP) - Saturn 3/4 Ultra, Mars 5 Ultra", "ELEGOO / ChiTu Wi-Fi (SDCP) - Saturn 3/4 Ultra, Mars 5 Ultra"),
+    "sdcp": ("Phrozen / ELEGOO / ChiTu Wi-Fi (SDCP or UDP) - Sonic, Saturn, Mars", "Phrozen / ELEGOO / ChiTu Wi-Fi (SDCP or UDP) - Sonic, Saturn, Mars"),
     "creality": ("Creality - מצב LAN (SPARKX i7, K1, K2, Hi, Ender-3 V3)", "Creality - LAN mode (SPARKX i7, K1, K2, Hi, Ender-3 V3)"),
     "prusalink": ("Prusa - PrusaLink (SL1, SL1S, MK4, XL, Core One)", "Prusa - PrusaLink (SL1, SL1S, MK4, XL, Core One)"),
     "octoprint": ("OctoPrint", "OctoPrint"),

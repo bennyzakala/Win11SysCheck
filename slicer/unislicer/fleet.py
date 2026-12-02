@@ -224,6 +224,8 @@ def network_card(p: network.NetPrinter, status: dict | None, err: str, tracker: 
         card.percent = 100.0 * card.layer / card.layers
     if card.kind == PRINTING_K:
         card.remaining_s = _sent_estimate(queue, p.id, card.file, now)
+        if card.remaining_s is None and isinstance(st.get("remaining_s"), (int, float)):
+            card.remaining_s = float(st["remaining_s"])          # the printer's own count (Asiga)
         rate = tracker.layer_rate(p.id, card.file, card.layer, now)
         if card.remaining_s is None and rate and card.layers and card.layer is not None:
             card.remaining_s = max(0.0, (card.layers - card.layer) * rate)

@@ -2475,6 +2475,7 @@ def test_network_printer_pause_resume_stop_commands(monkeypatch):
     assert ("prusalink", "PUT", "/api/v1/job/7/pause", b"") in sent
     assert ("prusalink", "DELETE", "/api/v1/job/7", None) in sent
     reqs = []
+    monkeypatch.setattr(network._SdcpAuto, "_pick", lambda self: network._Sdcp(self.p))
     monkeypatch.setattr(network._Sdcp, "_request", lambda self, cmd, data, want="response", timeout=8.0:
                         reqs.append(cmd) or {"Ack": 0})
     for a in ("pause", "resume", "stop"):
@@ -13576,3 +13577,184 @@ def test_the_assistant_lamp_blinks_instead_of_opening(tmp_path):
     env = dict(os.environ, HOME=_home, USERPROFILE=_home)
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+class _FakeChitu:
+    """An older ChiTu board (Phrozen XL 4K Plus) on UDP: answers M99999 / M28 / data packets / M29 / M4000..."""
+
+    def __init__(self):
+        import socket, threading
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.port = self.sock.getsockname()[1]
+        self.file, self.name, self.lines, self.printing, self.paused = bytearray(), None, [], None, 0
+        self.drop_once = True
+        self.t = threading.Thread(target=self.run, daemon=True)
+        self.t.start()
+
+    def run(self):
+        import socket
+        self.sock.settimeout(0.2)
+        while True:
+            try:
+                raw, addr = self.sock.recvfrom(65536)
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            if self.name is not None and raw[-1:] == b"\x83" and len(raw) > 6:
+                data, off, chk = raw[:-6], int.from_bytes(raw[-6:-2], "little"), raw[-2]
+                x = 0
+                for b in raw[:-2]:
+                    x ^= b
+                assert x == chk
+                if off == 1280 and self.drop_once:      # a lost packet: the sender must try again
+                    self.drop_once = False
+                    continue
+                self.file[off:off + len(data)] = data
+                self.sock.sendto(b"ok", addr)
+                continue
+            line = raw.decode("latin-1")
+            self.lines.append(line)
+            if line == "M99999":
+                r = "ok MAC:bc:fd:0c:8a:d8:59 IP:127.0.0.1 VER:V1.6.2 ID:2a,00,1f NAME:Sonic XL 4K Plus"
+            elif line.startswith("M28 "):
+                self.name, self.file = line[4:], bytearray()
+                r = "ok"
+            elif line == "M29":
+                self.name = None
+                r = "ok"
+            elif line.startswith("M6030"):
+                self.printing = line
+                r = "ok"
+            elif line == "M4000":
+                r = ("ok B:0/0 E1:0/0 E2:0/0 X:0.000 Y:0.000 Z:12.500 F:256/256 D:%d/%d/%d T:%d"
+                     % ((3000, 10000, self.paused, 640) if self.printing else (0, 0, 0, 0)))
+            elif line == "M4006":
+                r = "ok ':plate.ctb'"
+            elif line == "M25":
+                self.paused = 1
+                r = "ok"
+            else:
+                r = "ok"
+            self.sock.sendto(r.encode(), addr)
+
+    def close(self):
+        self.sock.close()
+
+
+def test_phrozen_xl_without_port_3030_is_driven_over_udp(tmp_path, monkeypatch):
+    """The lab's Phrozen XL 4K Plus refuses port 3030 (no SDCP websocket) but answers on UDP 3000: it is
+    found, sent a file in checked packets (a lost one sent again), started, watched and paused that way."""
+    import socket
+    from unislicer import network
+    fake = _FakeChitu()
+    try:
+        monkeypatch.setattr(network, "SDCP_UDP_PORT", fake.port)
+        monkeypatch.setattr(network, "_UDP_HOSTS", set())
+        monkeypatch.setattr(network, "_remember", lambda p, folder=None: None)
+        closed = socket.socket()
+        closed.bind(("127.0.0.1", 0))
+        tcp = closed.getsockname()[1]
+        closed.close()                                  # nothing listens there: "connection refused"
+        hits = network.discover(1.0, ["127.0.0.1"])
+        assert hits and hits[0]["legacy"] and hits[0]["name"] == "Sonic XL 4K Plus" and hits[0]["firmware"] == "V1.6.2"
+        p = network.NetPrinter("XL", "sdcp", "127.0.0.1", port=tcp)
+        assert "UDP" in network.test_connection(p)
+        assert p.mainboard_id == "2a,00,1f"
+        st = network.printer_status(p)
+        assert st["state"] == "idle"
+        data = bytes(range(256)) * 20 + b"end"
+        f = tmp_path / "plate.ctb"
+        f.write_bytes(data)
+        seen = []
+        network.send(p, str(f), start=True, progress=seen.append)
+        assert bytes(fake.file) == data and seen[-1] == 1.0 and not fake.drop_once
+        assert fake.printing == "M6030 ':plate.ctb'"
+        assert "M28 plate.ctb" in fake.lines and "M29" in fake.lines
+        st = network.printer_status(p)
+        assert st["state"] == "printing" and st["percent"] == 30.0 and st["file"] == "plate.ctb"
+        network.control(p, "pause")
+        assert network.printer_status(p)["state"] == "paused"
+        assert network._ChituUdp.packet(b"\x01\x02", 0x01020304) == b"\x01\x02\x04\x03\x02\x01" + bytes([1 ^ 2 ^ 4 ^ 3 ^ 2 ^ 1, 0x83])
+    finally:
+        fake.close()
+
+
+ASIGA_CAPTURE = {   # the lab's Asiga Ultra answering Composer (Wireshark, 2026-12-01): ACK, OPN, sessions, close
+    "ack": "41434b461c00000000000000ffff0000ffff00000000004000800000",
+    "opn": "4f504e4687000000973500002f000000687474703a2f2f6f7063666f756e646174696f6e2e6f72672f55412f5365637572697479506f6c696379234e6f6e65ffffffffffffffff01000000010000000100c101aa6602b44582dd01000000000000000000ffffffff0000000000000097350000ff4b0000aa6602b44582dd01c0270900ffffffff",
+    "create": "4d5347466b02000097350000ff4b000003000000030000000100d00110ab02b44582dd01020000000000000000ffffffff000000040100727d4446dc9c44ec9249e46ea77a87c804010021d00ae872219c3d6b2672574e84f87f00000000804f3241200000004c8ed7e47c9b2ec57aa1c9cef0ad34de07ea757def518e985aebc717dab44745ffffffff010000001e0000006f70632e7463703a2f2f3139322e3136382e31302e3130363a343834302f2000000075726e3a6f70656e36323534312e7365727665722e6170706c69636174696f6e14000000687474703a2f2f6f70656e36323534312e6f72670302000000656e220000006f70656e36323534312d6261736564204f5043205541204170706c69636174696f6e00000000ffffffffffffffff010000001f0000006f70632e7463703a2f2f66726565666f726d2d3930323336383a343834302fffffffff010000002f000000687474703a2f2f6f7063666f756e646174696f6e2e6f72672f55412f5365637572697479506f6c696379234e6f6e65020000001a0000006f70656e36323534312d616e6f6e796d6f75732d706f6c69637900000000ffffffffffffffffffffffff190000006f70656e36323534312d757365726e616d652d706f6c69637901000000ffffffffffffffff2f000000687474703a2f2f6f7063666f756e646174696f6e2e6f72672f55412f5365637572697479506f6c696379234e6f6e6541000000687474703a2f2f6f7063666f756e646174696f6e2e6f72672f55412d50726f66696c652f5472616e73706f72742f75617463702d756173632d756162696e61727901ffffffffffffffffffffffff00000000",
+    "activate": "4d5347466000000097350000ff4b000004000000040000000100d6014ed102b44582dd01040000000000000000ffffffff00000020000000e8224afbfbaf368c4ff02977a3efde3d767aedb68c5fca370bc7ce0f175237d1ffffffffffffffff",
+    "close": "4d5347463400000097350000ff4b00000d0000000d0000000100dc01f6e603b44582dd010d0000000000000000ffffffff000000",
+}
+ASIGA_VALUES = {"State": "050c0400000049646c65b05e13eba081dd01",
+                "CurrentBuildName": "050c0d00000032303236313230312d31353437a85a18439b81dd01",
+                "CurrentLayer": "05060000000024e612eba081dd01", "LayerCount": "0506000000005ee812eba081dd01",
+                "Elapsed": "050b000000000000000012e912eba081dd01", "Remaining": "050b000000000000000078b316daa081dd01",
+                "PausedByUser": "050100807103b44582dd01",
+                "SerialNumber": "050c0c0000003534393141463930323336389ead03b44582dd01"}
+
+
+def test_asiga_live_state_over_opc_ua(monkeypatch):
+    """Composer reads an Asiga's state over OPC UA (port 4840): UniSlicer does the same conversation and reads
+    the printer's answers as captured from the lab's Asiga Ultra (idle, its serial number, its last build)."""
+    import socket, struct, threading
+    from unislicer import asiga_opcua, network
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    port = srv.getsockname()[1]
+    seen = []
+    read = bytes.fromhex("4d534746") + b"\0\0\0\0" + bytes.fromhex(
+        "97350000ff4b00000500000005000000" "01007a02" "72f802b44582dd01050000000000000000ffffffff000000")
+    read += struct.pack("<i", 8) + b"".join(bytes.fromhex(ASIGA_VALUES[n.split(".")[1]]) for n in asiga_opcua.NODES)
+    read += b"\xff\xff\xff\xff"
+    read = read[:4] + struct.pack("<I", len(read)) + read[8:]
+    replies = [bytes.fromhex(ASIGA_CAPTURE[k]) for k in ("ack", "opn", "create", "activate")] + [read,
+               bytes.fromhex(ASIGA_CAPTURE["close"])]
+
+    def serve():
+        c, _ = srv.accept()
+        c.settimeout(5)
+        for r in replies + [None]:
+            head = c.recv(8)
+            if len(head) < 8:
+                break
+            size = struct.unpack("<I", head[4:8])[0]
+            body = b""
+            while len(body) < size - 8:
+                body += c.recv(size - 8 - len(body))
+            seen.append((head[:4], body))
+            if r is not None:
+                c.sendall(r)
+        c.close()
+
+    threading.Thread(target=serve, daemon=True).start()
+    try:
+        v = asiga_opcua.read_status("127.0.0.1", port, timeout=3)
+    finally:
+        srv.close()
+    assert v["State"] == "Idle" and v["SerialNumber"] == "5491AF902368" and v["CurrentBuildName"] == "20261201-1547"
+    assert v["CurrentLayer"] == 0 and v["LayerCount"] == 0 and v["PausedByUser"] is False and v["Remaining"] == 0.0
+    kinds = [k for k, _ in seen]
+    assert kinds[:2] == [b"HELF", b"OPNF"] and kinds.count(b"MSGF") >= 4 and kinds[-1] == b"CLOF"
+    read_req = next(b for k, b in seen if k == b"MSGF" and b"Printer.State" in b)
+    assert all(n.encode() in read_req for n in asiga_opcua.NODES)
+    activate = next(b for k, b in seen if k == b"MSGF" and b"anonymous" in b)
+    assert bytes.fromhex(ASIGA_CAPTURE["create"])[-60:] and activate      # the session's token was sent back
+    st = asiga_opcua.to_status(v)
+    assert st["state"] == "idle" and st["file"] == "" and st["layer"] is None
+    st = asiga_opcua.to_status({"State": "Printing", "CurrentBuildName": "Crowns", "CurrentLayer": 120,
+                                "LayerCount": 480, "Remaining": 3600.0, "PausedByUser": False})
+    assert st == {"state": "printing", "file": "Crowns", "layer": 120, "layers": 480, "percent": None,
+                  "remaining_s": 3600.0}
+    assert asiga_opcua.to_status({"State": "Printing", "LayerCount": 10, "CurrentLayer": 3,
+                                  "PausedByUser": True})["state"] == "paused"
+    # the printer's queue connection uses it, and falls back to "build queue" when port 4840 does not answer
+    monkeypatch.setattr(asiga_opcua, "read_status", lambda host, port=4840, timeout=4.0: v)
+    assert network.printer_status(network.NetPrinter("Ultra", "asiga", "10.0.0.9"))["state"] == "idle"
+    def down(*a, **k):
+        raise OSError("refused")
+    monkeypatch.setattr(asiga_opcua, "read_status", down)
+    assert network.printer_status(network.NetPrinter("Ultra", "asiga", "10.0.0.9"))["state"] == "queue"

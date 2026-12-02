@@ -5,6 +5,9 @@ Supported connections (standard library only, no extra packages):
 - ``sdcp``      ELEGOO SDCP V3 (Saturn 3/4 Ultra, Mars 5 Ultra and other ChiTu-board printers with network
                 file transfer): UDP discovery ("M99999" to port 3000), HTTP upload in 1 MB packets to
                 ``http://<ip>:3030/uploadFile/upload``, control and status over ``ws://<ip>:3030/websocket``.
+                Older ChiTu boards (Phrozen Sonic XL 4K Plus, Mighty / Mini 4K...) have no port 3030: they take
+                G-code lines over UDP 3000 (M4000 status, M28/M29 upload in 1280-byte packets, M6030 print). An
+                ``sdcp`` printer that refuses port 3030 but answers on UDP 3000 is driven that way by itself.
 - ``prusalink`` Prusa SL1/SL1S, MK4/XL/Core One: ``PUT /api/v1/files/<storage>/<name>``, API key or digest login.
 - ``octoprint`` OctoPrint: ``POST /api/files/local`` with select/print.
 - ``moonraker`` Klipper / Moonraker (Mainsail, Fluidd, Creality K1, Neptune 4...): ``POST /server/files/upload``.
@@ -24,6 +27,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import shutil
 import socket
 import struct
@@ -44,6 +48,7 @@ DEFAULT_PORT = {"sdcp": 3030, "creality": 80, "prusalink": 80, "octoprint": 80, 
                 "folder": 0}
 SDCP_UDP_PORT = 3000
 SDCP_CHUNK = 1024 * 1024
+CHITU_BLOCK = 1280             # data bytes per UDP packet (as ChiTu's own tools send)
 
 Progress = Callable[[float], None]
 
@@ -381,7 +386,22 @@ class WebSocket:
 
 
 # ---------------------------------------------------------------- SDCP (ELEGOO and ChiTu boards)
+def _chitu_parse(raw: bytes, addr: str) -> dict | None:
+    """The older boards' answer to M99999: ``ok MAC:<mac> IP:<ip> VER:<version> ID:<id> NAME:<name>``."""
+    text = raw.decode("latin-1", "replace").strip()
+    if not text.startswith("ok") or "MAC:" not in text and "NAME:" not in text:
+        return None
+    vals = dict(re.findall(r"(MAC|IP|VER|ID|NAME):(.*?)(?=\s+(?:MAC|IP|VER|ID|NAME):|$)", text))
+    name = vals.get("NAME", "").strip()
+    return {"kind": "sdcp", "legacy": True, "name": name or addr, "model": name or "ChiTu (UDP)",
+            "host": (vals.get("IP") or addr).strip(), "mainboard_id": vals.get("ID", "").strip(),
+            "firmware": vals.get("VER", "").strip(), "mac": vals.get("MAC", "").strip(), "resolution": "",
+            "brand": ""}
+
+
 def _sdcp_parse(raw: bytes, addr: str) -> dict | None:
+    if raw[:2] == b"ok":
+        return _chitu_parse(raw, addr)
     j = _json(raw)
     if not isinstance(j, dict) or not isinstance(j.get("Data"), dict):
         return None
@@ -830,6 +850,151 @@ class _Sdcp:
             raise NetworkError(f"printer refused: code {ack}")
 
 
+_UDP_HOSTS: set[str] = set()      # hosts found to speak the older UDP protocol (asked once per run)
+
+
+class _ChituUdp:
+    """The older ChiTu boards (Phrozen Sonic XL 4K Plus, Mighty 4K, Mini 4K...): G-code lines over UDP port 3000,
+    each answered "ok ..." or "Error..." from the printer to the sender's port. Upload: ``M28 <name>``, then the
+    file in packets of data + offset (4 bytes, little endian) + XOR of both + 0x83, each answered "ok" (or
+    "resend <offset>"), then ``M29``. Status ``M4000``: ``D:<byte>/<total>/<paused> ... T:<seconds>``."""
+
+    def __init__(self, p: NetPrinter):
+        self.p = p
+
+    def _cmd(self, data, timeout: float = 3.0, tries: int = 3) -> str:
+        if isinstance(data, str):
+            data = data.encode("latin-1", "replace")
+        for _ in range(tries):
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.settimeout(timeout)
+            try:
+                s.sendto(data, (self.p.host, SDCP_UDP_PORT))
+                parts = []
+                while True:
+                    raw, _ = s.recvfrom(65536)
+                    text = raw.decode("latin-1", "replace")
+                    if text.startswith("Error"):
+                        raise NetworkError("printer refused: " + text.strip())
+                    parts.append(text)
+                    if text.startswith(("ok", "resend")):
+                        return "".join(parts).strip()
+            except socket.timeout:
+                continue
+            finally:
+                s.close()
+        raise NetworkError("no answer from the printer (UDP 3000)")
+
+    @staticmethod
+    def packet(data: bytes, offset: int) -> bytes:
+        off = struct.pack("<I", offset & 0xFFFFFFFF)
+        check = 0
+        for b in data + off:
+            check ^= b
+        return data + off + bytes([check, 0x83])
+
+    def test(self) -> str:
+        hits = [h for h in discover(1.5, [self.p.host]) if h.get("legacy")]
+        if not hits:
+            raise NetworkError("unreachable: no reply on UDP 3000 from " + self.p.host)
+        h = hits[0]
+        return f"{h['model'] or h['name']} · FW {h['firmware']} · UDP".strip(" ·")
+
+    def upload(self, path: str, name: str, progress=None, cancelled=None) -> None:
+        size = os.path.getsize(path)
+        try:
+            self._cmd("M22", timeout=1.5, tries=1)          # closes a file left open by an earlier upload
+        except NetworkError:
+            pass
+        self._cmd(f"M28 {name}", timeout=5.0)
+        done = False
+        try:
+            with open(path, "rb") as fh:
+                offset = 0
+                while offset < size:
+                    if cancelled and cancelled():
+                        raise NetworkError("cancelled")
+                    fh.seek(offset)
+                    block = fh.read(CHITU_BLOCK)
+                    reply = self._cmd(self.packet(block, offset), timeout=2.0, tries=4)
+                    m = re.match(r"resend\s+(\d+)", reply)
+                    offset = int(m.group(1)) if m else offset + len(block)
+                    if progress:
+                        progress(min(1.0, offset / max(size, 1)))
+            done = True
+        finally:
+            try:
+                self._cmd("M29", timeout=5.0, tries=2 if done else 1)
+            except NetworkError:
+                if done:
+                    raise
+
+    def start(self, name: str) -> None:
+        self._cmd(f"M6030 ':{name}'", timeout=5.0)
+
+    def status(self) -> dict:
+        r = self._cmd("M4000")
+        d = re.search(r"D:(\d+)/(\d+)/(\d+)", r)
+        t = re.search(r"T:(\d+)", r)
+        cur, total, paused = (int(x) for x in d.groups()) if d else (0, 0, 0)
+        secs = int(t.group(1)) if t else 0
+        busy = secs > 0 or (0 < cur < total)
+        state = ("paused" if paused == 1 else "printing") if busy else "idle"
+        out = {"state": state, "file": "", "layer": None, "layers": None,
+               "percent": round(100.0 * cur / total, 1) if busy and total else None}
+        if busy:
+            try:
+                m = re.search(r"'([^']+)'", self._cmd("M4006", timeout=1.5, tries=1))
+                out["file"] = m.group(1).lstrip(":/") if m else ""
+            except NetworkError:
+                pass
+        return out
+
+    def control(self, action):
+        self._cmd({"pause": "M25", "resume": "M24", "stop": "M33 I5"}[action])
+
+
+class _SdcpAuto:
+    """An ``sdcp`` printer: the SDCP websocket on port 3030, or - when the printer refuses that port but answers
+    on UDP 3000, as the older ChiTu boards (Phrozen XL 4K Plus) do - the UDP protocol."""
+
+    def __init__(self, p: NetPrinter):
+        self.p = p
+
+    def _pick(self):
+        if self.p.host in _UDP_HOSTS:
+            return _ChituUdp(self.p)
+        try:
+            socket.create_connection((self.p.host, self.p.port or 3030), 2.0).close()
+            return _Sdcp(self.p)
+        except ConnectionRefusedError:
+            hits = discover(1.5, [self.p.host])
+            if hits and hits[0].get("legacy"):
+                _UDP_HOSTS.add(self.p.host)
+                if hits[0].get("mainboard_id") and not self.p.mainboard_id:
+                    self.p.mainboard_id = hits[0]["mainboard_id"]
+                    _remember(self.p)
+                return _ChituUdp(self.p)
+            raise
+        except OSError:
+            return _Sdcp(self.p)     # times out / unreachable: let it report that its own way
+
+    def test(self):
+        return self._pick().test()
+
+    def upload(self, path, name, progress=None, cancelled=None):
+        return self._pick().upload(path, name, progress, cancelled)
+
+    def start(self, name):
+        return self._pick().start(name)
+
+    def status(self):
+        return self._pick().status()
+
+    def control(self, action):
+        return self._pick().control(action)
+
+
 # ---------------------------------------------------------------- HTTP printers
 class _OctoPrint:
     def __init__(self, p):
@@ -937,6 +1102,12 @@ class _Asiga:
             raise NetworkError("the printer did not take the build: " + (text.strip()[:200] or "no answer"))
 
     def status(self):
+        if self.p.kind == "asiga":
+            from . import asiga_opcua     # the live state, as Composer reads it (OPC UA, port 4840)
+            try:
+                return asiga_opcua.to_status(asiga_opcua.read_status(self.p.host))
+            except (OSError, asiga_opcua.OpcUaError):
+                pass
         return {"state": "queue", "file": "", "percent": None}
 
     def control(self, action):
@@ -993,7 +1164,7 @@ class _Folder:
 
 
 def client(p: NetPrinter):
-    return {"sdcp": _Sdcp, "creality": _Creality, "octoprint": _OctoPrint, "moonraker": _Moonraker,
+    return {"sdcp": _SdcpAuto, "creality": _Creality, "octoprint": _OctoPrint, "moonraker": _Moonraker,
             "prusalink": _PrusaLink, "asiga": _Asiga, "asiga_cure": _Asiga, "folder": _Folder}[p.kind](p)
 
 
