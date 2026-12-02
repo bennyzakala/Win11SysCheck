@@ -13969,3 +13969,32 @@ def test_phrozen_xl_sdcp_v2_is_driven_over_mqtt(tmp_path, monkeypatch):
         assert network.printer_status(p)["state"] == "paused"
     finally:
         fake.close()
+
+
+def test_send_window_shows_each_printers_picture(tmp_path):
+    """The "Send to printer" list shows each printer with its own picture (the lab asked): the XL 4K Plus by its
+    name, the Asiga by its profile; a folder keeps the folder sign."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer import network
+        from unislicer.gui.network_dialog import SendDialog, printer_icon
+        xl = network.NetPrinter("Sonic XL 4K PLUS", "sdcp", "192.168.10.68")
+        ult = network.NetPrinter("Ultra", "asiga", "192.168.10.106", printer_id="asiga_ultra_50")
+        fold = network.NetPrinter("USB", "folder", "D:/")
+        d = SendDialog([xl, ult, fold], "", "plate.prz")
+        assert d.target.count() == 3 and d.target.iconSize().width() == 36
+        for i in (0, 1):
+            pm = d.target.itemIcon(i).pixmap(36, 36)
+            assert not pm.isNull() and pm.width() >= 30, i
+        assert printer_icon(xl).cacheKey() != printer_icon(fold).cacheKey()
+        print("ok")
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _home = str(tmp_path / "home")
+    env = dict(os.environ, HOME=_home, USERPROFILE=_home)
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]

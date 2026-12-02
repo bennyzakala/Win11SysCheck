@@ -1,7 +1,8 @@
 """Network printers: add / find / test printers on the network, and the "Send to printer" dialog."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
                                QSpinBox, QVBoxLayout, QWidget)
@@ -58,6 +59,7 @@ class NetworkDialog(QDialog):
 
         left = QVBoxLayout()
         self.list = QListWidget()
+        self.list.setIconSize(QSize(36, 36))
         self.list.currentRowChanged.connect(self._load_row)
         left.addWidget(self.list, 1)
         row = QHBoxLayout()
@@ -149,8 +151,7 @@ class NetworkDialog(QDialog):
         self.list.blockSignals(True)
         self.list.clear()
         for p in self.items:
-            it = QListWidgetItem(theme.icon("wifi" if p.kind != "folder" else "open", theme.TEXT, 16),
-                                 f"{p.name}\n{p.host}")
+            it = QListWidgetItem(printer_icon(p, 36), f"{p.name}\n{p.host}")
             self.list.addItem(it)
         self.list.blockSignals(False)
 
@@ -317,6 +318,22 @@ class NetworkDialog(QDialog):
         super().done(r)
 
 
+def printer_icon(p, size: int = 40) -> QIcon:
+    """A network printer's own picture (its profile, or guessed from its name: "Sonic XL 4K PLUS"); the Wi-Fi /
+    folder sign when there is none."""
+    from .. import fleet
+    from . import printer_images
+    if p.kind != "folder":
+        pid = p.printer_id or fleet.guess_printer_id(p.name or "", p.kind)
+        printers = profiles.load("printers")
+        if pid and pid in printers:
+            try:
+                return QIcon(printer_images.pixmap(pid, printers[pid], size))
+            except Exception:
+                pass
+    return theme.icon("wifi" if p.kind != "folder" else "open", theme.TEXT, 16)
+
+
 class SendDialog(QDialog):
     """Pick the network printer, the file name and whether to start printing."""
 
@@ -327,10 +344,10 @@ class SendDialog(QDialog):
         lay = QVBoxLayout(self)
         form = QFormLayout()
         self.target = QComboBox()
+        self.target.setIconSize(QSize(36, 36))
         best = 0
         for i, p in enumerate(items):
-            self.target.addItem(theme.icon("wifi" if p.kind != "folder" else "open", theme.TEXT, 16),
-                                f"{p.name}  ({p.host})", i)
+            self.target.addItem(printer_icon(p, 36), f"{p.name}  ({p.host})", i)
             if p.printer_id and p.printer_id == current_printer:
                 best = i
         self.target.setCurrentIndex(best)
