@@ -150,7 +150,7 @@ STRINGS = {
     "fleet_empty_plate": ("⚠ לפנות את הפלטה", "⚠ Empty the build plate"),
     "fleet_emptied": ("הפלטה פונתה", "Plate emptied"),
     "fleet_asiga_note": ("ההדפסות נכנסות לתור של המדפסת; את המצב שלה עוד לא קוראים", "Builds go into the printer's queue; its own state is not read yet"),
-    "fleet_err_refused": ("הכתובת {} דחתה את החיבור: כנראה הכתובת של המדפסת השתנתה, והיא לא נמצאה ברשת. מומלץ לקבע לה כתובת בנתב.", "{} refused the connection: the printer's address has probably changed, and it was not found on the network. Reserving its address in the router is recommended."),
+    "fleet_err_refused": ("{} דחתה את החיבור: המדפסת ברשת, אבל לא מקבלת את סוג החיבור של UniSlicer (שירות הרשת שלה כבוי או שהיא משתמשת בפרוטוקול אחר), או שהכתובת שלה השתנתה.", "{} refused the connection: the printer is on the network but does not take UniSlicer's kind of connection (its network service is off or it speaks another protocol), or its address changed."),
     "fleet_err_timeout": ("אין תשובה מ-{}: המדפסת כבויה, במצב שינה או לא ברשת", "No answer from {}: the printer is off, asleep or not on the network"),
     "fleet_err_unreachable": ("אין דרך להגיע ל-{} מהמחשב הזה", "{} cannot be reached from this computer"),
     "fleet_k_info": ("Formlabs", "Formlabs"),
