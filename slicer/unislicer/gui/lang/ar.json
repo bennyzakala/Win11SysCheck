@@ -1614,5 +1614,10 @@
  "Stop the print on {}? It cannot be continued afterwards.": "إيقاف الطباعة على {}؟ لا يمكن متابعتها بعد ذلك.",
  "{} refused the connection: the printer's address has probably changed, and it was not found on the network. Reserving its address in the router is recommended.": "رفض {} الاتصال: ربما تغيّر عنوان الطابعة ولم يُعثر عليها في الشبكة. يُنصح بتثبيت عنوانها في الراوتر.",
  "No answer from {}: the printer is off, asleep or not on the network": "لا رد من {}: الطابعة مطفأة أو في وضع السكون أو خارج الشبكة",
- "{} cannot be reached from this computer": "لا يمكن الوصول إلى {} من هذا الكمبيوتر"
+ "{} cannot be reached from this computer": "لا يمكن الوصول إلى {} من هذا الكمبيوتر",
+ "Formlabs": "Formlabs",
+ "PreForm Server is not installed on this computer, so the Formlabs printers cannot be seen. Install it with UniSlicer's installer, or choose where it is in the \"Send to Formlabs\" window.": "PreForm Server غير مثبت على هذا الكمبيوتر، لذلك لا تظهر طابعات Formlabs. ثبّته عبر مثبّت UniSlicer أو حدّد مكانه في نافذة «إرسال إلى Formlabs».",
+ "Starting PreForm Server in the background (up to a minute), then looking for the Formlabs printers on the network…": "جارٍ تشغيل PreForm Server في الخلفية (حتى دقيقة)، ثم البحث عن طابعات Formlabs في الشبكة…",
+ "Looking for the Formlabs printers on the network…": "جارٍ البحث عن طابعات Formlabs في الشبكة…",
+ "PreForm Server runs, but no Formlabs printer was found on the network. Check the printers are on and on the same network, or add them by address in the \"Send to Formlabs\" window.": "PreForm Server يعمل، لكن لم يُعثر على أي طابعة Formlabs في الشبكة. تأكد أن الطابعات تعمل وعلى نفس الشبكة، أو أضفها بالعنوان في نافذة «إرسال إلى Formlabs»."
 }

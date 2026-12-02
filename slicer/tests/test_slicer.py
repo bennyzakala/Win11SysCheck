@@ -13509,3 +13509,43 @@ def test_a_phrozen_printer_whose_address_changed_is_found_again(tmp_path, monkey
     t.emptied(ls.id)
     c = fleet.network_card(ls, {"state": "idle", "file": "dies.prz", "layer": 480, "layers": 480}, "", t, None, now=2.0)
     assert c.kind == fleet.IDLE_K
+
+
+def test_the_dashboard_starts_preform_server_to_see_the_formlabs_printers(monkeypatch):
+    """The lab's dashboard showed no Formlabs printer: PreForm Server was not running. The dashboard now starts
+    it in the background when it is installed (never waiting for it - the other cards come at once), looks for
+    the printers on the network once it answers, then reads them; a card says what is happening meanwhile."""
+    from unislicer import fleet, formlabs
+    state = {"running": False, "started": 0, "discovered": 0}
+
+    class FakeClient:
+        def __init__(self, *a, **k):
+            pass
+
+        def running(self):
+            return state["running"]
+
+        def start(self, exe):
+            state["started"] += 1
+            state["running"] = True
+
+        def discover(self, t):
+            state["discovered"] += 1
+
+        def request(self, method, path, body=None, timeout=None):
+            return 200, {"devices": [{"id": "F4B-1", "product_name": "Form 4B"}]}
+    monkeypatch.setattr(formlabs, "Client", FakeClient)
+    monkeypatch.setattr(formlabs, "find_server", lambda saved="": "C:/PreFormServer/PreFormServer.exe")
+    w = fleet.FormlabsWatcher()
+    assert w.poll(now=0.0) == [] and w.note == "starting"
+    w._starting.join(2)
+    assert state["started"] == 1
+    devs = w.poll(now=10.0)
+    assert [d["id"] for d in devs] == ["F4B-1"] and w.note == "" and state["discovered"] == 1
+    w.poll(now=20.0)
+    assert state["discovered"] == 1                                   # not looked for again every 10 s
+    monkeypatch.setattr(formlabs, "find_server", lambda saved="": "")
+    state["running"] = False
+    w2 = fleet.FormlabsWatcher()
+    assert w2.poll() == [] and w2.note == "not_installed"
+    assert fleet.formlabs_note_card("starting").kind == fleet.INFO

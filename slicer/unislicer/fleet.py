@@ -294,8 +294,7 @@ def formlabs_card(dev: dict, tracker: Tracker, now: float | None = None) -> Card
 
 
 def formlabs_devices(timeout: float = 2.0) -> list[dict]:
-    """The printers PreForm Server knows, if it runs on this computer ([] when it does not - it is never
-    started just for the dashboard)."""
+    """The printers PreForm Server knows, if it runs on this computer ([] when it does not)."""
     from . import formlabs
     try:
         c = formlabs.Client(timeout=timeout)
@@ -303,6 +302,68 @@ def formlabs_devices(timeout: float = 2.0) -> list[dict]:
         return [d for d in (r or {}).get("devices", []) or [] if isinstance(d, dict)]
     except Exception:
         return []
+
+
+class FormlabsWatcher:
+    """The dashboard's link to the Formlabs printers. PreForm Server knows them only while it runs - the lab's
+    dashboard showed no Formlabs printer at all while it was closed - so: started in the background when it is
+    installed (never waited for: the other printers' cards come at once), the printers looked for on the
+    network once it answers (and again every few minutes), then read on every look. ``note`` says where it is:
+    "not_installed", "starting", "searching", "no_printers" or "" (printers shown)."""
+
+    REDISCOVER_S = 300.0
+
+    def __init__(self, exe: str = "", port: int | None = None):
+        from . import formlabs
+        self.exe = formlabs.find_server(exe)
+        self.client = formlabs.Client(port=port or formlabs.DEFAULT_PORT, timeout=4.0)
+        self.started_here = False
+        self._starting = None
+        self._last_discover = float("-inf")       # look for the printers on the first answer
+        self.note = ""
+
+    def _start(self):
+        import threading
+        if self._starting is not None and self._starting.is_alive():
+            return
+        self.started_here = True
+
+        def run():
+            try:
+                self.client.start(self.exe)
+            except Exception:
+                pass
+        self._starting = threading.Thread(target=run, name="preform-server", daemon=True)
+        self._starting.start()
+
+    def poll(self, now: float | None = None) -> list[dict]:
+        now = time.time() if now is None else now
+        if not self.client.running():
+            if not self.exe:
+                self.note = "not_installed"
+                return []
+            self._start()
+            self.note = "starting"
+            return []
+        try:
+            if now - self._last_discover > self.REDISCOVER_S:
+                self.note = "searching"
+                self._last_discover = now
+                self.client.discover(8)
+            _, r = self.client.request("GET", "/devices/", timeout=4.0)
+            devs = [d for d in (r or {}).get("devices", []) or [] if isinstance(d, dict)]
+        except Exception:
+            devs = []
+        self.note = "" if devs else "no_printers"
+        return devs
+
+    def stop(self):
+        """Close PreForm Server when the dashboard started it (not when it was already running)."""
+        if self.started_here:
+            try:
+                self.client.stop()
+            except Exception:
+                pass
 
 
 # ---------------------------------------------------------------- the whole board
@@ -314,7 +375,13 @@ def check_next_job(card: Card) -> None:
         card.kind = ATTENTION if card.kind != PRINTING_K else card.kind
 
 
-ORDER = {ATTENTION: 0, DONE: 1, PRINTING_K: 2, PAUSED_K: 3, IDLE_K: 4, QUEUE_K: 5, OFF: 6}
+INFO = "info"                # not a printer: what the Formlabs link is doing (PreForm Server starting, ...)
+ORDER = {ATTENTION: 0, DONE: 1, PRINTING_K: 2, PAUSED_K: 3, IDLE_K: 4, QUEUE_K: 5, OFF: 6, INFO: 7}
+
+
+def formlabs_note_card(note: str) -> Card:
+    return Card(key="formlabs:note", name="Formlabs", vendor="Formlabs", where="PreForm Server",
+                printer_id="formlabs_form4b", kind=INFO, state=note)
 
 
 def summary(cards: list[Card]) -> dict:

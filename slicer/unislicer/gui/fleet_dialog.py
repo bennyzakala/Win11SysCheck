@@ -19,7 +19,7 @@ from .worker import Task
 
 POLL_MS = 10000
 COLUMNS = 4
-BADGE = {fleet.ATTENTION: ("#e8544e", "#ffffff"), fleet.DONE: ("#2f7de8", "#ffffff"),
+BADGE = {fleet.INFO: ("#6a7088", "#ffffff"), fleet.ATTENTION: ("#e8544e", "#ffffff"), fleet.DONE: ("#2f7de8", "#ffffff"),
          fleet.PRINTING_K: ("#1f8a4c", "#ffffff"), fleet.PAUSED_K: ("#f0a030", "#222222"),
          fleet.IDLE_K: ("#6a7088", "#ffffff"), fleet.QUEUE_K: ("#6a7088", "#ffffff"), fleet.OFF: ("#3d4152", "#cfd2dc")}
 BORDER = {fleet.ATTENTION: "#e8544e", fleet.DONE: "#f0a030"}
@@ -85,6 +85,8 @@ class CardWidget(QFrame):
             lines.append(tr("fleet_empty_plate"))
         if card.kind == fleet.QUEUE_K:
             lines.append(tr("fleet_asiga_note"))
+        if card.kind == fleet.INFO:
+            lines.append(tr("fleet_fl_" + card.state))
         if card.kind == fleet.OFF:
             code = card.error_kind
             lines.append(tr("fleet_err_" + code).format(card.where) if code
@@ -131,7 +133,11 @@ class FleetDialog(QDialog):
         self.tracker = fleet.Tracker()
         self.queue = print_queue.Queue.shared()
         self.printers = network.load_printers()
-        self._collect = collect_fn or (lambda printers: fleet.collect(printers, self.tracker, self.queue))
+        self.formlabs = None
+        if collect_fn is None:
+            exe = str(getattr(main, "store", None).value("formlabs_exe", "") or "") if hasattr(main, "store") else ""
+            self.formlabs = fleet.FormlabsWatcher(exe)
+        self._collect = collect_fn or self._collect_all
         self.cards: list[fleet.Card] = []
         v = QVBoxLayout(self)
         bar = QHBoxLayout()
@@ -168,6 +174,12 @@ class FleetDialog(QDialog):
         QTimer.singleShot(150, self.poll)
 
     # ------------------------------------------------------------- looking
+    def _collect_all(self, printers):
+        cards = fleet.collect(printers, self.tracker, self.queue, formlabs_fn=self.formlabs.poll)
+        if self.formlabs.note:
+            cards.append(fleet.formlabs_note_card(self.formlabs.note))
+        return cards
+
     def poll(self):
         if self._task is not None and self._task.isRunning():
             return
