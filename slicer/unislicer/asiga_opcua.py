@@ -300,3 +300,29 @@ def to_status(v: dict) -> dict:
     if layers and isinstance(rem, (int, float)) and rem > 0:
         out["remaining_s"] = float(rem)
     return out
+
+
+EXTRA_NAMES = ("Printer.Model", "Printer.ModelName", "Printer.Name", "Printer.PrinterName", "Printer.Type",
+               "Printer.PrinterType", "Printer.MachineName", "Printer.Hostname")
+
+
+def identify(host: str, port: int = PORT, timeout: float = 2.0) -> dict | None:
+    """An Asiga printer on ``host``: its variables (serial number, state) and, where the printer has one, a model
+    name (the names tried are guesses - Composer's capture showed only the eight in NODES); None when no
+    Asiga printer answers there."""
+    c = Client(host, port, timeout)
+    try:
+        c.connect()
+        v = {k.split(".", 1)[1]: x for k, x in c.read().items()}
+        if not v.get("SerialNumber") and not v.get("State"):
+            return None
+        try:
+            extra = c.read(EXTRA_NAMES)
+            v["Model"] = next((str(x) for x in extra.values() if isinstance(x, str) and x.strip()), "")
+        except (OSError, OpcUaError):
+            v["Model"] = ""
+        return v
+    except (OSError, OpcUaError):
+        return None
+    finally:
+        c.close()

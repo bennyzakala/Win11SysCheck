@@ -445,7 +445,7 @@ def discover(timeout: float = 2.0, targets: list[str] | None = None) -> list[dic
 
 
 # ---------------------------------------------------------------- whole-network scan
-SCAN_PORTS = (80, 7125, 4408, 4409, 5000, 9999, 3030)
+SCAN_PORTS = (80, 7125, 4408, 4409, 5000, 9999, 3030, 42512, 4840)
 
 
 def local_networks() -> list[str]:
@@ -531,10 +531,37 @@ def identify(host: str, ports: set[int]) -> list[dict]:
     return out
 
 
+ASIGA_MODELS = (("ultra", "32", "asiga_ultra_32"), ("ultra", "", "asiga_ultra_50"), ("max", "", "asiga_max2_53"),
+                ("pro", "45", "asiga_pro4k_45"), ("pro", "80", "asiga_pro4k_80"), ("pro", "", "asiga_pro4k_65"))
+
+
+def asiga_identify(host: str, ports: set[int]) -> list[dict]:
+    """An Asiga machine: a printer answers on OPC UA (port 4840) with its serial number and takes builds on port
+    42512; a curing unit (Flash) takes builds on 42512 without being a printer."""
+    from . import asiga_opcua
+    if not ports & {42512, 4840}:
+        return []
+    v = asiga_opcua.identify(host) if 4840 in ports else None
+    if v is not None:
+        model = (v.get("Model") or "").strip()
+        serial = str(v.get("SerialNumber") or "").strip()
+        low = model.lower()
+        pid = next((p for word, sub, p in ASIGA_MODELS if word in low and sub in low), "") if model else ""
+        return [{"kind": "asiga", "host": host, "port": 0, "name": f"Asiga {model or serial or host}".strip(),
+                 "model": f"Asiga {model}".strip() if model else "Asiga", "serial": serial, "printer_id": pid}]
+    if 42512 in ports:
+        try:
+            _open(NetPrinter("probe", "asiga", host), "HEAD", "/", timeout=3)
+        except (OSError, NetworkError):
+            return []
+        return [{"kind": "asiga_cure", "host": host, "port": 0, "name": "Asiga Flash", "model": "Asiga Flash"}]
+    return []
+
+
 def scan(progress=None, cancelled=None, timeout: float = 0.3, prefixes: list[str] | None = None) -> list[dict]:
     """Find printers on the local network: SDCP broadcast, then every address of the local network(s)
     probed on the ports printers listen on (Moonraker / Klipper incl. Creality, PrusaLink, OctoPrint,
-    Creality LAN mode, ELEGOO SDCP)."""
+    Creality LAN mode, ELEGOO SDCP, Asiga printers and their Flash curing unit)."""
     from concurrent.futures import ThreadPoolExecutor
     found: dict[tuple, dict] = {}
     for h in discover(1.5):
@@ -553,9 +580,14 @@ def scan(progress=None, cancelled=None, timeout: float = 0.3, prefixes: list[str
                 raise InterruptedError()
             if ok:
                 open_ports.setdefault(h, set()).add(port)
-        candidates = [h for h, ports in open_ports.items() if ports & {80, 7125, 4408, 4409, 5000, 9999, 3030}]
+        candidates = [h for h, ports in open_ports.items()
+                      if ports & {80, 7125, 4408, 4409, 5000, 9999, 3030, 42512, 4840}]
         def safe_identify(h):
             try:
+                if open_ports[h] & {42512, 4840}:
+                    hits = asiga_identify(h, open_ports[h])
+                    if hits:
+                        return hits
                 return identify(h, open_ports[h])
             except Exception:              # one odd device (router page, camera, NAS...) never stops the scan
                 return []

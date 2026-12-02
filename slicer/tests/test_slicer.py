@@ -13998,3 +13998,26 @@ def test_send_window_shows_each_printers_picture(tmp_path):
     env = dict(os.environ, HOME=_home, USERPROFILE=_home)
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def test_network_search_finds_asiga_printers_and_the_flash(monkeypatch):
+    """"Search" finds the lab's Asiga printers (OPC UA on 4840 answering with a serial number, builds on 42512)
+    and the Flash curing unit (42512 only), ready to add with one click; a model name, when the printer gives
+    one, picks its profile."""
+    from unislicer import asiga_opcua, network
+    open_ports = {"192.168.10.106": {42512, 4840}, "192.168.10.243": {42512, 4840}, "192.168.10.185": {42512},
+                  "192.168.10.90": {3030}}
+    monkeypatch.setattr(network, "_open_port", lambda h, port, t: port in open_ports.get(h, set()))
+    monkeypatch.setattr(network, "discover", lambda timeout=2.0, targets=None: [])
+    answers = {"192.168.10.106": {"SerialNumber": "5491AF902368", "State": "Idle", "Model": "Ultra 50"},
+               "192.168.10.243": {"SerialNumber": "5491AF901682", "State": "Printing", "Model": ""}}
+    monkeypatch.setattr(asiga_opcua, "identify", lambda host, port=4840, timeout=2.0: answers.get(host))
+    heads = []
+    monkeypatch.setattr(network, "_open", lambda p, m, path, *a, **k: heads.append((p.host, m)) or (200, b""))
+    hits = {(h["host"], h["kind"]): h for h in network.scan(prefixes=["192.168.10"])}
+    ultra = hits[("192.168.10.106", "asiga")]
+    assert ultra["printer_id"] == "asiga_ultra_50" and ultra["serial"] == "5491AF902368"
+    mx = hits[("192.168.10.243", "asiga")]
+    assert mx["printer_id"] == "" and "5491AF901682" in mx["name"]          # no model given: the user picks it
+    assert hits[("192.168.10.185", "asiga_cure")]["name"] == "Asiga Flash" and ("192.168.10.185", "HEAD") in heads
+    assert ("192.168.10.90", "sdcp") in hits

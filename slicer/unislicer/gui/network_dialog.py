@@ -229,7 +229,8 @@ class NetworkDialog(QDialog):
                                kind=kind, host=(info or {}).get("host", ""),
                                mainboard_id=(info or {}).get("mainboard_id", ""),
                                port=int((info or {}).get("port", 0) or 0) if (info or {}).get("kind") != "sdcp" else 0,
-                               printer_id=self.current_printer if not info else _guess_profile(info))
+                               printer_id=self.current_printer if not info else
+                               (info.get("printer_id") or _guess_profile(info)))
         self.items.append(p)
         self._refresh_list()
         self.list.setCurrentRow(len(self.items) - 1)
