@@ -14024,8 +14024,9 @@ def test_network_search_finds_asiga_printers_and_the_flash(monkeypatch):
 
 
 def test_flip_gingiva_button_turns_the_auto_flip_on_and_off(tmp_path):
-    """A button on the top bar turns the automatic flip of gingiva masks (flat side up) on and off, kept for the
-    next start and the same as the More menu's item."""
+    """A tile among the resin settings tiles (where the lab put it - on the top bar it squeezed the buttons'
+    names away) turns the automatic flip of gingiva masks (flat side up) on and off, kept for the next start and
+    the same as the More menu's item."""
     import subprocess, sys, textwrap
     code = textwrap.dedent('''
         import os
@@ -14033,8 +14034,12 @@ def test_flip_gingiva_button_turns_the_auto_flip_on_and_off(tmp_path):
         from PySide6.QtWidgets import QApplication
         app = QApplication([])
         from unislicer.gui.main_window import MainWindow
+        from unislicer.gui.i18n import tr
         w = MainWindow(); app.processEvents()
+        assert not any(t.text() == tr("tissue_up_btn") for t in w._top_tools)     # not on the top bar (it squeezed it)
+        assert w.settings.select_printer("phrozen_sonic_xl_4k_plus"); app.processEvents()
         b = w.tissue_up_btn
+        assert b is not None and b.isVisibleTo(w.settings)                      # a tile among the settings tiles
         assert b.isCheckable() and b.isChecked() and w.tissue_up_act.isChecked()
         b.click(); app.processEvents()
         assert not w.tissue_up_act.isChecked() and w.store.value("tissue_flat_up") == "false"

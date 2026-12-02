@@ -85,7 +85,7 @@ off with {t:more} → {t:ap_show_menu}.</p>
 <ul>
 <li><b>{t:open_up_menu}</b> - crowns and bridges are turned so the opening faces up (the inside never touches
 a support).</li>
-<li><b>{t:tissue_up_menu}</b> - gingiva masks are laid with the flat side up. The same as the <b>{t:tissue_up_btn}</b> button on the top bar: a click turns it on or off.</li>
+<li><b>{t:tissue_up_menu}</b> - gingiva masks are laid with the flat side up. The same as the <b>{t:tissue_up_btn}</b> tile among the (resin) settings tiles: a click turns it on or off.</li>
 <li><b>{t:auto_close_holes}</b> - small holes in the mesh are closed. A crown whose margin was left unjoined is
 mended so the crown's opening stays open.</li>
 <li>Every other model keeps the orientation it came with in the file.</li>

@@ -1846,6 +1846,13 @@ class SettingsPanel(QWidget):
             else:
                 v.addWidget(sec)
             self._sections[cat[0]] = sec
+        if grid is not None:                 # tiles the window adds (the "Flip gingiva" switch), after the sections
+            k = len(self._sections)
+            for make in getattr(self, "extra_tiles", []):
+                w = make(tech)
+                if w is not None:
+                    grid.addWidget(w, k // TILE_COLUMNS, k % TILE_COLUMNS)
+                    k += 1
         v.addStretch(1)
         banner = QLabel()
         banner.setObjectName("ScopeBanner")

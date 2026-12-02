@@ -620,9 +620,6 @@ class MainWindow(QMainWindow):
         shapes.setPopupMode(QToolButton.InstantPopup)
         tool("sparkle", tr("ocp_button"), tr("ocp_tip"), self.one_click_plate)
         tool("sparkle", tr("auto_prepare"), tr("auto_prepare_tip"), self.auto_prepare)
-        # gingiva masks turned flat side up on their own - on or off at a glance (also in More)
-        self.tissue_up_btn = tool("flat", tr("tissue_up_btn"), tr("tissue_up_tip"), None)
-        self.tissue_up_btn.setCheckable(True)
         arr = tool("arrange", tr("arrange"), tr("arrange_tip"), None)
         am = QMenu(self)
         am.addAction(theme.icon("arrange"), tr("layout_quick") + "\tA", lambda: self._act("arrange", "button", self.arrange_objects))
@@ -668,9 +665,8 @@ class MainWindow(QMainWindow):
         self.tissue_up_act.setCheckable(True)
         self.tissue_up_act.setChecked(self.store.value("tissue_flat_up", "true") == "true")
         self.tissue_up_act.toggled.connect(lambda on: self.store.setValue("tissue_flat_up", "true" if on else "false"))
-        self.tissue_up_btn.setChecked(self.tissue_up_act.isChecked())
-        self.tissue_up_btn.toggled.connect(self.tissue_up_act.setChecked)
-        self.tissue_up_act.toggled.connect(self.tissue_up_btn.setChecked)
+        self.tissue_up_btn = None            # the "Flip gingiva" tile of the settings panel (made with the panel)
+        self.tissue_up_act.toggled.connect(self._sync_gingiva_tile)
         self.tissue_up_act.toggled.connect(
             lambda on: self.status.setText(tr("tissue_up_on" if on else "tissue_up_off")) if hasattr(self, "status") else None)
         # "Fast processing" is on unless the safe mode turned itself on after a native crash in the worker path
@@ -1353,6 +1349,8 @@ class MainWindow(QMainWindow):
             overrides["sla_raft_type"] = rt            # raft&label chosen once and kept in the saved overrides)
         self.settings = SettingsPanel(s.value("printer", "creality_ender3v2"), s.value("material", None),
                                       s.value("quality", None), overrides, s.value("advanced", "false") == "true")
+        self.settings.extra_tiles = [self._gingiva_tile]
+        self.settings.rebuild()
         try:                                       # settings sections open / closed as last time
             expanded = json.loads(s.value("expanded_sections", "{}"))
             if isinstance(expanded, dict) and expanded:
@@ -2031,6 +2029,49 @@ class MainWindow(QMainWindow):
         if turned:
             self.status.setText(tr("auto_turn_done").format(turned))
         return turned
+
+    # ================================================================ "Flip gingiva" tile
+    def _gingiva_tile(self, tech: str):
+        """A tile among the resin settings' tiles: on = gingiva masks turned flat side up by themselves, off =
+        left as they came from the design (the same as More > Gingiva masks: flat side up)."""
+        if tech != "sla":
+            return None
+        card = QFrame()
+        card.setObjectName("TileCard")
+        lay = QVBoxLayout(card)
+        lay.setContentsMargins(0, 0, 0, 0)
+        b = QToolButton()
+        b.setObjectName("SectionTile")
+        b.setCheckable(True)
+        b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+        b.setIconSize(QSize(22, 22))
+        b.setIcon(theme.icon("flat", theme.ACCENT, 22))
+        b.setText(tr("tissue_up_btn"))
+        b.setToolTip(tr("tissue_up_tip"))
+        b.setMinimumWidth(10)
+        b.setFixedHeight(64)
+        b.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        b.setCursor(Qt.PointingHandCursor)
+        b.setStyleSheet(f"QToolButton:checked {{ background: {theme.ACCENT}; color: {theme.ON_ACCENT}; "
+                        f"border-radius: 8px; }}")
+        act = getattr(self, "tissue_up_act", None)
+        b.setChecked(act.isChecked() if act is not None else self.store.value("tissue_flat_up", "true") == "true")
+        b.toggled.connect(lambda on: self.tissue_up_act.setChecked(on) if getattr(self, "tissue_up_act", None) is not None
+                          else self.store.setValue("tissue_flat_up", "true" if on else "false"))
+        def paint(on):                       # the picture stays visible on the lit (on) tile
+            b.setIcon(theme.icon("flat", theme.ON_ACCENT if on else theme.ACCENT, 22))
+        b.toggled.connect(paint)
+        paint(b.isChecked())
+        lay.addWidget(b)
+        self.tissue_up_btn = b
+        return card
+
+    def _sync_gingiva_tile(self, on: bool):
+        try:
+            if self.tissue_up_btn is not None and self.tissue_up_btn.isChecked() != on:
+                self.tissue_up_btn.setChecked(on)
+        except RuntimeError:                 # the panel was rebuilt: that tile is gone
+            self.tissue_up_btn = None
 
     # ================================================================ learned repairs
     def _file_source(self, path: str) -> str:
