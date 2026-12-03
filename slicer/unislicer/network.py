@@ -1150,6 +1150,15 @@ def sdcp_state(st: dict) -> dict:
     return out
 
 
+# SDCP V1/V2 printers (the lab's Phrozen XL 4K Plus): on 2026-12-03 all four froze mid-print (prints stopped,
+# screens frozen) after a day of UniSlicer holding an MQTT link to each and asking every 10 s. Until a way is
+# proven safe on a printer that is not printing, UniSlicer only LOOKS at them (M99999, once a minute) and
+# never sends, starts, pauses or stops over the network.
+V2_JOBS_ENABLED = False
+V2_STATUS_EVERY = 60.0
+_V2_LOOKS: dict = {}                  # host -> (time, state or error) of the last look
+
+
 class _SdcpMqtt:
     """SDCP V1/V2 printers (the lab's Phrozen Sonic XL 4K Plus, firmware V1.1.4, protocol V2.0.0): no open
     port; they connect back to UniSlicer over MQTT (after "M66666 <port>" on UDP 3000) and fetch files over
@@ -1187,11 +1196,29 @@ class _SdcpMqtt:
         return f"{h['name']} · FW {h['firmware']} · SDCP {h.get('protocol', '')}".strip(" ·")
 
     def status(self) -> dict:
-        """From the printer's answer to M99999 only (printing / free, and the layer when it gives one): the
-        dashboard looks every few seconds and must never load the printer."""
-        return sdcp_state(self._hello().get("status") or {})
+        """From the printer's answer to M99999 only (printing / free, and the layer when it gives one), asked
+        at most once a minute per printer: the dashboard looks every 10 s and must never load the printer."""
+        now = time.time()
+        last = _V2_LOOKS.get(self.p.host)
+        if last is not None and now - last[0] < V2_STATUS_EVERY:
+            if isinstance(last[1], Exception):
+                raise last[1]
+            return dict(last[1])
+        try:
+            st = sdcp_state(self._hello().get("status") or {})
+        except NetworkError as e:
+            _V2_LOOKS[self.p.host] = (now, e)
+            raise
+        _V2_LOOKS[self.p.host] = (now, st)
+        return dict(st)
+
+    def _allowed(self):
+        if not V2_JOBS_ENABLED:
+            raise NetworkError("blocked: sending to and controlling this printer over the network is turned off "
+                               "for safety (the lab's Phrozen XL froze mid-print on 2026-12-03) - use USB")
 
     def upload(self, path: str, name: str, progress=None, cancelled=None) -> None:
+        self._allowed()
         import http.server
         import threading
         size = os.path.getsize(path)
@@ -1249,9 +1276,11 @@ class _SdcpMqtt:
             httpd.server_close()
 
     def start(self, name: str) -> None:
+        self._allowed()
         self._once(lambda s: s.command(128, {"Filename": name, "StartLayer": 0}))
 
     def control(self, action):
+        self._allowed()
         self._once(lambda s: s.command({"pause": 129, "stop": 130, "resume": 131}[action]))
 
 
@@ -1800,6 +1829,11 @@ def explain(err: Exception, lang: str = "he") -> str:
                 "The printer does not answer. Check it is on and on the same network (Wi-Fi/cable) as this "
                 "computer, that the IP address is right (shown on the printer's network screen), and that the "
                 "firewall does not block UniSlicer.") + f"\n({msg})"
+    if msg.startswith("blocked:"):
+        return ("השליחה והשליטה ברשת במדפסת הזאת כבויות כרגע לבטיחות: ב-3.12 מדפסות ה-XL קפאו באמצע הדפסה. "
+                "שלח את הקובץ ב-USB." if he else
+                "Sending to and controlling this printer over the network is turned off for safety: on 3.12 the "
+                "XL printers froze mid-print. Send the file on USB.")
     if msg.startswith("folder not found"):
         return ("התיקייה לא נמצאה. בדוק שהכונן המשותף או ה-USB מחוברים." if he else
                 "Folder not found. Check that the shared drive or USB stick is connected.") + f"\n({msg})"

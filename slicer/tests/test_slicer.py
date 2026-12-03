@@ -13941,6 +13941,9 @@ def test_phrozen_xl_sdcp_v2_is_driven_over_mqtt(tmp_path, monkeypatch):
         monkeypatch.setattr(network, "SDCP_UDP_PORT", fake.port)
         monkeypatch.setattr(network, "_MQTT_HOSTS", set())
         monkeypatch.setattr(network._V2Session, "ALL", {})
+        monkeypatch.setattr(network, "_V2_LOOKS", {})
+        monkeypatch.setattr(network, "V2_STATUS_EVERY", 0.0)
+        monkeypatch.setattr(network, "V2_JOBS_ENABLED", True)      # the protocol itself (turned off in use)
         monkeypatch.setattr(network, "_keep_raw", lambda name, data: None)
         monkeypatch.setattr(network, "_UDP_HOSTS", set())
         monkeypatch.setattr(network, "_remember", lambda p, folder=None: None)
@@ -14119,3 +14122,28 @@ def test_sdcp_v3_upload_does_not_wait_for_the_line_to_close_and_start_waits_for_
     monkeypatch.setattr(network.time, "sleep", lambda s: None)
     network._Sdcp(network.NetPrinter("CS+", "sdcp", "10.0.0.2")).start("plate.prz")
     assert acks == []
+
+
+
+def test_phrozen_xl_network_jobs_are_off_and_looks_are_rare(monkeypatch):
+    """2026-12-03: the lab's four XL 4K Plus froze mid-print (prints stopped, screens frozen) while UniSlicer
+    held a link to each. Until proven safe: no send / start / pause / stop over the network (a clear message
+    to use USB), and the dashboard asks each XL at most once a minute."""
+    from unislicer import network
+    assert network.V2_JOBS_ENABLED is False and network.V2_STATUS_EVERY >= 60
+    monkeypatch.setattr(network, "_V2_LOOKS", {})
+    p = network.NetPrinter("XL", "sdcp", "192.168.10.68")
+    c = network._SdcpMqtt(p)
+    opened = []
+    monkeypatch.setattr(network, "_V2Session", lambda *a, **k: opened.append(a))
+    for job in (lambda: c.upload(__file__, "x.prz"), lambda: c.start("x.prz"), lambda: c.control("pause")):
+        with pytest.raises(network.NetworkError) as e:
+            job()
+        assert str(e.value).startswith("blocked:") and "USB" in network.explain(e.value, "en")
+    assert not opened                                      # not even a link was opened
+    looks = []
+    monkeypatch.setattr(network._SdcpMqtt, "_hello", lambda self: looks.append(1) or
+                        {"status": {"CurrentStatus": 1, "PrintInfo": {"Status": 2, "Filename": "a.ctb"}}})
+    for _ in range(6):                                     # a minute of the dashboard's looks
+        assert c.status()["state"] == "printing"
+    assert len(looks) == 1
