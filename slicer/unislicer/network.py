@@ -1870,6 +1870,33 @@ def printer_status(p: NetPrinter) -> dict:
 CONTROL_ACTIONS = ("pause", "resume", "stop")
 
 
+AUTO_CLEAN: dict = {}           # host -> (time of the last try, True / False / None while it runs)
+AUTO_CLEAN_EVERY = 300.0
+
+
+def maybe_clean_links(p: NetPrinter, links, now: float | None = None) -> bool:
+    """The dashboard saw this XL keep network links (its own count above 0): clear them by itself, in the
+    background - only by waiting for the printer's OWN reconnection to UniSlicer's fixed port and telling it
+    "disconnect"; it is never asked to connect. At most once every 5 minutes per printer. True when started."""
+    if p.kind != "sdcp" or not isinstance(links, int) or links <= 0:
+        return False
+    now = time.time() if now is None else now
+    last = AUTO_CLEAN.get(p.host)
+    if last is not None and (last[1] is None or now - last[0] < AUTO_CLEAN_EVERY):
+        return False
+    import threading
+    AUTO_CLEAN[p.host] = (now, None)
+
+    def run():
+        try:
+            ok = clean_links(p)
+        except Exception:
+            ok = False
+        AUTO_CLEAN[p.host] = (time.time(), ok)
+    threading.Thread(target=run, name=f"sdcp-clean-{p.host}", daemon=True).start()
+    return True
+
+
 def clean_links(p: NetPrinter) -> bool:
     """Phrozen XL (SDCP V2): clear the network links the printer still keeps to this computer (see
     _SdcpMqtt.clean). Asked by the user from the dashboard, never by itself."""

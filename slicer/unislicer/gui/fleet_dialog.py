@@ -96,6 +96,10 @@ class CardWidget(QFrame):
             lines.append(("⚠ " if card.sdcp_links else "") +
                          tr("fleet_sdcp_links" if card.sdcp_links else "fleet_sdcp_links_none").format(
                              f"{card.sdcp_links}{lim}"))
+            if card.sdcp_links:
+                last = network.AUTO_CLEAN.get(card.where)
+                lines.append(tr("fleet_cleaning" if last is None or last[1] is None or last[1] else
+                                "fleet_clean_restart"))
         for w in card.warnings:
             if w[0] == "low_resin":
                 lines.append("⚠ " + tr("fleet_low_resin").format(w[1]))
@@ -214,6 +218,11 @@ class FleetDialog(QDialog):
             if w.emptied_btn is not None:
                 w.emptied_btn.clicked.connect(lambda _=False, k=c.key: self._emptied(k))
             self.grid.addWidget(w, i // self._columns, i % self._columns)
+        for c in self.cards:                 # an XL that keeps old links: cleared by itself in the background
+            if c.sdcp_links:
+                p = next((x for x in self.printers if x.id == c.key), None)
+                if p is not None:
+                    network.maybe_clean_links(p, c.sdcp_links)
         s = fleet.summary(self.cards)
         text = tr("fleet_summary").format(s[fleet.PRINTING_K], s[fleet.IDLE_K] + s[fleet.QUEUE_K],
                                           s[fleet.DONE], s[fleet.ATTENTION] + s[fleet.OFF])

@@ -1626,10 +1626,12 @@
  "Flip gingiva off: gingiva masks stay as they came": "Переворот десны выключен: маски десны остаются как пришли",
  "{:.1f} MB sent in {:.0f} s ({:.2f} MB/s)": "{:.1f} МБ отправлено за {:.0f} с ({:.2f} МБ/с)",
  "Network links the printer keeps: {} (clean)": "Сетевые подключения, которые хранит принтер: {} (чисто)",
- "The printer keeps network links: {} - restart it while idle to clear them": "Принтер хранит сетевые подключения: {} - перезапустите его в простое, чтобы очистить",
  "Allow network sending and control for this printer (test - Phrozen XL)": "Разрешить отправку и управление по сети для этого принтера (тест - Phrozen XL)",
  "For the controlled test only: an idle printer, with you beside it. UniSlicer connects on a fixed port, sends, and disconnects at once. Off - send on USB.": "Только для контролируемого теста: принтер в простое, вы рядом. UniSlicer подключается на фиксированном порту, отправляет и сразу отключается. Выкл - отправляйте через USB.",
  "Clear the network links the printer keeps": "Очистить сетевые подключения, которые хранит принтер",
  "The printer connected and was told \"disconnect\" - the old link is cleared.": "Принтер подключился и получил «отключиться» - старое подключение очищено.",
- "The printer did not connect within 20 s - its old link points elsewhere. Restart the printer while it is idle.": "Принтер не подключился за 20 с - старое подключение указывает в другое место. Перезапустите принтер в простое."
+ "The printer did not connect within 20 s - its old link points elsewhere. Restart the printer while it is idle.": "Принтер не подключился за 20 с - старое подключение указывает в другое место. Перезапустите принтер в простое.",
+ "The printer keeps network links: {}": "Принтер хранит сетевые подключения: {}",
+ "UniSlicer clears them by itself (waits for the printer to connect and tells it to forget)": "UniSlicer очищает их сам (ждёт подключения принтера и велит забыть)",
+ "The automatic clearing did not work - restart the printer while it is idle": "Автоочистка не удалась - перезапустите принтер в простое"
 }

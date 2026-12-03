@@ -14213,5 +14213,16 @@ def test_xl_controlled_test_fixed_port_disconnect_and_link_cleaner(tmp_path, mon
         _t.sleep(0.3)
         assert fake.cmds[before:] == [64] and fake.links == 0
         assert not network._V2Session.ALL
+        # and by itself: the dashboard seeing a count above 0 starts the same clearing in the background, at
+        # most once every 5 minutes per printer, never for a clean printer
+        monkeypatch.setattr(network, "AUTO_CLEAN", {})
+        calls = []
+        monkeypatch.setattr(network, "clean_links", lambda q: calls.append(q.host) or True)
+        assert not network.maybe_clean_links(p, 0, now=1000.0)
+        assert network.maybe_clean_links(p, 1, now=1000.0)
+        _t.sleep(0.2)
+        assert calls == ["127.0.0.1"] and network.AUTO_CLEAN["127.0.0.1"][1] is True
+        assert not network.maybe_clean_links(p, 1, now=network.AUTO_CLEAN["127.0.0.1"][0] + 60)
+        assert network.maybe_clean_links(p, 1, now=network.AUTO_CLEAN["127.0.0.1"][0] + 301)
     finally:
         fake.close()

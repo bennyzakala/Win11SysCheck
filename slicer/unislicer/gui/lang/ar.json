@@ -1626,10 +1626,12 @@
  "Flip gingiva off: gingiva masks stay as they came": "قلب اللثة متوقف: تبقى أقنعة اللثة كما جاءت",
  "{:.1f} MB sent in {:.0f} s ({:.2f} MB/s)": "أُرسل {:.1f} ميغابايت في {:.0f} ثانية ({:.2f} ميغابايت/ث)",
  "Network links the printer keeps: {} (clean)": "اتصالات الشبكة التي تحتفظ بها الطابعة: {} (نظيف)",
- "The printer keeps network links: {} - restart it while idle to clear them": "الطابعة تحتفظ باتصالات شبكة: {} - أعد تشغيلها وهي خاملة لمسحها",
  "Allow network sending and control for this printer (test - Phrozen XL)": "السماح بالإرسال والتحكم عبر الشبكة لهذه الطابعة (اختبار - Phrozen XL)",
  "For the controlled test only: an idle printer, with you beside it. UniSlicer connects on a fixed port, sends, and disconnects at once. Off - send on USB.": "للاختبار المضبوط فقط: طابعة خاملة وأنت بجانبها. يتصل UniSlicer على منفذ ثابت ويرسل ثم يقطع الاتصال فورًا. إيقاف - أرسل عبر USB.",
  "Clear the network links the printer keeps": "مسح اتصالات الشبكة التي تحتفظ بها الطابعة",
  "The printer connected and was told \"disconnect\" - the old link is cleared.": "اتصلت الطابعة وتلقت «قطع الاتصال» - تم مسح الاتصال القديم.",
- "The printer did not connect within 20 s - its old link points elsewhere. Restart the printer while it is idle.": "لم تتصل الطابعة خلال 20 ثانية - اتصالها القديم يشير إلى مكان آخر. أعد تشغيل الطابعة وهي خاملة."
+ "The printer did not connect within 20 s - its old link points elsewhere. Restart the printer while it is idle.": "لم تتصل الطابعة خلال 20 ثانية - اتصالها القديم يشير إلى مكان آخر. أعد تشغيل الطابعة وهي خاملة.",
+ "The printer keeps network links: {}": "الطابعة تحتفظ باتصالات شبكة: {}",
+ "UniSlicer clears them by itself (waits for the printer to connect and tells it to forget)": "يمسحها UniSlicer تلقائيًا (ينتظر اتصال الطابعة ويطلب منها النسيان)",
+ "The automatic clearing did not work - restart the printer while it is idle": "لم ينجح المسح التلقائي - أعد تشغيل الطابعة وهي خاملة"
 }
