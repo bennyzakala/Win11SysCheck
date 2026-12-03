@@ -13832,6 +13832,7 @@ class _FakeSdcpV2:
         self.port = self.udp.getsockname()[1]
         self.status = {"CurrentStatus": 0, "PreviousStatus": 3}
         self.got, self.cmds, self.done = b"", [], False
+        self.links, self.port_mem = 0, None     # the links it keeps, and the port it remembers
         threading.Thread(target=self.run, daemon=True).start()
 
     def hello(self):
@@ -13839,7 +13840,8 @@ class _FakeSdcpV2:
         return json.dumps({"Id": "85afdcf49a2d440989d1539bf7cf8204", "Data": {"Attributes": {
             "Name": "Sonic XL 4K PLUS", "MachineName": "default", "BrandName": "default", "ProtocolVersion": "V2.0.0",
             "FirmwareVersion": "V1.1.4", "Resolution": "3840x2400", "MainboardIP": "127.0.0.1",
-            "MainboardID": self.BOARD, "SDCPStatus": 0, "Capabilities": ["FILE_TRANSFER", "PRINT_CONTROL"]},
+            "MainboardID": self.BOARD, "SDCPStatus": 0, "Capabilities": ["FILE_TRANSFER", "PRINT_CONTROL"],
+            "MaximumLocalSDCPSercicesAllowed": 4, "NumberOfLocalSDCPServicesConnected": self.links},
             "Status": self.status}}).encode()
 
     def run(self):
@@ -13852,12 +13854,14 @@ class _FakeSdcpV2:
             if raw == b"M99999":
                 self.udp.sendto(self.hello(), addr)
             elif raw.startswith(b"M66666 "):
-                threading.Thread(target=self.mqtt, args=(addr[0], int(raw.split()[1])), daemon=True).start()
+                self.port_mem = int(raw.split()[1])
+                threading.Thread(target=self.mqtt, args=(addr[0], self.port_mem), daemon=True).start()
 
     def mqtt(self, host, port):
         import json, socket, struct, urllib.request
         c = socket.create_connection((host, port), 5)
         c.settimeout(10)
+        self.links = min(4, self.links + 1)
 
         def send(t, body, flags=0):
             c.sendall(bytes([t << 4 | flags, len(body)]) if len(body) < 128 else
@@ -13919,6 +13923,7 @@ class _FakeSdcpV2:
                 elif d["Cmd"] == 129:
                     self.status = {"CurrentStatus": 1, "PrintInfo": dict(self.status["PrintInfo"], Status=6)}
                 elif d["Cmd"] == 64:
+                    self.links = max(0, self.links - 1)          # told "disconnect": it forgets us
                     break
                 if d["Cmd"] != 256:                                # its state after each command
                     pub(f"/sdcp/status/{self.BOARD}", {"Data": {"Status": self.status}})
@@ -13944,6 +13949,7 @@ def test_phrozen_xl_sdcp_v2_is_driven_over_mqtt(tmp_path, monkeypatch):
         monkeypatch.setattr(network, "_V2_LOOKS", {})
         monkeypatch.setattr(network, "V2_STATUS_EVERY", 0.0)
         monkeypatch.setattr(network, "V2_JOBS_ENABLED", True)      # the protocol itself (turned off in use)
+        monkeypatch.setattr(network, "V2_PORT", 0)
         monkeypatch.setattr(network, "_keep_raw", lambda name, data: None)
         monkeypatch.setattr(network, "_UDP_HOSTS", set())
         monkeypatch.setattr(network, "_remember", lambda p, folder=None: None)
@@ -14169,3 +14175,43 @@ def test_xl_card_shows_how_many_network_links_the_printer_keeps():
     card = fleet.network_card(p, {"state": "printing", "sdcp_links": 2, "sdcp_links_max": 4}, "", fleet.Tracker())
     assert card.sdcp_links == 2 and card.sdcp_links_max == 4
     assert fleet.network_card(p, {"state": "idle"}, "", fleet.Tracker()).sdcp_links is None   # other printers
+
+
+
+def test_xl_controlled_test_fixed_port_disconnect_and_link_cleaner(tmp_path, monkeypatch):
+    """The roadmap for the XL (firmware V1.1.5 keeps up to 4 MQTT links and reconnects by itself until told
+    "disconnect"): network jobs only for a printer the user turned on for the test; ONE fixed port; every job
+    ends with "disconnect" and the printer's own kept-link count is read before / after (must be back to 0);
+    and "Clear the network links" takes the printer's own reconnection to the fixed port and tells it to
+    forget us - without asking it to connect."""
+    import socket, threading, time as _t
+    from unislicer import network
+    fake = _FakeSdcpV2()
+    try:
+        free = socket.socket(); free.bind(("127.0.0.1", 0)); fixed = free.getsockname()[1]; free.close()
+        monkeypatch.setattr(network, "SDCP_UDP_PORT", fake.port)
+        monkeypatch.setattr(network, "V2_PORT", fixed)
+        monkeypatch.setattr(network, "_MQTT_HOSTS", {"127.0.0.1"})
+        monkeypatch.setattr(network, "_V2_LOOKS", {})
+        monkeypatch.setattr(network, "_remember", lambda p, folder=None: None)
+        monkeypatch.setattr(network, "_keep_raw", lambda name, data: None)
+        assert network.V2_JOBS_ENABLED is False
+        p = network.NetPrinter("XL", "sdcp", "127.0.0.1")
+        f = tmp_path / "test.ctb"
+        f.write_bytes(b"x" * 5000)
+        with pytest.raises(network.NetworkError):                    # not turned on for this printer
+            network.send(p, str(f))
+        p.network_jobs = True                                        # the user's test switch, this printer only
+        network.send(p, str(f))
+        assert fake.got == b"x" * 5000 and fake.port_mem == fixed    # the fixed port
+        assert network.V2_LAST_CHECK["before"] == 0 and network.V2_LAST_CHECK["after"] == 0   # nothing kept
+        # a link the printer still keeps (UniSlicer closed mid-job): it reconnects by itself to the fixed port
+        # (its reconnect counts as the one kept link: 1 while connected, 0 after "disconnect")
+        threading.Timer(3.0, lambda: fake.mqtt("127.0.0.1", fixed)).start()   # its own retry, a moment later
+        before = len(fake.cmds)
+        assert network.clean_links(p) is True
+        _t.sleep(0.3)
+        assert fake.cmds[before:] == [64] and fake.links == 0
+        assert not network._V2Session.ALL
+    finally:
+        fake.close()

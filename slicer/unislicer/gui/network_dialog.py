@@ -99,6 +99,8 @@ class NetworkDialog(QDialog):
         self.user = QLineEdit()
         self.password = QLineEdit()
         self.password.setEchoMode(QLineEdit.Password)
+        self.netjobs = QCheckBox(tr("net_v2_jobs"))
+        self.netjobs.setToolTip(tr("net_v2_jobs_tip"))
         self.storage = QComboBox()
         self.storage.addItem(tr("net_storage_local"), "local")
         self.storage.addItem("USB", "usb")
@@ -112,7 +114,8 @@ class NetworkDialog(QDialog):
         form.addRow(self.host_label, hrow)
         self.rows = {"port": (QLabel(tr("net_port")), self.port), "api_key": (QLabel(tr("net_api_key")), self.api_key),
                      "user": (QLabel(tr("net_user")), self.user), "password": (QLabel(tr("net_password")), self.password),
-                     "storage": (QLabel(tr("net_storage")), self.storage)}
+                     "storage": (QLabel(tr("net_storage")), self.storage),
+                     "netjobs": (QLabel(""), self.netjobs)}
         for label, w in self.rows.values():
             form.addRow(label, w)
         form.addRow(tr("net_profile"), self.printer)
@@ -181,6 +184,7 @@ class NetworkDialog(QDialog):
         self.password.setText(p.password)
         self.storage.setCurrentIndex(max(0, self.storage.findData(p.storage)))
         self.printer.setCurrentIndex(max(0, self.printer.findData(p.printer_id)))
+        self.netjobs.setChecked(bool(p.network_jobs))
         self._loading = False
         self._kind_changed()
         self.result.setText("")
@@ -198,6 +202,7 @@ class NetworkDialog(QDialog):
         p.password = self.password.text()
         p.storage = self.storage.currentData()
         p.printer_id = self.printer.currentData()
+        p.network_jobs = self.netjobs.isChecked() and p.kind == "sdcp"
         it = self.list.currentItem()
         if it:
             it.setText(f"{p.name}\n{p.host}")
@@ -205,7 +210,8 @@ class NetworkDialog(QDialog):
     def _kind_changed(self):
         k = self.kind.currentData()
         show = {"port": k != "folder", "api_key": k in ("prusalink", "octoprint", "moonraker"),
-                "user": k == "prusalink", "password": k == "prusalink", "storage": k == "prusalink"}
+                "user": k == "prusalink", "password": k == "prusalink", "storage": k == "prusalink",
+                "netjobs": k == "sdcp"}
         for key, (label, w) in self.rows.items():
             label.setVisible(show[key])
             w.setVisible(show[key])

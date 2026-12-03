@@ -252,7 +252,20 @@ class FleetDialog(QDialog):
             else:
                 m.addAction(tr("fleet_resume"), lambda: self._control(p, "resume"))
             m.addAction(tr("fleet_stop"), lambda: self._control(p, "stop"))
+        if p is not None and card.sdcp_links:          # the XL keeps links: clear them (asked, never by itself)
+            m.addSeparator()
+            m.addAction(tr("fleet_clean_links"), lambda: self._clean_links(p))
         m.exec(pos)
+
+    def _clean_links(self, p):
+        try:
+            ok = network.clean_links(p)
+        except Exception as exc:
+            ok = False
+            QMessageBox.warning(self, tr("fleet_title"), str(exc))
+            return
+        QMessageBox.information(self, tr("fleet_title"), tr("fleet_clean_ok" if ok else "fleet_clean_none"))
+        self.poll()
 
     def _control(self, p, action):
         if action == "stop" and QMessageBox.question(self, tr("fleet_title"),

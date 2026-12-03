@@ -69,6 +69,8 @@ class NetPrinter:
     storage: str = "local"          # PrusaLink storage: local (SL1/SL1S) or usb (MK4, XL...)
     printer_id: str = ""            # the UniSlicer printer profile this machine prints with
     mainboard_id: str = ""          # SDCP
+    network_jobs: bool = False      # SDCP V1/V2 (Phrozen XL): send / start / pause / stop over the network -
+                                    # off unless the user turns it on for this printer (the controlled test)
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
 
     def base_url(self) -> str:
@@ -919,11 +921,17 @@ class _MqttLink:
     "M66666 <port>" on UDP 3000, the printer connects to this computer as an MQTT client, subscribes to
     /sdcp/request/<board> and publishes /sdcp/response|status|attributes/<board> (as in vvuk/cassini)."""
 
-    def __init__(self, host: str, timeout: float = 10.0):
+    def __init__(self, host: str, timeout: float = 10.0, port: int | None = None):
         self.host, self.timeout = host, timeout
         self.srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.srv.bind(("", 0))
-        self.srv.listen(1)
+        want = V2_PORT if port is None else port
+        try:
+            self.srv.bind(("", want))
+        except OSError as e:
+            self.srv.close()
+            raise NetworkError(f"busy: UniSlicer's printer port {want} is in use (another UniSlicer window "
+                               "talking to a printer?) - try again in a moment") from e
+        self.srv.listen(4)
         self.port = self.srv.getsockname()[1]
         self.conn = None
         self.buf = b""
@@ -970,18 +978,35 @@ class _MqttLink:
                 raise NetworkError("the printer closed the connection")
             self.buf += chunk
 
-    def open(self):
-        u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            u.sendto(f"M66666 {self.port}".encode(), (self.host, SDCP_UDP_PORT))
-        finally:
-            u.close()
-        self.srv.settimeout(self.timeout)
-        try:
-            self.conn, _ = self.srv.accept()
-        except socket.timeout as e:
+    def accept(self, wait: float) -> bool:
+        """Take the printer's own connection (it alone: another device knocking is turned away)."""
+        end = time.time() + wait
+        while True:
+            left = end - time.time()
+            if left <= 0:
+                return False
+            self.srv.settimeout(left)
+            try:
+                conn, (addr, _p) = self.srv.accept()
+            except socket.timeout:
+                return False
+            if addr == self.host or self.host in ("127.0.0.1", "localhost"):
+                self.conn = conn
+                return True
+            conn.close()
+
+    def open(self, ask: bool = True):
+        """``ask``: send "M66666 <port>" first; without it, wait for a printer that already knows this port
+        and reconnects by itself (the XL does, until told "disconnect")."""
+        if ask:
+            u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                u.sendto(f"M66666 {self.port}".encode(), (self.host, SDCP_UDP_PORT))
+            finally:
+                u.close()
+        if not self.accept(self.timeout):
             raise NetworkError("unreachable: the printer did not connect back to UniSlicer (port "
-                               f"{self.port}) - allow UniSlicer in the Windows firewall (private network)") from e
+                               f"{self.port}) - allow UniSlicer in the Windows firewall (private network)")
         end = time.time() + self.timeout
         while not self.topics:
             ptype, flags, body = self._packet(end)
@@ -1037,7 +1062,7 @@ class _V2Session:
 
     ALL: dict = {}                     # host -> session
 
-    def __init__(self, host: str, hello: dict, timeout: float = 10.0):
+    def __init__(self, host: str, hello: dict, timeout: float = 10.0, ask: bool = True, setup: bool = True):
         import threading
         self.host, self.board, self.ident = host, hello["mainboard_id"], hello.get("id", "")
         self.timeout = timeout
@@ -1048,11 +1073,16 @@ class _V2Session:
         self.alive = True
         self.send_lock = threading.Lock()
         self.link = _MqttLink(host, timeout)
-        self.link.open()
+        try:
+            self.link.open(ask)
+        except BaseException:
+            self.link.close()
+            raise
         threading.Thread(target=self._read, name=f"sdcp-{host}", daemon=True).start()
-        self.command(0)
-        self.command(1)
-        self.command(512, {"TimePeriod": 5000})        # its state every 5 s
+        if setup:
+            self.command(0)
+            self.command(1)
+            self.command(512, {"TimePeriod": 5000})    # its state every 5 s (for the upload's progress)
 
     @classmethod
     def get(cls, host: str, hello: dict) -> "_V2Session":
@@ -1159,8 +1189,10 @@ def sdcp_state(st: dict) -> dict:
 # screens frozen) after a day of UniSlicer holding an MQTT link to each and asking every 10 s. Until a way is
 # proven safe on a printer that is not printing, UniSlicer only LOOKS at them (M99999, once a minute) and
 # never sends, starts, pauses or stops over the network.
-V2_JOBS_ENABLED = False
+V2_JOBS_ENABLED = False               # for every SDCP V2 printer; one printer: NetPrinter.network_jobs (the test)
 V2_STATUS_EVERY = 60.0
+V2_PORT = 18830                       # ONE fixed port: a link the printer remembers always comes back here
+V2_LAST_CHECK: dict = {}              # after the last job: the printer's kept-link count before / after
 _V2_LOOKS: dict = {}                  # host -> (time, state or error) of the last look
 
 
@@ -1186,15 +1218,44 @@ class _SdcpMqtt:
         """A short MQTT link for one job (send / start / pause / stop), closed at once with "disconnect".
         Never kept open and never opened just to look: on 2026-12-03 the lab's XL printers stopped answering
         (dashboard "cannot be reached", prints reported stuck) while the dashboard held a lasting link to each."""
-        s = _V2Session(self.p.host, self._hello(), self.timeout)
+        hello = self._hello()
+        before = hello.get("sdcp_links")
+        s = _V2Session(self.p.host, hello, self.timeout)
         try:
             return work(s)
         finally:
             try:
-                s.command(64, wait=3)            # disconnect, as cassini does at the end
+                s.command(64, wait=5)            # disconnect: the printer forgets this computer
             except NetworkError:
                 pass
             s.close()
+            # the printer must not keep a link to us: its own count, a moment later (kept for the test)
+            time.sleep(1.5)
+            try:
+                after = self._hello().get("sdcp_links")
+            except NetworkError:
+                after = None
+            V2_LAST_CHECK.clear()
+            V2_LAST_CHECK.update(host=self.p.host, before=before, after=after, when=time.strftime("%H:%M:%S"))
+            _V2_LOOKS.pop(self.p.host, None)
+
+    def clean(self, wait: float = 20.0) -> bool:
+        """Clear links the printer still keeps to this computer: it reconnects by itself to the address it
+        remembers (UniSlicer's fixed port) - take that connection and tell it "disconnect". True when one came
+        and was told; False when none came in ``wait`` seconds (its stale link points elsewhere: restart it
+        while idle)."""
+        try:
+            s = _V2Session(self.p.host, self._hello(), min(self.timeout, wait), ask=False, setup=False)
+        except NetworkError:
+            return False
+        try:
+            s.command(64, wait=5)
+            return True
+        except NetworkError:
+            return False
+        finally:
+            s.close()
+            _V2_LOOKS.pop(self.p.host, None)
 
     def test(self) -> str:
         h = self._hello()
@@ -1221,7 +1282,7 @@ class _SdcpMqtt:
         return dict(st)
 
     def _allowed(self):
-        if not V2_JOBS_ENABLED:
+        if not (V2_JOBS_ENABLED or self.p.network_jobs):
             raise NetworkError("blocked: sending to and controlling this printer over the network is turned off "
                                "for safety (the lab's Phrozen XL froze mid-print on 2026-12-03) - use USB")
 
@@ -1807,6 +1868,12 @@ def printer_status(p: NetPrinter) -> dict:
 
 
 CONTROL_ACTIONS = ("pause", "resume", "stop")
+
+
+def clean_links(p: NetPrinter) -> bool:
+    """Phrozen XL (SDCP V2): clear the network links the printer still keeps to this computer (see
+    _SdcpMqtt.clean). Asked by the user from the dashboard, never by itself."""
+    return _SdcpMqtt(p).clean()
 
 
 def control(p: NetPrinter, action: str) -> None:
