@@ -14058,3 +14058,18 @@ def test_flip_gingiva_button_turns_the_auto_flip_on_and_off(tmp_path):
     env = dict(os.environ, HOME=_home, USERPROFILE=_home)
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def test_installer_offers_the_firewall_rule_for_network_printers():
+    """The lab ran a PowerShell line by hand so the Phrozen XL printers (they connect IN to UniSlicer) are let
+    through the Windows firewall: Setup now offers it as a ticked task when this UniSlicer.exe has no rule yet,
+    asks for administrator approval only for that, allows only the local network, replaces an older rule for
+    the same program instead of adding a second, and never pops up during a silent update from the program."""
+    iss = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "packaging",
+                            "unislicer.iss"), encoding="utf-8-sig").read()
+    assert 'Name: "firewall"; Description: "{cm:FwTask}"' in iss and "Check: not FirewallRuleFound" in iss
+    assert "ShellExec('runas'" in iss and "remoteip=localsubnet" in iss and "{app}\\UniSlicer.exe" in iss
+    assert 'delete rule name="UniSlicer printers" program="' in iss            # never two rules for one program
+    assert "and not WizardSilent()" in iss
+    for lang in ("hebrew", "english", "russian"):
+        assert f"{lang}.FwTask=" in iss and f"{lang}.FwFailed=" in iss

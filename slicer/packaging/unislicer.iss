@@ -74,7 +74,19 @@ russian.PfsGroup=Formlabs:
 hebrew.PfsFailed=לא ניתן היה להוריד או להתקין את PreForm Server (%1). UniSlicer הותקן; אפשר להוריד את PreForm Server מאתר Formlabs ולבחור אותו בחלון "שלח ל-Formlabs".
 english.PfsFailed=PreForm Server could not be downloaded or installed (%1). UniSlicer is installed; PreForm Server can be downloaded from Formlabs' site and chosen in the "Send to Formlabs" window.
 russian.PfsFailed=Не удалось загрузить или установить PreForm Server (%1). UniSlicer установлен; PreForm Server можно скачать на сайте Formlabs и выбрать в окне «Отправить в Formlabs».
+hebrew.FwTask=אפשר למדפסות ברשת המקומית להתחבר ל-UniSlicer (חומת האש של Windows; נדרש ל-Phrozen XL. יופיע אישור מנהל)
+english.FwTask=Let printers on the local network connect to UniSlicer (Windows firewall; needed for the Phrozen XL. Asks for administrator approval)
+russian.FwTask=Разрешить принтерам локальной сети подключаться к UniSlicer (брандмауэр Windows; нужно для Phrozen XL. Потребуется подтверждение администратора)
+hebrew.FwGroup=רשת:
+english.FwGroup=Network:
+russian.FwGroup=Сеть:
+hebrew.FwFailed=כלל חומת האש לא נוסף (האישור בוטל או נכשל). אפשר להריץ שוב את ההתקנה, או לאשר את חלון Windows כשמדפסת מתחברת לראשונה.
+english.FwFailed=The firewall rule was not added (approval was cancelled or failed). Run Setup again, or allow the Windows prompt when a printer first connects.
+russian.FwFailed=Правило брандмауэра не добавлено (подтверждение отменено или не удалось). Запустите установку ещё раз или разрешите запрос Windows при первом подключении принтера.
 #ifdef HaveArabic
+arabic.FwTask=Let printers on the local network connect to UniSlicer (Windows firewall; needed for the Phrozen XL. Asks for administrator approval)
+arabic.FwGroup=Network:
+arabic.FwFailed=The firewall rule was not added (approval was cancelled or failed). Run Setup again, or allow the Windows prompt when a printer first connects.
 arabic.PfsTask=Install Formlabs PreForm Server (needed to send to Formlabs printers; about a 160 MB download)
 arabic.PfsGroup=Formlabs:
 arabic.PfsFailed=PreForm Server could not be downloaded or installed (%1). UniSlicer is installed; PreForm Server can be downloaded from Formlabs' site and chosen in the "Send to Formlabs" window.
@@ -84,6 +96,9 @@ arabic.PfsFailed=PreForm Server could not be downloaded or installed (%1). UniSl
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 ; offered (and ticked) only when no PreForm Server is found on this computer: never installed twice
 Name: "preformserver"; Description: "{cm:PfsTask}"; GroupDescription: "{cm:PfsGroup}"; Check: not PreFormServerFound
+; offered (and ticked) only when this installed UniSlicer.exe has no firewall rule yet: the Phrozen XL printers
+; (SDCP V2) connect IN to UniSlicer, which Windows blocks until allowed
+Name: "firewall"; Description: "{cm:FwTask}"; GroupDescription: "{cm:FwGroup}"; Check: not FirewallRuleFound
 
 [Dirs]
 ; exported print files: <install folder>\Prints\<file name>\<file name>.<ext>; writable for the user even
@@ -145,8 +160,45 @@ begin
   WizardForm.ProgressGauge.Style := npbstNormal;
 end;
 
+{ the firewall rule "UniSlicer printers" for THIS UniSlicer.exe (whoever installed it, wherever): already there? }
+function FirewallRuleFound(): Boolean;
+var
+  Tmp: String;
+  Text: AnsiString;
+  Code: Integer;
+begin
+  Result := False;
+  try
+    Tmp := ExpandConstant('{tmp}\fwrule.txt');
+    if Exec(ExpandConstant('{cmd}'), '/c netsh advfirewall firewall show rule name="UniSlicer printers" verbose > "' + Tmp + '"',
+            '', SW_HIDE, ewWaitUntilTerminated, Code) and LoadStringFromFile(Tmp, Text) then
+      Result := Pos(Lowercase(ExpandConstant('{app}\UniSlicer.exe')), Lowercase(String(Text))) > 0;
+  except
+    Result := False;
+  end;
+end;
+
+{ add it, asking Windows for administrator approval just for this (the install itself needs none): inbound TCP to
+  UniSlicer.exe from the local network only. An older rule for the same program is replaced, never doubled. }
+procedure AddFirewallRule();
+var
+  App, Params: String;
+  Code: Integer;
+begin
+  App := ExpandConstant('{app}\UniSlicer.exe');
+  Params := '/c netsh advfirewall firewall delete rule name="UniSlicer printers" program="' + App + '" & ' +
+            'netsh advfirewall firewall add rule name="UniSlicer printers" dir=in action=allow program="' + App +
+            '" protocol=TCP remoteip=localsubnet profile=any';
+  if (not ShellExec('runas', ExpandConstant('{cmd}'), Params, '', SW_HIDE, ewWaitUntilTerminated, Code)) or
+     (not FirewallRuleFound()) then
+    SuppressibleMsgBox(CustomMessage('FwFailed'), mbInformation, MB_OK, IDOK);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
+  { not in a silent update from the program: no approval window pops up in the middle of it }
+  if (CurStep = ssPostInstall) and WizardIsTaskSelected('firewall') and not WizardSilent() then
+    AddFirewallRule();
   { an update from the program (/FROMAPP=1, silent) installs it too when the computer still has none }
   if (CurStep = ssPostInstall) and (WizardIsTaskSelected('preformserver') or
      ((ExpandConstant('{param:FROMAPP|0}') = '1') and not PreFormServerFound())) then
