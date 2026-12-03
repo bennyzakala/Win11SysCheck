@@ -239,12 +239,14 @@ def _lenient_post(host: str, port: int, path: str, body, headers: dict, timeout:
         size = len(body)
         head = [f"POST {path} HTTP/1.1", f"Host: {host}:{port}", f"Content-Length: {size}", "Connection: close"]
         head += [f"{k}: {v}" for k, v in headers.items()]
+        t0 = time.monotonic()
         sock.sendall(("\r\n".join(head) + "\r\n\r\n").encode("latin-1"))
         while True:
             block = body.read(1 << 16)
             if not block:
                 break
             sock.sendall(block)
+        t_sent = time.monotonic()
         data = b""
         # the status broadcasts keep the line busy, so the socket timeout alone may never fire: stop waiting
         # for the reply after ``timeout`` seconds in all (the upload itself is done by now)
@@ -269,6 +271,12 @@ def _lenient_post(host: str, port: int, path: str, body, headers: dict, timeout:
                         length = int(v.strip() or 0)
                 if length is not None and len(rest) >= length:
                     break
+                # no length given (the printer keeps the line open with its broadcasts): a whole JSON answer
+                # is enough - waiting for the line to close cost seconds on every 1 MB part
+                if length is None:
+                    i, j = rest.find(b"{"), rest.rfind(b"}")
+                    if i >= 0 and j > i and _json(rest[i:j + 1]) is not None:
+                        break
     except InterruptedError:
         raise                                 # cancelled by the user
     except OSError as e:
@@ -277,6 +285,12 @@ def _lenient_post(host: str, port: int, path: str, body, headers: dict, timeout:
         sock.close()
         if hasattr(body, "close"):
             body.close()
+        try:
+            UPLOAD_TIMING["parts"] = UPLOAD_TIMING.get("parts", 0) + 1
+            UPLOAD_TIMING["sending_s"] = UPLOAD_TIMING.get("sending_s", 0.0) + (t_sent - t0)
+            UPLOAD_TIMING["waiting_s"] = UPLOAD_TIMING.get("waiting_s", 0.0) + (time.monotonic() - t_sent)
+        except NameError:                     # failed before sending
+            pass
     start = data.find(b"HTTP/1.")
     if start < 0:
         raise NetworkError("no HTTP reply from the printer")
@@ -299,6 +313,9 @@ def _lenient_post(host: str, port: int, path: str, body, headers: dict, timeout:
     if status >= 400:
         raise NetworkError(f"HTTP {status}: {payload[:200].decode('utf-8', 'replace')}")
     return status, payload
+
+
+UPLOAD_TIMING: dict = {}      # the current send's parts: time sending them vs waiting for the printer's answer
 
 
 def _json(raw: bytes):
@@ -862,7 +879,14 @@ class _Sdcp:
                 break
 
     def start(self, name: str) -> None:
-        ack = self._request(128, {"Filename": name, "StartLayer": 0}).get("Ack", 0)
+        # just after the upload the printer may still be writing the file: "file not found" (code 2) - the lab's
+        # CS+ refused the first start of a 11.6 MB plate this way and took the same send again a minute later
+        end = time.time() + 30
+        while True:
+            ack = self._request(128, {"Filename": name, "StartLayer": 0}).get("Ack", 0)
+            if ack != 2 or time.time() > end:
+                break
+            time.sleep(3)
         if ack:
             reasons = {1: "busy", 2: "file not found", 3: "MD5 check failed", 4: "file read error",
                        5: "wrong resolution for this printer", 6: "unknown file format", 7: "file is for another model"}
@@ -1609,6 +1633,7 @@ def send(p: NetPrinter, path: str, name: str | None = None, start: bool = False,
     rec = {"when": time.strftime("%Y-%m-%d %H:%M:%S"), "printer": p.name, "kind": p.kind, "host": p.host,
            "file": name, "size_mb": round(size / 1e6, 2)}
     t_up = None
+    UPLOAD_TIMING.clear()
     try:
         c = client(p)
         if p.kind == "sdcp":
@@ -1632,6 +1657,9 @@ def send(p: NetPrinter, path: str, name: str | None = None, start: bool = False,
         up = (t_up or end) - t0
         rec.update(link=_link_name(p), upload_s=round(up, 1), total_s=round(end - t0, 1),
                    mb_per_s=round(size / 1e6 / up, 2) if up > 0 and t_up else None)
+        if UPLOAD_TIMING:                     # SDCP V3 (LS+ / CS+): where the time of the 1 MB parts went
+            rec.update(parts=UPLOAD_TIMING.get("parts"), sending_s=round(UPLOAD_TIMING.get("sending_s", 0), 1),
+                       waiting_s=round(UPLOAD_TIMING.get("waiting_s", 0), 1))
         LAST_SEND.clear()
         LAST_SEND.update(rec)
         _log_send(rec)

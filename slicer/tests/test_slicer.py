@@ -14078,3 +14078,44 @@ def test_installer_offers_the_firewall_rule_for_network_printers():
     assert "and not WizardSilent()" in iss
     for lang in ("hebrew", "english", "russian"):
         assert f"{lang}.FwTask=" in iss and f"{lang}.FwFailed=" in iss
+
+
+def test_sdcp_v3_upload_does_not_wait_for_the_line_to_close_and_start_waits_for_the_file(monkeypatch):
+    """The lab's CS+ (SDCP V3) took 90 s for 11.6 MB (0.13 MB/s). A part's answer without a length, the line
+    kept open: the whole JSON answer is enough - no waiting for the line to close on every 1 MB part. The
+    first start after the upload said "file not found" (the printer still writing it): it is asked again."""
+    import json, socket, threading, time as _t
+    from unislicer import network
+    srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(2)
+    port = srv.getsockname()[1]
+    hold = threading.Event()
+
+    def serve():
+        c, _ = srv.accept()
+        data = b""
+        while b"\r\n\r\n" not in data:
+            data += c.recv(65536)
+        head, _, rest = data.partition(b"\r\n\r\n")
+        n = int([l.split(b":")[1] for l in head.split(b"\r\n") if l.lower().startswith(b"content-length")][0])
+        while len(rest) < n:
+            rest += c.recv(65536)
+        reply = json.dumps({"code": "000000", "data": {}, "success": True}).encode()
+        c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + reply)   # no length, kept open
+        hold.wait(10)
+        c.close()
+    threading.Thread(target=serve, daemon=True).start()
+    network.UPLOAD_TIMING.clear()
+    t0 = _t.monotonic()
+    status, raw = network._lenient_post("127.0.0.1", port, "/uploadFile/upload",
+                                        network._multipart({"Offset": "0"}, "File", "x", b"payload")[0],
+                                        {"Content-Type": "multipart/form-data; boundary=x"}, timeout=8)
+    took = _t.monotonic() - t0
+    hold.set(); srv.close()
+    assert status == 200 and json.loads(raw)["success"] is True and took < 3, took
+    assert network.UPLOAD_TIMING["parts"] == 1 and network.UPLOAD_TIMING["waiting_s"] < 3
+    acks = [2, 2, 0]
+    monkeypatch.setattr(network._Sdcp, "_request", lambda self, cmd, data, want="response", timeout=8.0:
+                        {"Ack": acks.pop(0)})
+    monkeypatch.setattr(network.time, "sleep", lambda s: None)
+    network._Sdcp(network.NetPrinter("CS+", "sdcp", "10.0.0.2")).start("plate.prz")
+    assert acks == []
