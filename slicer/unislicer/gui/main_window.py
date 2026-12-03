@@ -8644,8 +8644,8 @@ class MainWindow(QMainWindow):
         if dlg is None or not dlg.isVisible():
             dlg = FleetDialog(self)
             self._fleet_dialog = dlg
-        dlg.show()
-        dlg.raise_()
+            dlg.show()
+        dlg.restore()                                # also from minimised
         return dlg
 
     # ================================================================ print queue (Schedule view)
@@ -8834,6 +8834,12 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e):
         self._closed = True                          # nothing asked for with _later runs from now on
+        fd = getattr(self, "_fleet_dialog", None)    # its own window now: it closes with UniSlicer
+        if fd is not None:
+            try:
+                fd.close()
+            except RuntimeError:
+                pass
         if getattr(self, "_stall_log", None) is not None:
             self._stall_log.stop()
         # everything running in the background stops now: a cancelled task stops waiting for the worker

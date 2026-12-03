@@ -13460,6 +13460,19 @@ def test_printers_dashboard_window(tmp_path):
         assert d.columns_for(1240) == 4 and d.columns_for(1920) == 6
         d.show(); d.resize(1920, 1000); app.processEvents()
         assert d._columns == 6
+        # its own window (a taskbar button), and minimised it leaves a bar in UniSlicer's corner that
+        # blinks while a printer is done / needs someone, and brings the window back on a click
+        assert d.parent() is None and d.windowFlags() & Qt.WindowMinimizeButtonHint
+        d.showMinimized(); app.processEvents()
+        assert d.mini is not None and d.mini.isVisibleTo(w) and d.mini.parent() is w
+        assert "1" in d.mini.text.text() and d.mini.blink.isActive()     # the CS+ is done: it blinks
+        d.mini.on_click(); app.processEvents()
+        assert not d.mini.isVisibleTo(w) and not d.isMinimized()
+        d.showMinimized(); app.processEvents()
+        w._fleet_dialog = d
+        assert w.fleet_dialog() is d and not d.isMinimized()               # the menu item brings it back too
+        d.close(); app.processEvents()
+        assert d.mini is None
         print("ok")
     ''')
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

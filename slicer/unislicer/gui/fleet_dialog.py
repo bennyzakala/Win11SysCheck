@@ -135,10 +135,15 @@ class CardWidget(QFrame):
 
 class FleetDialog(QDialog):
     def __init__(self, main, collect_fn=None):
-        super().__init__(main)
+        # its own window (no owner): minimised it keeps a button in the Windows taskbar - as a child of the
+        # main window it vanished when minimised (the lab, 2026-12-03)
+        super().__init__(None)
         self.main = main
         self.setWindowTitle(tr("fleet_title"))
-        self.setWindowFlags(self.windowFlags() | Qt.WindowMaximizeButtonHint | Qt.WindowMinimizeButtonHint)
+        if main is not None and not main.windowIcon().isNull():
+            self.setWindowIcon(main.windowIcon())
+        self.setWindowFlags(Qt.Window | Qt.WindowTitleHint | Qt.WindowSystemMenuHint | Qt.WindowCloseButtonHint
+                            | Qt.WindowMaximizeButtonHint | Qt.WindowMinimizeButtonHint)
         self.setSizeGripEnabled(True)
         self.resize(1240, 720)
         self._columns = COLUMNS
@@ -184,6 +189,7 @@ class FleetDialog(QDialog):
         self.timer.timeout.connect(self.poll)
         self.timer.start()
         QTimer.singleShot(150, self.poll)
+        self.mini = None                     # the small bar shown in UniSlicer's corner while minimised
 
     # ------------------------------------------------------------- looking
     def _collect_all(self, printers):
@@ -230,6 +236,8 @@ class FleetDialog(QDialog):
             text += "  |  " + tr("fleet_next").format(s["next"][0], fmt_time(s["next"][1]))
         self.summary.setText(text)
         self.updated.setText(tr("fleet_updated").format(time.strftime("%H:%M:%S")))
+        if self.mini is not None:
+            self.mini.show_summary(text, s[fleet.ATTENTION] + s[fleet.DONE])
 
     def columns_for(self, width: int) -> int:
         """As many cards side by side as the window holds (4 at the usual size, more on a full screen)."""
@@ -291,6 +299,129 @@ class FleetDialog(QDialog):
         self.printers = network.load_printers()
         self.poll()
 
+    # ------------------------------------------------------------- minimised
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        from PySide6.QtCore import QEvent
+        if e.type() == QEvent.WindowStateChange:
+            if self.isMinimized():
+                self._show_mini()
+            elif self.mini is not None:
+                self.mini.hide()
+
+    def _show_mini(self):
+        if self.main is None or not hasattr(self.main, "centralWidget"):
+            return
+        if self.mini is None:
+            self.mini = MiniBar(self.main, self.restore)
+        s = fleet.summary(self.cards) if self.cards else {}
+        self.mini.show_summary(self.summary.text(), (s.get(fleet.ATTENTION, 0) + s.get(fleet.DONE, 0)) if s else 0)
+        self.mini.place()
+        self.mini.show()
+        self.mini.raise_()
+
+    def restore(self):
+        """Back from the bar (or the taskbar): the full window, in front."""
+        if self.mini is not None:
+            self.mini.hide()
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
     def closeEvent(self, e):
         self.timer.stop()
+        if self.mini is not None:
+            self.mini.hide()
+            self.mini.deleteLater()
+            self.mini = None
         super().closeEvent(e)
+
+
+class MiniBar(QFrame):
+    """The dashboard minimised: a small bar at the bottom of UniSlicer with the same summary, kept up to
+    date; it blinks while a printer has finished or needs someone; a click brings the window back; it can be
+    dragged elsewhere in the window."""
+
+    def __init__(self, main, on_click):
+        super().__init__(main)
+        self.setObjectName("FleetMini")
+        self.on_click = on_click
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip(tr("fleet_mini_tip"))
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(10, 6, 10, 6)
+        icon = QLabel()
+        icon.setPixmap(theme.icon("printer", theme.ACCENT, 18).pixmap(18, 18))
+        lay.addWidget(icon)
+        self.text = QLabel("")
+        self.text.setStyleSheet("font-weight: 600;")
+        lay.addWidget(self.text, 1)
+        up = QLabel("⤢")
+        up.setStyleSheet("font-size: 15px;")
+        lay.addWidget(up)
+        self._alert = False
+        self._phase = False
+        self._moved = None
+        self._press = None
+        self.blink = QTimer(self)
+        self.blink.setInterval(600)
+        self.blink.timeout.connect(self._tick)
+        self._paint()
+
+    def show_summary(self, text: str, attention: int):
+        self.text.setText(text)
+        self._alert = attention > 0
+        if self._alert and not self.blink.isActive():
+            self.blink.start()
+        elif not self._alert:
+            self.blink.stop()
+            self._phase = False
+            self._paint()
+        self.adjustSize()
+        if self.isVisible() and self._moved is None:
+            self.place()
+
+    def _tick(self):
+        self._phase = not self._phase
+        self._paint()
+
+    def _paint(self):
+        bg = "#f0a030" if (self._alert and self._phase) else (theme.SURFACE or "#2a2550")
+        fg = "#222222" if (self._alert and self._phase) else (theme.TEXT or "#ffffff")
+        self.setStyleSheet(f"#FleetMini {{ background: {bg}; border: 2px solid {theme.ACCENT or '#ff4fa0'}; "
+                           "border-radius: 10px; }"
+                           f" #FleetMini QLabel {{ color: {fg}; background: transparent; }}")
+
+    def place(self):
+        par = self.parentWidget()
+        if par is None:
+            return
+        self.adjustSize()
+        if self._moved is not None:
+            x, y = self._moved
+        else:
+            # bottom centre, over the 3D view's hint line: the Slice / Export buttons (bottom right) stay free
+            x, y = (par.width() - self.width()) // 2, par.height() - self.height() - 62
+        self.move(max(0, min(x, par.width() - self.width())), max(0, min(y, par.height() - self.height())))
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self._press = (e.globalPosition().toPoint(), self.pos())
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if self._press is not None:
+            d = e.globalPosition().toPoint() - self._press[0]
+            if d.manhattanLength() > 6:
+                p = self._press[1] + d
+                self._moved = (p.x(), p.y())
+                self.place()
+        super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton and self._press is not None:
+            d = e.globalPosition().toPoint() - self._press[0]
+            self._press = None
+            if d.manhattanLength() <= 6:             # a click, not a drag: the window comes back
+                self.on_click()
+        super().mouseReleaseEvent(e)
