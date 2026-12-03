@@ -13509,6 +13509,9 @@ def test_a_phrozen_printer_whose_address_changed_is_found_again(tmp_path, monkey
     assert fleet.error_code("[WinError 10061] No connection could be made") == "refused"
     assert fleet.guess_printer_id("Sonic XL 4K PLUS") == "phrozen_sonic_xl_4k_plus"
     assert fleet.guess_printer_id("Asiga MAX 2 (53 µm)") == "asiga_max2_53"
+    # the lab numbers its CS+ printers ("Sonic CS+ /1", "Sonic CS+/2"): still their picture; "ULTRA 50" keeps its 50
+    assert fleet.guess_printer_id("Sonic CS+ /1") == fleet.guess_printer_id("Sonic CS+/2") == "phrozen_sonic_cs_plus"
+    assert fleet.guess_printer_id("ASIGA ULTRA 50") == "asiga_ultra_50"
     t = fleet.Tracker()
     ls = network.NetPrinter("Sonic LS+", "sdcp", "192.168.10.90")
     c = fleet.network_card(ls, {"state": "idle", "file": "dies.prz", "layer": 480, "layers": 480}, "", t, None, now=1.0)

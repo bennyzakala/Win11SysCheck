@@ -170,28 +170,34 @@ def _sent_estimate(queue: print_queue.Queue | None, printer_key: str, file: str,
 
 def guess_printer_id(name: str, kind: str = "") -> str:
     """The UniSlicer printer profile a network printer's name points to ("Sonic LS+" -> phrozen_sonic_ls_plus,
-    "Sonic XL 4K PLUS" -> phrozen_sonic_xl_4k_plus) - its picture on the card; "" when none or several match."""
+    "Sonic XL 4K PLUS" -> phrozen_sonic_xl_4k_plus) - its picture on the card; "" when none or several match.
+    A lone number the lab added to tell its printers apart ("Sonic CS+ /1", "CS+/2") is dropped when the name
+    matches nothing with it ("ULTRA 50" keeps its 50)."""
     from . import profiles
 
-    def words(t):
+    def words(t, numbers=True):
         t = t.lower().replace("+", " plus ")
-        return [w for w in re.split(r"[^a-z0-9]+", t) if w and w not in ("phrozen", "asiga", "formlabs", "dental")]
-    want = words(name or "")
-    if not want:
-        return ""
-    best, hits = 0, []
-    for pid, prof in profiles.load("printers").items():
-        if prof.get("hidden") or prof.get("replaced_by"):
-            continue
-        have = words(prof.get("name", ""))
-        if have and have == want:
-            return pid
-        score = len(set(want) & set(have)) if set(want) <= set(have) else 0
-        if score > best:
-            best, hits = score, [pid]
-        elif score and score == best:
-            hits.append(pid)
-    return hits[0] if len(hits) == 1 else ""
+        return [w for w in re.split(r"[^a-z0-9]+", t)
+                if w and w not in ("phrozen", "asiga", "formlabs", "dental")
+                and (numbers or not (w.isdigit() and len(w) <= 2))]
+
+    def match(want):
+        if not want:
+            return ""
+        best, hits = 0, []
+        for pid, prof in profiles.load("printers").items():
+            if prof.get("hidden") or prof.get("replaced_by"):
+                continue
+            have = words(prof.get("name", ""))
+            if have and have == want:
+                return pid
+            score = len(set(want) & set(have)) if set(want) <= set(have) else 0
+            if score > best:
+                best, hits = score, [pid]
+            elif score and score == best:
+                hits.append(pid)
+        return hits[0] if len(hits) == 1 else ""
+    return match(words(name or "")) or match(words(name or "", numbers=False))
 
 
 def error_code(err: str) -> str:
