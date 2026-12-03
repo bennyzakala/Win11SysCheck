@@ -13955,6 +13955,12 @@ def test_phrozen_xl_sdcp_v2_is_driven_over_mqtt(tmp_path, monkeypatch):
         network.send(p, str(f), start=True, progress=seen.append)
         assert fake.got == data and seen[-1] == 1.0
         assert fake.cmds[:3] == [0, 1, 512] and 256 in fake.cmds and 128 in fake.cmds
+        # every send timed and kept (to find where a slow send loses its time)
+        ls = network.LAST_SEND
+        assert ls["ok"] and "mqtt" in ls["link"] and ls["size_mb"] == round(len(data) / 1e6, 2) and ls["mb_per_s"] > 0
+        import json, os
+        log = os.path.join(os.path.expanduser("~"), ".unislicer", "network_sends.jsonl")
+        assert json.loads(open(log, encoding="utf-8").read().splitlines()[-1])["file"] == "crowns.ctb"
         st = network.printer_status(p)
         assert st == {"state": "printing", "file": "crowns.ctb", "layer": 30, "layers": 120}
         fake.status["PrintInfo"].update(TotalTicks=600000, CurrentTicks=150000)

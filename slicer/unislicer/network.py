@@ -1599,19 +1599,74 @@ def test_connection(p: NetPrinter) -> str:
 
 def send(p: NetPrinter, path: str, name: str | None = None, start: bool = False,
          progress: Progress | None = None, cancelled=None) -> str:
-    """Upload ``path`` to the printer (and start printing if asked). Returns the name used on the printer."""
+    """Upload ``path`` to the printer (and start printing if asked). Returns the name used on the printer.
+    Every send is timed and kept in ~/.unislicer/network_sends.jsonl (size, seconds, MB/s, the link used) -
+    to see where a slow send loses its time; the last one is in LAST_SEND."""
     name = name or os.path.basename(path)
-    c = client(p)
-    if p.kind == "sdcp":
-        # not reached at its address (the router gave it another one): found again, the upload starts over
-        _relocating(p, lambda: client(p).upload(path, name, progress, cancelled))
-        if start:
-            client(p).start(name)
-    else:
-        c.upload(path, name, progress, cancelled, start=start)
-    if p.kind == "asiga":
-        CURE_RESULTS[:] = send_to_cure_units(path, name)
-    return name
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        size = 0
+    t0 = time.time()
+    rec = {"when": time.strftime("%Y-%m-%d %H:%M:%S"), "printer": p.name, "kind": p.kind, "host": p.host,
+           "file": name, "size_mb": round(size / 1e6, 2)}
+    t_up = None
+    try:
+        c = client(p)
+        if p.kind == "sdcp":
+            # not reached at its address (the router gave it another one): found again, the upload starts over
+            _relocating(p, lambda: client(p).upload(path, name, progress, cancelled))
+            t_up = time.time()
+            if start:
+                client(p).start(name)
+        else:
+            c.upload(path, name, progress, cancelled, start=start)
+            t_up = time.time()
+        if p.kind == "asiga":
+            CURE_RESULTS[:] = send_to_cure_units(path, name)
+        rec["ok"] = True
+        return name
+    except BaseException as e:
+        rec["ok"], rec["error"] = False, (str(e) or type(e).__name__)[:200]
+        raise
+    finally:
+        end = time.time()
+        up = (t_up or end) - t0
+        rec.update(link=_link_name(p), upload_s=round(up, 1), total_s=round(end - t0, 1),
+                   mb_per_s=round(size / 1e6 / up, 2) if up > 0 and t_up else None)
+        LAST_SEND.clear()
+        LAST_SEND.update(rec)
+        _log_send(rec)
+
+
+LAST_SEND: dict = {}
+
+
+def _link_name(p: NetPrinter) -> str:
+    """Which way a send went: the printer's protocol (the XL: SDCP V2 over MQTT, the printer fetching the file)."""
+    if p.kind != "sdcp":
+        return p.kind
+    if p.host in _MQTT_HOSTS:
+        return "sdcp-v2 (mqtt, printer fetches over http)"
+    if p.host in _UDP_HOSTS:
+        return "chitu udp"
+    return "sdcp-v3 (http, 1 MB parts)"
+
+
+def _log_send(rec: dict, keep: int = 500) -> None:
+    try:
+        d = os.path.join(os.path.expanduser("~"), ".unislicer")
+        os.makedirs(d, exist_ok=True)
+        f = os.path.join(d, "network_sends.jsonl")
+        lines = []
+        if os.path.exists(f):
+            with open(f, encoding="utf-8") as fh:
+                lines = fh.read().splitlines()[-(keep - 1):]
+        lines.append(json.dumps(rec, ensure_ascii=False))
+        with open(f, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(lines) + "\n")
+    except (OSError, ValueError):
+        pass
 
 
 CURE_RESULTS: list = []      # (curing unit, error or "") for the last build sent to an Asiga printer

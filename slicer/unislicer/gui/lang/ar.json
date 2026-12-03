@@ -1623,5 +1623,6 @@
  "Flip gingiva": "قلب اللثة",
  "On: gingiva masks are turned flat side up automatically. Off: they stay as they came from the design.": "تشغيل: تُقلب أقنعة اللثة تلقائيًا بالجانب المسطح للأعلى. إيقاف: تبقى كما جاءت من التصميم.",
  "Flip gingiva on: gingiva masks will be turned flat side up": "قلب اللثة مُفعّل: ستُقلب أقنعة اللثة بالجانب المسطح للأعلى",
- "Flip gingiva off: gingiva masks stay as they came": "قلب اللثة متوقف: تبقى أقنعة اللثة كما جاءت"
+ "Flip gingiva off: gingiva masks stay as they came": "قلب اللثة متوقف: تبقى أقنعة اللثة كما جاءت",
+ "{:.1f} MB sent in {:.0f} s ({:.2f} MB/s)": "أُرسل {:.1f} ميغابايت في {:.0f} ثانية ({:.2f} ميغابايت/ث)"
 }

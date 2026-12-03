@@ -8764,7 +8764,7 @@ class MainWindow(QMainWindow):
                 progress("upload", 0.0)
                 network.CURE_RESULTS.clear()
                 network.send(target, path, name, start, lambda f: progress("upload", f), cancelled)
-                return ("ok", name, list(network.CURE_RESULTS))
+                return ("ok", name, list(network.CURE_RESULTS), dict(network.LAST_SEND))
             except network.NetworkError as e:
                 return ("err", network.explain(e, lang()))
             finally:
@@ -8775,6 +8775,9 @@ class MainWindow(QMainWindow):
             kind, text = r[0], r[1]
             if kind == "ok":
                 msg = tr("net_sent_started" if start else "net_sent").format(text, target.name)
+                sp = r[3] if len(r) > 3 else {}
+                if sp.get("mb_per_s"):                       # how long the upload took (to find slow links)
+                    msg += "\n" + tr("net_send_speed").format(sp["size_mb"], sp["upload_s"], sp["mb_per_s"])
                 for unit, err in (r[2] if len(r) > 2 else []):     # Asiga: the curing unit's copy too
                     msg += "\n" + (tr("net_cure_failed").format(unit, err) if err else tr("net_cure_sent").format(unit))
                 self.status.setText(msg)

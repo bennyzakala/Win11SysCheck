@@ -1172,6 +1172,7 @@ STRINGS = {
     "net_profile_mismatch": ("שים לב: המדפסת הזו מקושרת לפרופיל אחר מזה שחתכת איתו. קובץ לרזולוציה אחרת לא יודפס.", "Note: this printer is linked to a different profile from the one you sliced with. A file for another resolution will not print."),
     "net_sending": ("שולח אל {}…", "Sending to {}…"),
     "net_sent": ("הקובץ {} נשלח אל {}", "{} was sent to {}"),
+    "net_send_speed": ("{:.1f} MB נשלחו ב-{:.0f} שניות ({:.2f} MB לשנייה)", "{:.1f} MB sent in {:.0f} s ({:.2f} MB/s)"),
     "net_sent_started": ("הקובץ {} נשלח אל {} וההדפסה התחילה", "{} was sent to {} and printing started"),
     "net_send_failed": ("השליחה למדפסת נכשלה", "Sending to the printer failed"),
     "stage_upload": ("שליחה למדפסת", "Sending to printer"),

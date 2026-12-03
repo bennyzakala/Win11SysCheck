@@ -1623,5 +1623,6 @@
  "Flip gingiva": "Переворот десны",
  "On: gingiva masks are turned flat side up automatically. Off: they stay as they came from the design.": "Вкл: маски десны автоматически поворачиваются плоской стороной вверх. Выкл: остаются как пришли из проекта.",
  "Flip gingiva on: gingiva masks will be turned flat side up": "Переворот десны включён: маски десны будут повёрнуты плоской стороной вверх",
- "Flip gingiva off: gingiva masks stay as they came": "Переворот десны выключен: маски десны остаются как пришли"
+ "Flip gingiva off: gingiva masks stay as they came": "Переворот десны выключен: маски десны остаются как пришли",
+ "{:.1f} MB sent in {:.0f} s ({:.2f} MB/s)": "{:.1f} МБ отправлено за {:.0f} с ({:.2f} МБ/с)"
 }
