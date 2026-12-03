@@ -429,6 +429,11 @@ def _sdcp_parse(raw: bytes, addr: str) -> dict | None:
             "mainboard_id": a.get("MainboardID", ""), "firmware": a.get("FirmwareVersion", ""),
             "resolution": a.get("Resolution", ""), "brand": a.get("BrandName", ""),
             "protocol": a.get("ProtocolVersion", ""), "id": j.get("Id", ""),
+            # how many computers the printer keeps an MQTT link to (SDCP V1/V2: it retries them by itself until
+            # told "disconnect" - stale ones are the likely cause of the XL freeze of 2026-12-03)
+            "sdcp_links": a.get("NumberOfLocalSDCPServicesConnected")
+            if isinstance(a.get("NumberOfLocalSDCPServicesConnected"), int) else None,
+            "sdcp_links_max": a.get("MaximumLocalSDCPSercicesAllowed", a.get("MaximumLocalSDCPServicesAllowed")),
             "status": d.get("Status") if isinstance(d.get("Status"), dict) else {}}
 
 
@@ -1205,7 +1210,10 @@ class _SdcpMqtt:
                 raise last[1]
             return dict(last[1])
         try:
-            st = sdcp_state(self._hello().get("status") or {})
+            h = self._hello()
+            st = sdcp_state(h.get("status") or {})
+            st["sdcp_links"] = h.get("sdcp_links")
+            st["sdcp_links_max"] = h.get("sdcp_links_max")
         except NetworkError as e:
             _V2_LOOKS[self.p.host] = (now, e)
             raise

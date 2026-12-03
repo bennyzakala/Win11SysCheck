@@ -1171,6 +1171,8 @@ STRINGS = {
     "net_manage": ("נהל מדפסות…", "Manage printers…"),
     "net_profile_mismatch": ("שים לב: המדפסת הזו מקושרת לפרופיל אחר מזה שחתכת איתו. קובץ לרזולוציה אחרת לא יודפס.", "Note: this printer is linked to a different profile from the one you sliced with. A file for another resolution will not print."),
     "net_sending": ("שולח אל {}…", "Sending to {}…"),
+    "fleet_sdcp_links_none": ("חיבורי רשת שהמדפסת זוכרת: {} (תקין)", "Network links the printer keeps: {} (clean)"),
+    "fleet_sdcp_links": ("המדפסת זוכרת חיבורי רשת: {} - הפעל אותה מחדש כשהיא פנויה כדי לנקות", "The printer keeps network links: {} - restart it while idle to clear them"),
     "net_sent": ("הקובץ {} נשלח אל {}", "{} was sent to {}"),
     "net_send_speed": ("{:.1f} MB נשלחו ב-{:.0f} שניות ({:.2f} MB לשנייה)", "{:.1f} MB sent in {:.0f} s ({:.2f} MB/s)"),
     "net_sent_started": ("הקובץ {} נשלח אל {} וההדפסה התחילה", "{} was sent to {} and printing started"),

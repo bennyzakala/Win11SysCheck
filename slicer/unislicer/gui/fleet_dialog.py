@@ -91,6 +91,11 @@ class CardWidget(QFrame):
             code = card.error_kind
             lines.append(tr("fleet_err_" + code).format(card.where) if code
                          else tr("fleet_off").format((card.error or "")[:70]))
+        if card.sdcp_links is not None:      # the XL's own count of computers linked to it (0 = clean)
+            lim = f"/{card.sdcp_links_max}" if card.sdcp_links_max else ""
+            lines.append(("⚠ " if card.sdcp_links else "") +
+                         tr("fleet_sdcp_links" if card.sdcp_links else "fleet_sdcp_links_none").format(
+                             f"{card.sdcp_links}{lim}"))
         for w in card.warnings:
             if w[0] == "low_resin":
                 lines.append("⚠ " + tr("fleet_low_resin").format(w[1]))

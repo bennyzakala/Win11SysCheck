@@ -1624,5 +1624,7 @@
  "On: gingiva masks are turned flat side up automatically. Off: they stay as they came from the design.": "تشغيل: تُقلب أقنعة اللثة تلقائيًا بالجانب المسطح للأعلى. إيقاف: تبقى كما جاءت من التصميم.",
  "Flip gingiva on: gingiva masks will be turned flat side up": "قلب اللثة مُفعّل: ستُقلب أقنعة اللثة بالجانب المسطح للأعلى",
  "Flip gingiva off: gingiva masks stay as they came": "قلب اللثة متوقف: تبقى أقنعة اللثة كما جاءت",
- "{:.1f} MB sent in {:.0f} s ({:.2f} MB/s)": "أُرسل {:.1f} ميغابايت في {:.0f} ثانية ({:.2f} ميغابايت/ث)"
+ "{:.1f} MB sent in {:.0f} s ({:.2f} MB/s)": "أُرسل {:.1f} ميغابايت في {:.0f} ثانية ({:.2f} ميغابايت/ث)",
+ "Network links the printer keeps: {} (clean)": "اتصالات الشبكة التي تحتفظ بها الطابعة: {} (نظيف)",
+ "The printer keeps network links: {} - restart it while idle to clear them": "الطابعة تحتفظ باتصالات شبكة: {} - أعد تشغيلها وهي خاملة لمسحها"
 }

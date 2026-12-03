@@ -13968,7 +13968,8 @@ def test_phrozen_xl_sdcp_v2_is_driven_over_mqtt(tmp_path, monkeypatch):
         log = os.path.join(os.path.expanduser("~"), ".unislicer", "network_sends.jsonl")
         assert json.loads(open(log, encoding="utf-8").read().splitlines()[-1])["file"] == "crowns.ctb"
         st = network.printer_status(p)
-        assert st == {"state": "printing", "file": "crowns.ctb", "layer": 30, "layers": 120}
+        assert {k: st[k] for k in ("state", "file", "layer", "layers")} == {"state": "printing", "file": "crowns.ctb",
+                                                                           "layer": 30, "layers": 120}
         fake.status["PrintInfo"].update(TotalTicks=600000, CurrentTicks=150000)
         assert network.printer_status(p)["remaining_s"] == 450.0          # from the printer's own clock
         network.control(p, "pause")
@@ -14147,3 +14148,24 @@ def test_phrozen_xl_network_jobs_are_off_and_looks_are_rare(monkeypatch):
     for _ in range(6):                                     # a minute of the dashboard's looks
         assert c.status()["state"] == "printing"
     assert len(looks) == 1
+
+
+def test_xl_card_shows_how_many_network_links_the_printer_keeps():
+    """The XL firmware (V1.1.5, read from the lab's update file) keeps up to 4 MQTT links and retries them by
+    itself until told "disconnect" - stale links are the likely cause of the 2026-12-03 freeze. Its answer to
+    M99999 already counts them: the card shows that count (0 = clean), read from the lab's real answer."""
+    import json
+    from unislicer import fleet, network
+    raw = json.dumps({"Id": "85afdcf49a2d440989d1539bf7cf8204", "Data": {"Attributes": {
+        "Name": "Sonic XL 4K PLUS", "MachineName": "default", "BrandName": "default", "ProtocolVersion": "V2.0.0",
+        "FirmwareVersion": "V1.1.4", "Resolution": "3840x2400", "MainboardIP": "192.168.10.68",
+        "MainboardID": "754a8500f8c50100", "SDCPStatus": 0, "MaximumLocalSDCPSercicesAllowed": 4,
+        "MaximumCloudSDCPSercicesAllowed": 0, "NumberOfLocalSDCPServicesConnected": 0,
+        "NumberOfCloudSDCPServicesConnected": 0, "NetworkStatus": "wlan", "UsbDiskStatus": 0,
+        "Capabilities": ["FILE_TRANSFER", "PRINT_CONTROL"]}, "Status": {"CurrentStatus": 0, "PreviousStatus": 3}}}).encode()
+    h = network._sdcp_parse(raw, "192.168.10.68")
+    assert h["sdcp_links"] == 0 and h["sdcp_links_max"] == 4 and h["protocol"] == "V2.0.0"
+    p = network.NetPrinter("Sonic XL 4K PLUS", "sdcp", "192.168.10.68")
+    card = fleet.network_card(p, {"state": "printing", "sdcp_links": 2, "sdcp_links_max": 4}, "", fleet.Tracker())
+    assert card.sdcp_links == 2 and card.sdcp_links_max == 4
+    assert fleet.network_card(p, {"state": "idle"}, "", fleet.Tracker()).sdcp_links is None   # other printers

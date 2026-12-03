@@ -52,6 +52,8 @@ class Card:
     warnings: list = field(default_factory=list)
     error: str = ""
     can_control: bool = False
+    sdcp_links: int | None = None    # Phrozen XL (SDCP V2): computers the printer keeps an MQTT link to
+    sdcp_links_max: int | None = None
 
     @property
     def error_kind(self) -> str:
@@ -225,6 +227,9 @@ def network_card(p: network.NetPrinter, status: dict | None, err: str, tracker: 
                 layers=st.get("layers") if isinstance(st.get("layers"), int) else None,
                 percent=_num(st.get("percent")), error=err,
                 can_control=network.can_control(p.kind))
+    if isinstance(st.get("sdcp_links"), int):
+        card.sdcp_links = st["sdcp_links"]
+        card.sdcp_links_max = st.get("sdcp_links_max") if isinstance(st.get("sdcp_links_max"), int) else None
     card.kind = kind_of(card.state, err)
     if card.percent is None and card.layer is not None and card.layers:
         card.percent = 100.0 * card.layer / card.layers
