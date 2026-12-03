@@ -13970,12 +13970,14 @@ def test_phrozen_xl_sdcp_v2_is_driven_over_mqtt(tmp_path, monkeypatch):
         assert network.printer_status(p)["remaining_s"] == 450.0          # from the printer's own clock
         network.control(p, "pause")
         assert network.printer_status(p)["state"] == "paused"
-        assert len(network._V2Session.ALL) == 1                           # one lasting link, not one per look
-        # the firewall blocks the printer from connecting back: free / printing still comes from its UDP answer
-        network._V2Session.ALL.clear()
-        monkeypatch.setattr(network._V2Session, "get", classmethod(lambda cls, h, hello: (_ for _ in ()).throw(
-            network.NetworkError("unreachable: the printer did not connect back"))))
-        assert network.printer_status(p)["state"] == "paused"
+        # 2026-12-03: with a lasting link per printer the lab's XL stopped answering while printing - now
+        # looking never opens a link, and each job's link is closed with "disconnect" (64) right after it
+        assert not network._V2Session.ALL
+        assert fake.cmds.count(64) == 3                                    # upload, start, pause
+        before = list(fake.cmds)
+        for _ in range(3):
+            network.printer_status(p)
+        assert fake.cmds == before                                         # looking sends the printer nothing
     finally:
         fake.close()
 

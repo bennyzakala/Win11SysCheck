@@ -1129,8 +1129,7 @@ def sdcp_state(st: dict) -> dict:
 class _SdcpMqtt:
     """SDCP V1/V2 printers (the lab's Phrozen Sonic XL 4K Plus, firmware V1.1.4, protocol V2.0.0): no open
     port; they connect back to UniSlicer over MQTT (after "M66666 <port>" on UDP 3000) and fetch files over
-    HTTP from it. The link is kept, so the dashboard reads the layer and file every few seconds; without it
-    (the Windows firewall blocks the printer) only printing / free comes from the printer's UDP answer."""
+    HTTP from it - one short link per job, closed at once. Its state is read from its UDP answer only."""
 
     def __init__(self, p: NetPrinter, timeout: float = 10.0):
         self.p, self.timeout = p, timeout
@@ -1145,30 +1144,28 @@ class _SdcpMqtt:
             _remember(self.p)
         return h
 
-    def _session(self) -> _V2Session:
-        s = _V2Session.ALL.get(self.p.host)
-        if s is not None and s.alive:
-            return s
-        return _V2Session.get(self.p.host, self._hello())
+    def _once(self, work):
+        """A short MQTT link for one job (send / start / pause / stop), closed at once with "disconnect".
+        Never kept open and never opened just to look: on 2026-12-03 the lab's XL printers stopped answering
+        (dashboard "cannot be reached", prints reported stuck) while the dashboard held a lasting link to each."""
+        s = _V2Session(self.p.host, self._hello(), self.timeout)
+        try:
+            return work(s)
+        finally:
+            try:
+                s.command(64, wait=3)            # disconnect, as cassini does at the end
+            except NetworkError:
+                pass
+            s.close()
 
     def test(self) -> str:
         h = self._hello()
         return f"{h['name']} · FW {h['firmware']} · SDCP {h.get('protocol', '')}".strip(" ·")
 
     def status(self) -> dict:
-        try:
-            s = self._session()
-            seq = s.seq
-            s.command(0)                                       # asks for its state now
-            seq, st = s.next_status(seq, 4.0)
-            while True:                                        # an earlier state can still be on its way:
-                try:                                           # the newest within a moment is the answer
-                    seq, st = s.next_status(seq, 0.4)
-                except NetworkError:
-                    break
-            return sdcp_state(st)
-        except NetworkError:
-            return sdcp_state(self._hello().get("status") or {})
+        """From the printer's answer to M99999 only (printing / free, and the layer when it gives one): the
+        dashboard looks every few seconds and must never load the printer."""
+        return sdcp_state(self._hello().get("status") or {})
 
     def upload(self, path: str, name: str, progress=None, cancelled=None) -> None:
         import http.server
@@ -1198,39 +1195,40 @@ class _SdcpMqtt:
         httpd = http.server.ThreadingHTTPServer(("", 0), Handler)
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         try:
-            s = self._session()
-            seq = s.seq
-            s.command(256, {"Check": 0, "CleanCache": 1, "Compress": 0, "FileSize": size, "Filename": name,
-                            "MD5": md5.hexdigest(),
-                            "URL": f"http://${{ipaddr}}:{httpd.server_address[1]}{route}"})
-            busy = False
-            while True:
-                if cancelled and cancelled():
-                    raise NetworkError("cancelled")
-                seq, st = s.next_status(seq, 60)
-                fi = st.get("FileTransferInfo") or {}
-                total = fi.get("FileTotalSize") or size
-                if progress and isinstance(fi.get("DownloadOffset"), int):
-                    progress(min(1.0, fi["DownloadOffset"] / max(total, 1)))
-                cur = st.get("CurrentStatus")
-                cur = cur[0] if isinstance(cur, list) and cur else cur
-                busy = busy or cur not in (0, None)
-                whole = isinstance(fi.get("DownloadOffset"), int) and fi["DownloadOffset"] >= total
-                if cur == 0 and fi.get("Status") == 2 and (busy or whole):   # not an earlier file's "done"
-                    if progress:
-                        progress(1.0)
-                    return
-                if fi.get("Status") == 3:
-                    raise NetworkError("upload refused: the printer could not fetch the file")
+            def work(s):
+                seq = s.seq
+                s.command(256, {"Check": 0, "CleanCache": 1, "Compress": 0, "FileSize": size, "Filename": name,
+                                "MD5": md5.hexdigest(),
+                                "URL": f"http://${{ipaddr}}:{httpd.server_address[1]}{route}"})
+                busy = False
+                while True:
+                    if cancelled and cancelled():
+                        raise NetworkError("cancelled")
+                    seq, st = s.next_status(seq, 60)
+                    fi = st.get("FileTransferInfo") or {}
+                    total = fi.get("FileTotalSize") or size
+                    if progress and isinstance(fi.get("DownloadOffset"), int):
+                        progress(min(1.0, fi["DownloadOffset"] / max(total, 1)))
+                    cur = st.get("CurrentStatus")
+                    cur = cur[0] if isinstance(cur, list) and cur else cur
+                    busy = busy or cur not in (0, None)
+                    whole = isinstance(fi.get("DownloadOffset"), int) and fi["DownloadOffset"] >= total
+                    if cur == 0 and fi.get("Status") == 2 and (busy or whole):   # not an earlier file's "done"
+                        if progress:
+                            progress(1.0)
+                        return
+                    if fi.get("Status") == 3:
+                        raise NetworkError("upload refused: the printer could not fetch the file")
+            self._once(work)
         finally:
             httpd.shutdown()
             httpd.server_close()
 
     def start(self, name: str) -> None:
-        self._session().command(128, {"Filename": name, "StartLayer": 0})
+        self._once(lambda s: s.command(128, {"Filename": name, "StartLayer": 0}))
 
     def control(self, action):
-        self._session().command({"pause": 129, "stop": 130, "resume": 131}[action])
+        self._once(lambda s: s.command({"pause": 129, "stop": 130, "resume": 131}[action]))
 
 
 _UDP_HOSTS: set[str] = set()      # hosts found to speak the older UDP protocol (asked once per run)
