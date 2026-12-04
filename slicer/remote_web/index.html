@@ -377,6 +377,22 @@ const MODELS = new Set(["asiga_max2_50", "asiga_max2_53", "asiga_max2_62", "asig
   "asiga_ultra_32", "asiga_ultra_50", "formlabs_form4b", "formlabs_form4bl", "phrozen_lumii_2k", "phrozen_sonic_cs_plus",
   "phrozen_sonic_ls_plus", "phrozen_sonic_xl_4k_plus"]);
 
+// the lab's own names when UniSlicer has no profile for a printer ("CS+/2", "Form 4BL", "MAX 2 62")
+function guessModel(p) {
+  const n = ` ${p.name || ""} ${p.model || ""} ${p.vendor || ""} `.toLowerCase().replace(/\+/g, " plus ");
+  const has = (...w) => w.every(x => n.includes(x));
+  if (has("4bl")) return "formlabs_form4bl";
+  if (has("form") || has("formlabs")) return "formlabs_form4b";
+  if (has("ultra")) return n.includes("32") ? "asiga_ultra_32" : "asiga_ultra_50";
+  if (has("max")) return n.includes("50") ? "asiga_max2_50" : n.includes("53") ? "asiga_max2_53" : "asiga_max2_62";
+  if (has("pro")) return "asiga_pro4k_65";
+  if (has("xl")) return "phrozen_sonic_xl_4k_plus";
+  if (has("ls") && has("plus")) return "phrozen_sonic_ls_plus";
+  if (has("cs") && has("plus")) return "phrozen_sonic_cs_plus";
+  if (has("lumii")) return "phrozen_lumii_2k";
+  return "";
+}
+
 function printerCard(p) {
   const k = p.kind || "off";
   const pct = typeof p.percent === "number" ? Math.max(0, Math.min(100, p.percent)) : null;
@@ -387,7 +403,8 @@ function printerCard(p) {
   if (p.file) sub.push(p.file);
   if (p.layer != null && p.layers) sub.push(t("layer", p.layer, p.layers));
   if (p.resin && k !== "printing") sub.push(p.resin);
-  const pic = MODELS.has(p.model) ? el("img", { src: `printers/${p.model}.png`, alt: "", loading: "lazy" })
+  const model = MODELS.has(p.model) ? p.model : guessModel(p);
+  const pic = model ? el("img", { src: `printers/${model}.png`, alt: "", loading: "lazy" })
                                   : (p.vendor || p.name || "?").slice(0, 1).toUpperCase();
   const ends = p.ends_at && k === "printing" ? p.ends_at : null;
   const left = ends ? (ends - Date.now()) / 1000 : null;
