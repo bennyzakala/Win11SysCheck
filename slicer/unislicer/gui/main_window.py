@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 import sys
 
 import numpy as np
@@ -297,6 +298,8 @@ class MainWindow(QMainWindow):
         if (self.store.value("upd_auto", "true") == "true" and updater.build_commit()
                 and not os.environ.get("UNISLICER_SMOKE_TEST")):
             self._later(5000, lambda: self.check_updates(manual=False))
+        if not os.environ.get("UNISLICER_SMOKE_TEST"):     # PreForm Server older than the approved version?
+            self._later(20000, lambda: self.check_preform_server(manual=False))
         self.settings.simpleChanged.connect(lambda on: self.store.setValue("settings_simple", "true" if on else "false"))
         self._start_perf_log()
         if carry:
@@ -680,6 +683,7 @@ class MainWindow(QMainWindow):
         self.safe_mode_act.toggled.connect(self._set_fast_processing)
         mm.addAction(theme.icon("bulb"), tr("manual_menu") + "\tF1", self.open_manual)
         mm.addAction(tr("upd_check_now"), lambda: self.check_updates(manual=True))
+        mm.addAction(tr("pfs_menu"), lambda: self.check_preform_server(manual=True))
         self.upd_auto_act = mm.addAction(tr("upd_check_start"))
         self.upd_auto_act.setCheckable(True)
         self.upd_auto_act.setChecked(self.store.value("upd_auto", "true") == "true")
@@ -3964,6 +3968,49 @@ class MainWindow(QMainWindow):
             return
         self.status.setText(tr("upd_checking"))
         self.check_updates(manual=True)
+
+    # ================================================================ PreForm Server version
+    def check_preform_server(self, manual: bool = False):
+        """PreForm Server on this computer older than the version approved for UniSlicer: offer to update it
+        (asked at most once a day per approved version at start; any time from the More menu). Never newer than
+        the approved version, never in the middle of a send."""
+        from .. import formlabs, preform_update
+        exe = formlabs.find_server(str(self.store.value("formlabs_exe", "") or ""))
+        if not exe:
+            if manual:
+                QMessageBox.information(self, tr("pfs_title"), tr("pfs_none"))
+            return
+        installed = preform_update.exe_version(exe)
+        approved = preform_update.APPROVED
+        if not preform_update.needs_update(installed, approved):
+            if manual:
+                QMessageBox.information(self, tr("pfs_title"), tr("pfs_current").format(installed or "?", approved))
+            return
+        stamp = f"{approved}|{time.strftime('%Y-%m-%d')}"
+        if not manual and self.store.value("pfs_asked", "") == stamp:
+            return
+        self.store.setValue("pfs_asked", stamp)
+        if any(t.isRunning() for t in getattr(self, "_export_tasks", [])):     # a send runs: not now
+            if manual:
+                QMessageBox.information(self, tr("pfs_title"), tr("pfs_busy"))
+            return
+        if QMessageBox.question(self, tr("pfs_title"), tr("pfs_ask").format(installed, approved)) != QMessageBox.Yes:
+            return
+
+        def work(progress, cancelled):
+            try:
+                return ("ok", preform_update.update(exe, lambda f: progress("upload", f), cancelled))
+            except preform_update.UpdateError as e:
+                return ("err", str(e))
+
+        def done(r):
+            if r[0] == "ok":
+                self.status.setText(tr("pfs_done").format(approved))
+                QMessageBox.information(self, tr("pfs_title"), tr("pfs_done").format(approved))
+            else:
+                self.status.setText(tr("pfs_failed").format(r[1]))
+                QMessageBox.warning(self, tr("pfs_title"), tr("pfs_failed").format(r[1]))
+        self._bg_export(work, done, tr("pfs_working").format(approved))
 
     def check_updates(self, manual: bool = False):
         """Ask GitHub (in the background) whether a newer build is published; if so the status bar shows

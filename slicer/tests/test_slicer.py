@@ -14257,3 +14257,81 @@ def test_view_from_below_marks_where_a_model_sits_flush_on_the_plate():
         c = t["CONTACT_COLOR"]
         for other in (t["MODEL_COLOR"], t["MODEL_SELECTED"], t["SUPPORT_COLOR"], off_plate):
             assert sum(abs(a - b) for a, b in zip(c, other)) > 0.45, (name, c, other)
+
+
+def test_preform_server_is_updated_only_to_the_approved_version(tmp_path):
+    """The lab's rule: a new PreForm Server is first checked and approved, then UniSlicer offers it. The version
+    is read from PreFormServer.exe itself; only an older one is updated, never past the approved one; the swap
+    happens only once the approved zip is downloaded and unpacked - a failure leaves the old one working. The
+    approved version is the one the installer downloads."""
+    import io, os, re, zipfile
+    from unislicer import preform_update as pu
+
+    def fake_exe(version):
+        return b"MZ" + b"\0" * 64 + "ProductVersion".encode("utf-16-le") + b"\0\0" + version.encode("utf-16-le") + b"\0\0"
+    folder = tmp_path / "Formlabs" / "PreFormServer"
+    folder.mkdir(parents=True)
+    exe = folder / "PreFormServer.exe"
+    exe.write_bytes(fake_exe("3.60.0.600"))
+    (folder / "old.dll").write_bytes(b"old")
+    assert pu.exe_version(str(exe)) == "3.60.0.600"
+    assert pu.needs_update("3.60.0.600", "3.65.1") and not pu.needs_update("3.65.1.672", "3.65.1")
+    assert not pu.needs_update("3.70.0", "3.65.1") and not pu.needs_update("", "3.65.1")   # never past / unknown
+
+    def good_zip(url, path, progress=None, version="3.65.1.672"):
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("PreFormServer/PreFormServer.exe", fake_exe(version))
+            z.writestr("PreFormServer/new.dll", b"new")
+    def broken(url, path, progress=None):
+        raise OSError("no network")
+    # a failed download / a wrong version: the old one stays exactly as it was
+    for dl in (broken, lambda u, p, pr=None: good_zip(u, p, pr, "3.66.0.700")):
+        with pytest.raises(pu.UpdateError):
+            pu.update(str(exe), download=dl, approved="3.65.1")
+        assert pu.exe_version(str(exe)) == "3.60.0.600" and (folder / "old.dll").exists()
+    new = pu.update(str(exe), download=good_zip, approved="3.65.1")
+    assert os.path.normpath(new) == os.path.normpath(str(exe))
+    assert pu.exe_version(new) == "3.65.1.672" and (folder / "new.dll").exists() and not (folder / "old.dll").exists()
+    assert not [p for p in os.listdir(folder.parent) if p.startswith(".unislicer_pfs_") or p.endswith(".old")]
+    iss = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "packaging", "unislicer.iss"),
+               encoding="utf-8-sig").read()
+    assert f'#define PreFormServerUrl "{pu.APPROVED_URL}"' in iss and f"/{pu.APPROVED}/" in pu.APPROVED_URL
+
+
+def test_preform_server_update_is_offered_once_a_day_and_only_when_older(tmp_path):
+    """At start (and from More): PreForm Server older than approved - asked once a day; "No" leaves it; up to
+    date or missing - not asked at start."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent(f'''
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication, QMessageBox
+        app = QApplication([])
+        from unislicer import formlabs, preform_update
+        from unislicer.gui.main_window import MainWindow
+        exe = r"{tmp_path}" + "/PreFormServer.exe"
+        open(exe, "wb").write(b"MZ" + "ProductVersion".encode("utf-16-le") + b"\\0\\0" + "3.60.0.1".encode("utf-16-le"))
+        formlabs.find_server = lambda saved="": exe
+        asked, ran = [], []
+        QMessageBox.question = lambda *a, **k: asked.append(a[2]) or QMessageBox.No
+        QMessageBox.information = lambda *a, **k: None
+        w = MainWindow(); app.processEvents()
+        w._bg_export = lambda *a, **k: ran.append(1)
+        w.check_preform_server(manual=False)
+        assert len(asked) == 1 and "3.60.0.1" in asked[0] and preform_update.APPROVED in asked[0], asked
+        w.check_preform_server(manual=False)                    # the same day: not again
+        assert len(asked) == 1 and not ran
+        QMessageBox.question = lambda *a, **k: asked.append(a[2]) or QMessageBox.Yes
+        w.check_preform_server(manual=True)                     # from the menu: asked, and it runs
+        assert len(asked) == 2 and ran == [1]
+        open(exe, "wb").write(b"MZ" + "ProductVersion".encode("utf-16-le") + b"\\0\\0" + (preform_update.APPROVED + ".9").encode("utf-16-le"))
+        w.store.setValue("pfs_asked", "")
+        w.check_preform_server(manual=False)                    # up to date: nothing asked
+        assert len(asked) == 2
+        print("ok")
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _home = str(tmp_path / "home")
+    env = dict(os.environ, HOME=_home, USERPROFILE=_home)
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]

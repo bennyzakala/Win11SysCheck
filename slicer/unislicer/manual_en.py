@@ -22,7 +22,7 @@ follows.</li>
 <p>The installer is at:<br><code>https://github.com/bennyzakala/Win11SysCheck/releases/download/unislicer-latest/UniSlicer-Setup.exe</code></p>
 <p>When a new version is out, an {t:upd_available} button appears in the status bar at the bottom of the window. Clicking it
 downloads the version, checks that the file is whole and genuine (SHA-256) and installs it. You can also check
-by hand: {t:more} → {t:upd_check_now}. {t:upd_check_start} checks at every start.</p>
+by hand: {t:more} → {t:upd_check_now}. {t:upd_check_start} checks at every start. PreForm Server (for Send to Formlabs) is only updated to the version checked and approved for UniSlicer: when this computer has an older one, UniSlicer offers the update (once a day), or by hand: {t:more} → {t:pfs_menu}. If it fails, the current one stays.</p>
 <p>If the program once closed suddenly during preparation of a heavy plate, on the next start it switches by
 itself to a stable mode that runs the processing on fewer cores (less memory load). To restore full speed:
 {t:more} → {t:safe_mode_menu}. A new project ({t:new_project}) also restores full speed.</p>

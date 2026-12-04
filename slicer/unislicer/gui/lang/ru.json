@@ -1634,5 +1634,14 @@
  "The printer keeps network links: {}": "Принтер хранит сетевые подключения: {}",
  "UniSlicer clears them by itself (waits for the printer to connect and tells it to forget)": "UniSlicer очищает их сам (ждёт подключения принтера и велит забыть)",
  "The automatic clearing did not work - restart the printer while it is idle": "Автоочистка не удалась - перезапустите принтер в простое",
- "Click to bring back the All printers window": "Нажмите, чтобы вернуть окно «Все принтеры»"
+ "Click to bring back the All printers window": "Нажмите, чтобы вернуть окно «Все принтеры»",
+ "Update PreForm Server…": "Обновить PreForm Server…",
+ "PreForm Server": "PreForm Server",
+ "PreForm Server is not installed on this computer. UniSlicer's installer downloads it when it is missing.": "PreForm Server не установлен на этом компьютере. Установщик UniSlicer загружает его, если он отсутствует.",
+ "PreForm Server on this computer: {}. The version approved for UniSlicer: {}. No update needed.": "PreForm Server на этом компьютере: {}. Одобренная для UniSlicer версия: {}. Обновление не требуется.",
+ "A send is running now - the update will be offered after it.": "Сейчас идёт отправка - обновление будет предложено после неё.",
+ "This computer has PreForm Server {}. Version {} was checked and approved for UniSlicer.\n\nUpdate now? (about 160 MB. PreForm Server closes for a few minutes; if anything fails, the current one stays)": "На этом компьютере PreForm Server {}. Версия {} проверена и одобрена для UniSlicer.\n\nОбновить сейчас? (около 160 МБ. PreForm Server закроется на несколько минут; при сбое текущая версия останется)",
+ "Updating PreForm Server to {}…": "Обновление PreForm Server до {}…",
+ "PreForm Server was updated to {}.": "PreForm Server обновлён до {}.",
+ "The PreForm Server update did not work - the current one stays and works. ({})": "Обновить PreForm Server не удалось - текущая версия остаётся и работает. ({})"
 }
