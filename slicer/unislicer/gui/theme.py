@@ -20,7 +20,7 @@ THEMES = {
         ACCENT_DISABLED="#2c3d5e", ACCENT_DISABLED_TEXT="#8ea3c8", ON_ACCENT="#ffffff",
         SUCCESS="#2ecc8f", WARNING="#f5b544", DANGER="#ff5d6c", OVERLAY=(27, 31, 39),
         VIEW_BG_TOP=(0.125, 0.140, 0.172), VIEW_BG_BOTTOM=(0.070, 0.078, 0.098),
-        MODEL_COLOR=(0.36, 0.60, 1.00), MODEL_SELECTED=(1.00, 0.66, 0.32), MODEL_OUTSIDE=(1.00, 0.42, 0.45),
+        MODEL_COLOR=(0.36, 0.60, 1.00), CONTACT_COLOR=(1.0, 0.42, 0.78), MODEL_SELECTED=(1.00, 0.66, 0.32), MODEL_OUTSIDE=(1.00, 0.42, 0.45),
         SUPPORT_COLOR=(0.66, 0.70, 0.78), BED_COLOR=(0.105, 0.118, 0.145), GRID_COLOR=(0.30, 0.34, 0.42),
         LOGO_GRADIENT=("#6aa8ff", "#7b5cff"), DARK=True),
     "light": dict(
@@ -30,7 +30,7 @@ THEMES = {
         ACCENT_DISABLED="#b8c9ee", ACCENT_DISABLED_TEXT="#f2f5fc", ON_ACCENT="#ffffff",
         SUCCESS="#13a874", WARNING="#c98a12", DANGER="#e0404f", OVERLAY=(255, 255, 255),
         VIEW_BG_TOP=(0.93, 0.95, 0.98), VIEW_BG_BOTTOM=(0.80, 0.84, 0.90),
-        MODEL_COLOR=(0.25, 0.50, 0.95), MODEL_SELECTED=(0.98, 0.55, 0.15), MODEL_OUTSIDE=(0.92, 0.25, 0.30),
+        MODEL_COLOR=(0.25, 0.50, 0.95), CONTACT_COLOR=(0.9, 0.3, 0.65), MODEL_SELECTED=(0.98, 0.55, 0.15), MODEL_OUTSIDE=(0.92, 0.25, 0.30),
         SUPPORT_COLOR=(0.55, 0.60, 0.68), BED_COLOR=(0.86, 0.89, 0.93), GRID_COLOR=(0.68, 0.73, 0.81),
         LOGO_GRADIENT=("#4a83f3", "#6a4cf0"), DARK=False),
     # Prodentix: the brand's magenta and black on white, sampled from the Prodentix logo
@@ -41,7 +41,7 @@ THEMES = {
         ACCENT_DISABLED="#f6b9db", ACCENT_DISABLED_TEXT="#ffffff", ON_ACCENT="#ffffff",
         SUCCESS="#1a9c6b", WARNING="#c48a16", DANGER="#d0303f", OVERLAY=(255, 255, 255),
         VIEW_BG_TOP=(0.985, 0.985, 0.99), VIEW_BG_BOTTOM=(0.86, 0.86, 0.89),
-        MODEL_COLOR=(0.80, 0.80, 0.83), MODEL_SELECTED=(0.92, 0.10, 0.57), MODEL_OUTSIDE=(0.95, 0.55, 0.20),
+        MODEL_COLOR=(0.80, 0.80, 0.83), CONTACT_COLOR=(0.15, 0.72, 0.8), MODEL_SELECTED=(0.92, 0.10, 0.57), MODEL_OUTSIDE=(0.95, 0.55, 0.20),
         SUPPORT_COLOR=(0.55, 0.56, 0.62), BED_COLOR=(0.90, 0.90, 0.93), GRID_COLOR=(0.66, 0.66, 0.72),
         LOGO_GRADIENT=("#eb1a91", "#0b0b0c"), DARK=False, BRAND="Prodentix", BRAND_IMAGE="prodentix"),
     # Neon: an animated film's dusk - deep violet night, neon cyan light, a magenta creature, lime hills
@@ -52,7 +52,7 @@ THEMES = {
         ACCENT_DISABLED="#4b2f74", ACCENT_DISABLED_TEXT="#c2a6e6", ON_ACCENT="#ffffff",
         SUCCESS="#8ef26b", WARNING="#ffc861", DANGER="#ff5a7a", OVERLAY=(23, 19, 67),
         VIEW_BG_TOP=(0.24, 0.15, 0.48), VIEW_BG_BOTTOM=(0.035, 0.045, 0.17),
-        MODEL_COLOR=(0.30, 0.86, 1.00), MODEL_SELECTED=(1.00, 0.30, 0.74), MODEL_OUTSIDE=(1.00, 0.62, 0.25),
+        MODEL_COLOR=(0.30, 0.86, 1.00), CONTACT_COLOR=(1.0, 0.9, 0.25), MODEL_SELECTED=(1.00, 0.30, 0.74), MODEL_OUTSIDE=(1.00, 0.62, 0.25),
         SUPPORT_COLOR=(0.62, 0.55, 0.95), BED_COLOR=(0.09, 0.08, 0.27), GRID_COLOR=(0.22, 0.62, 0.95),
         LOGO_GRADIENT=("#36d6ff", "#ff3fb4"), DARK=True,
         GLOW="#36d6ff", HILL="#8ef26b",
@@ -91,7 +91,7 @@ QScrollBar::handle {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0
         ACCENT_DISABLED="#1c3a48", ACCENT_DISABLED_TEXT="#7fb3c8", ON_ACCENT="#04121b",
         SUCCESS="#36f0d0", WARNING="#ffcf5a", DANGER="#ff5d72", OVERLAY=(10, 20, 38),
         VIEW_BG_TOP=(0.040, 0.078, 0.150), VIEW_BG_BOTTOM=(0.014, 0.030, 0.060),
-        MODEL_COLOR=(0.35, 0.78, 1.00), MODEL_SELECTED=(0.21, 0.94, 0.82), MODEL_OUTSIDE=(1.00, 0.36, 0.45),
+        MODEL_COLOR=(0.35, 0.78, 1.00), CONTACT_COLOR=(1.0, 0.72, 0.2), MODEL_SELECTED=(0.21, 0.94, 0.82), MODEL_OUTSIDE=(1.00, 0.36, 0.45),
         SUPPORT_COLOR=(0.29, 0.84, 0.91), BED_COLOR=(0.030, 0.090, 0.160), GRID_COLOR=(0.17, 0.55, 0.72),
         LOGO_GRADIENT=("#2bd6ff", "#36f0d0"), DARK=True, GLOW="#2bd6ff",
         LIGHT={"uKey": (0.55, 0.74, 0.84), "uFill": (0.12, 0.34, 0.50), "uRim": (0.20, 0.85, 0.95),
@@ -124,7 +124,7 @@ QScrollBar::handle {{ background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0
         ACCENT_DISABLED="#3c4278", ACCENT_DISABLED_TEXT="#cfd6ff", ON_ACCENT="#15183a",
         SUCCESS="#5fe0a8", WARNING="#ffcf7a", DANGER="#ff7a95", OVERLAY=(38, 42, 90),
         VIEW_BG_TOP=(0.160, 0.140, 0.340), VIEW_BG_BOTTOM=(0.090, 0.090, 0.240),
-        MODEL_COLOR=(0.68, 0.73, 1.00), MODEL_SELECTED=(1.00, 0.78, 0.45), MODEL_OUTSIDE=(1.00, 0.48, 0.58),
+        MODEL_COLOR=(0.68, 0.73, 1.00), CONTACT_COLOR=(1.0, 0.55, 0.8), MODEL_SELECTED=(1.00, 0.78, 0.45), MODEL_OUTSIDE=(1.00, 0.48, 0.58),
         SUPPORT_COLOR=(0.80, 0.84, 1.00), BED_COLOR=(0.120, 0.120, 0.300), GRID_COLOR=(0.50, 0.52, 0.78),
         LOGO_GRADIENT=("#8ea8ff", "#c4a9ff"), DARK=True, GLOW="#a9bdff",
         LIGHT={"uKey": (0.70, 0.72, 0.84), "uFill": (0.26, 0.28, 0.44), "uRim": (0.52, 0.58, 0.95),
@@ -156,7 +156,7 @@ QScrollBar::handle {{ background: rgba(255,255,255,0.22); border-radius: 5px; }}
         ACCENT_DISABLED="#4a2152", ACCENT_DISABLED_TEXT="#c79ad4", ON_ACCENT="#0a0510",
         SUCCESS="#49f0b0", WARNING="#ffc861", DANGER="#ff5a7a", OVERLAY=(18, 10, 30),
         VIEW_BG_TOP=(0.120, 0.040, 0.170), VIEW_BG_BOTTOM=(0.030, 0.015, 0.050),
-        MODEL_COLOR=(1.00, 0.33, 0.85), MODEL_SELECTED=(0.13, 0.89, 1.00), MODEL_OUTSIDE=(1.00, 0.55, 0.25),
+        MODEL_COLOR=(1.00, 0.33, 0.85), CONTACT_COLOR=(1.0, 0.92, 0.2), MODEL_SELECTED=(0.13, 0.89, 1.00), MODEL_OUTSIDE=(1.00, 0.55, 0.25),
         SUPPORT_COLOR=(0.13, 0.89, 1.00), BED_COLOR=(0.060, 0.030, 0.120), GRID_COLOR=(0.60, 0.17, 0.68),
         LOGO_GRADIENT=("#ff2bd0", "#20e3ff"), DARK=True, GLOW="#20e3ff",
         LIGHT={"uKey": (0.80, 0.60, 0.75), "uFill": (0.10, 0.50, 0.60), "uRim": (1.00, 0.20, 0.82),
@@ -208,6 +208,9 @@ VIEW_BG_TOP: object = None
 VIEW_BG_BOTTOM: object = None
 MODEL_COLOR: object = None
 MODEL_SELECTED: object = None
+# seen from below, a model's faces lying flush on the plate: in each theme a colour of its own palette that is
+# neither the model's nor the selection's nor the off-plate purple
+CONTACT_COLOR: object = None
 MODEL_OUTSIDE: object = None
 SUPPORT_COLOR: object = None
 BED_COLOR: object = None

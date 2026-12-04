@@ -30,6 +30,7 @@ layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNormal;
 uniform mat4 uMVP; uniform mat4 uModel; uniform mat3 uNormalMat; out vec3 vNormal; out vec3 vPos;
 void main(){ vec4 w = uModel * vec4(aPos, 1.0); vNormal = uNormalMat * aNormal; vPos = w.xyz; gl_Position = uMVP * w; }"""
 MESH_FS = """#version 330 core
+#define CONTACT_MM 0.05
 in vec3 vNormal; in vec3 vPos; out vec4 frag;
 uniform vec3 uKey; uniform vec3 uFill; uniform vec3 uRim; uniform vec3 uAmbLo; uniform vec3 uAmbHi;   // the theme's light
 uniform vec3 uColor; uniform vec3 uEye; uniform float uOverhang; uniform int uShowOverhang; uniform float uClipZ; uniform float uAlpha;
@@ -41,6 +42,8 @@ uniform int uBound; uniform vec4 uPlate; uniform vec2 uBedC; uniform float uRadi
 uniform int uShape; uniform vec2 uSector; uniform float uMaxZ;
 // raft see-through from below: 1 = draw only what is above the raft, 2 = only the raft
 uniform int uRaftCut; uniform float uRaftTop;
+// seen from below the plate: the faces of a model that lie flat ON the plate take the theme's contact colour
+uniform int uShowContact; uniform vec3 uContact;
 bool outsidePlate(vec3 p){
   if (p.z > uMaxZ + 0.01) return true;
   if (uShape == 0) return p.x < uPlate.x - 0.01 || p.y < uPlate.y - 0.01 || p.x > uPlate.z + 0.01 || p.y > uPlate.w + 0.01;
@@ -60,6 +63,7 @@ void main(){
   vec3 v = normalize(uEye - vPos);
   vec3 base = uColor;
   if (uShowOverhang == 1 && n.z < -uOverhang && vPos.z > 0.05) base = mix(base, vec3(1.0, 0.30, 0.36), 0.85);
+  bool contact = uShowContact == 1 && !inside && vPos.z < CONTACT_MM && n.z < -0.85;
   if (inside) base = vec3(0.95, 0.55, 0.25);
   if (uBound == 1 && outsidePlate(vPos)) base = vec3(0.62, 0.28, 0.95);     // purple: off the plate
   vec3 l1 = normalize(vec3(0.45, -0.55, 0.75)); vec3 l2 = normalize(vec3(-0.6, 0.6, 0.35));
@@ -69,6 +73,8 @@ void main(){
   vec3 h = normalize(l1 + v); float spec = pow(max(dot(n, h), 0.0), 48.0) * 0.30;
   float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
   vec3 c = base * (amb + d) + vec3(spec) + rim * uRim;
+  // flush on the plate: the theme's contact colour, unlit (the underside gets little light: lit it read too dark)
+  if (contact) c = uContact * (0.80 + 0.20 * max(dot(n, v), 0.0));
   float a = uAlpha;
   if (uXray == 1) {
     // opaque toward the silhouette (grazing angle), see-through where we look straight at a face, so the
@@ -1070,6 +1076,9 @@ class Viewer(QOpenGLWidget):
 
                 def draw_body():
                     GL.glUniform1i(self._u(p, "uBound"), int(state == "partial" and not preview))
+                    # from below: where the model lies flush on the plate it shows the theme's contact colour
+                    GL.glUniform1i(self._u(p, "uShowContact"), int(below and not preview))
+                    GL.glUniform3f(self._u(p, "uContact"), *(theme.CONTACT_COLOR or (1.0, 0.42, 0.78)))
                     GL.glUniform3f(self._u(p, "uColor"), *color)
                     if xray:                           # transparent and it does not write depth
                         GL.glUniform1f(self._u(p, "uAlpha"), 0.32)
@@ -1092,6 +1101,7 @@ class Viewer(QOpenGLWidget):
                         GL.glUniform1f(self._u(p, "uAlpha"), 1.0)
                         GL.glUniform1i(self._u(p, "uXray"), 0)
                     GL.glUniform1i(self._u(p, "uBound"), 0)
+                    GL.glUniform1i(self._u(p, "uShowContact"), 0)
 
                 # x-ray: draw this part's supports + raft (opaque) first, then the see-through body over them,
                 # so the raft does not hide the model and the body's shape still reads. Otherwise body first.

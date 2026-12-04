@@ -14239,3 +14239,18 @@ def test_xl_controlled_test_fixed_port_disconnect_and_link_cleaner(tmp_path, mon
         assert network.maybe_clean_links(p, 1, now=network.AUTO_CLEAN["127.0.0.1"][0] + 301)
     finally:
         fake.close()
+
+
+def test_view_from_below_marks_where_a_model_sits_flush_on_the_plate():
+    """Seen from below, the faces of a model lying flat ON the plate (facing down, within 0.05 mm of it) take a
+    contact colour - so a model that sits flush shows its whole base coloured, a tilted one only an edge, a
+    raised one none. Each theme has its own colour, unlike its model, selection and off-plate colours."""
+    from unislicer.gui import theme, viewer
+    fs = viewer.MESH_FS
+    assert "uShowContact" in fs and "uContact" in fs and "#define CONTACT_MM 0.05" in fs
+    assert "vPos.z < CONTACT_MM && n.z < -0.85" in fs
+    off_plate = (0.62, 0.28, 0.95)
+    for name, t in theme.THEMES.items():
+        c = t["CONTACT_COLOR"]
+        for other in (t["MODEL_COLOR"], t["MODEL_SELECTED"], t["SUPPORT_COLOR"], off_plate):
+            assert sum(abs(a - b) for a, b in zip(c, other)) > 0.45, (name, c, other)
