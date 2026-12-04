@@ -1,0 +1,15 @@
+# UniSlicer Go on Netlify: the page (this folder) and two small functions that send the phone notifications.
+# The notifications need one secret, set in Netlify (Project configuration > Environment variables), never here:
+#   FIREBASE_SERVICE_ACCOUNT = the JSON key of the Firebase project's service account
+#   (Firebase console > Project settings > Service accounts > Generate new private key).
+[build]
+  publish = "."
+  functions = "netlify/functions"
+
+[functions]
+  node_bundler = "esbuild"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Cache-Control = "no-cache"

@@ -2192,7 +2192,7 @@ def test_3mf_with_parts_in_separate_model_files_loads_directly(tmp_path):
     assert np.allclose(meshes[0].bounds[0], [5, 5, 0])
 
 
-def test_remote_control_agent_links_reports_and_obeys(tmp_path, monkeypatch):
+def test_remote_control_agent_links_and_the_phone_page_is_view_only(tmp_path, monkeypatch):
     """Remote control through Firebase: the agent signs in, shows a link code, waits for the computer's
     'Allow', publishes printer status and carries out pause/resume/stop - against a local stand-in for
     Firebase Auth + Realtime Database (with its event stream) and for a Klipper printer."""
@@ -2378,7 +2378,6 @@ def test_remote_control_agent_links_reports_and_obeys(tmp_path, monkeypatch):
            "authURL": f"http://127.0.0.1:{fb_port}/v1", "tokenURL": f"http://127.0.0.1:{fb_port}/v1"}
     kp = network.NetPrinter("Lab K1", "moonraker", "127.0.0.1", k_port)
     folder = str(tmp_path)
-    monkeypatch.setattr(remote, "STATUS_EVERY", 0.2)
     monkeypatch.setattr(remote, "OWNER_CHECK_EVERY", 0.5)
 
     states, claims, done = [], [], []
@@ -2411,40 +2410,49 @@ def test_remote_control_agent_links_reports_and_obeys(tmp_path, monkeypatch):
         assert wait(lambda: agent.state == "linked"), states
         assert get(f"agents/{uid}/owner") == "owner1" and get(f"pairing/{code}") is None
         assert remote.load_state(folder)["owner_email"] == "lab@example.com"
-        assert wait(lambda: (get(f"agents/{uid}/printers") or {}).get(kp.id, {}).get("percent") == 42.0)
-        row = get(f"agents/{uid}/printers")[kp.id]
-        assert row["state"] == "printing" and row["file"] == "crown.gcode" and row["control"] is True
-        assert "api_key" not in json.dumps(get(f"agents/{uid}")) and get(f"agents/{uid}/info")["online"]
+        # VIEW ONLY (the lab's rule, 2026-12-04): the agent only links; it publishes nothing by itself and a
+        # command left in the database by an older page is never carried out
+        assert get(f"agents/{uid}/info")["view_only"] and not agent.running()
+        write(f"agents/{uid}/commands/c1", {"printer": kp.id, "action": "pause", "at": int(time.time() * 1000),
+                                             "by": "owner1"})
+        time.sleep(0.5)
+        assert calls == []
 
-        # commands from the page are carried out once and answered
-        now = int(time.time() * 1000)
-        write(f"agents/{uid}/commands/c1", {"printer": kp.id, "action": "pause", "at": now, "by": "owner1"})
-        assert wait(lambda: (get(f"agents/{uid}/results/{kp.id}") or {}).get("id") == "c1")
-        assert get(f"agents/{uid}/results/{kp.id}")["ok"] and calls == ["/printer/print/pause"]
-        assert get(f"agents/{uid}/commands") in (None, {})
-        assert wait(lambda: get(f"agents/{uid}/printers")[kp.id]["state"] == "paused")
-        write(f"agents/{uid}/commands/c2", {"printer": kp.id, "action": "resume", "at": now, "by": "owner1"})
-        assert wait(lambda: calls == ["/printer/print/pause", "/printer/print/resume"])
-        # c2's answer goes to the same per-printer result: wait for it, or it may land after (over) c3's
-        assert wait(lambda: (get(f"agents/{uid}/results/{kp.id}") or {}).get("id") == "c2")
-        # an old command (e.g. queued while the computer was off) is refused, an unknown printer too
-        write(f"agents/{uid}/commands/c3", {"printer": kp.id, "action": "stop", "at": now - 3_600_000, "by": "owner1"})
-        assert wait(lambda: (get(f"agents/{uid}/results/{kp.id}") or {}).get("id") == "c3")
-        assert not get(f"agents/{uid}/results/{kp.id}")["ok"] and "/printer/print/cancel" not in calls
-        write(f"agents/{uid}/commands/c4", {"printer": "nope", "action": "stop", "at": now, "by": "owner1"})
-        assert wait(lambda: (get(f"agents/{uid}/results/nope") or {}).get("id") == "c4")
-        assert not get(f"agents/{uid}/results/nope")["ok"]
-        assert wait(lambda: len(done) == 4)
+        # UniSlicer puts the dashboard's cards in the database with short calls (remote_status.Publisher)
+        from unislicer import fleet, remote_status
+        posted = []
+        pub = remote_status.Publisher(cfg, folder, "Lab PC", "https://go.example",
+                                      post=lambda url, body: posted.append((url, body)))
+        tracker = fleet.Tracker()
+        cards = fleet.collect([kp], tracker, None, formlabs_fn=lambda: [])
+        assert pub.publish(cards) == []                      # the first look rings nothing
+        row = get(f"agents/{uid}/printers")[remote_status.safe_key(kp.id)]
+        assert row["state"] == "printing" and row["file"] == "crown.gcode" and row["percent"] == 42.0
+        assert row["where"] == ".1" and "api_key" not in json.dumps(get(f"agents/{uid}"))
+        assert get(f"agents/{uid}/info")["online"] and not posted
+        printer_state["state"] = "complete"                  # the print ends: one "finished" notification
+        evs = pub.publish(fleet.collect([kp], tracker, None, formlabs_fn=lambda: []))
+        assert [e["type"] for e in evs] == ["done"] and evs[0]["printer"] == "Lab K1"
+        assert posted and posted[0][0] == "https://go.example/.netlify/functions/notify"
+        assert posted[0][1]["idToken"].startswith("tok-") and posted[0][1]["events"] == evs
+        assert get(f"agents/{uid}/printers")[remote_status.safe_key(kp.id)]["kind"] == "done"
+        assert calls == []                                   # the printer was never told anything
+        pub.goodbye()
+        assert get(f"agents/{uid}/info")["closed"] is True
 
         # restarting keeps the device account and the link (no new code)
         agent.stop(2.0)
         agent2 = remote.Agent(cfg, folder, printers=lambda: [kp])
         agent2.start()
         assert wait(lambda: agent2.state == "linked") and agent2.fb.uid == uid
-        # the owner removes the computer on the page: the agent notices and shows a new code
+        # the owner removes the computer on the page: UniSlicer stops publishing and forgets the owner
         write(f"agents/{uid}/owner", None)
-        assert wait(lambda: agent2.state == "pairing")
+        pub.last_owner_check = 0.0
+        with pytest.raises(remote.RemoteError, match="not_linked"):
+            pub.publish(cards)
         assert not remote.load_state(folder).get("owner")
+        agent2.start()
+        assert wait(lambda: agent2.state == "pairing")
         agent2.unlink()
         assert get(f"agents/{uid}") is None and not remote.load_state(folder).get("refresh_token")
     finally:
@@ -14335,3 +14343,49 @@ def test_preform_server_update_is_offered_once_a_day_and_only_when_older(tmp_pat
     env = dict(os.environ, HOME=_home, USERPROFILE=_home)
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def test_unislicer_go_notifications_follow_the_dashboard_cards():
+    """UniSlicer Go (the phone page, 2026-12-04): which changes ring the phone - finished, needs someone, ends in
+    10 minutes, started - never on the first look, never twice for the same thing."""
+    from unislicer import fleet, remote_status
+
+    def card(kind, **kw):
+        return fleet.Card(key="192.168.10.68", name="XL .68", vendor="Phrozen", where="192.168.10.68",
+                          printer_id="phrozen_sonic_xl_4k_plus", kind=kind, **kw)
+
+    rows = lambda *cs: remote_status.rows(list(cs), now=1000.0)
+    soon = set()
+    a = rows(card(fleet.PRINTING_K, file="m.prz", percent=50.0, remaining_s=3600))
+    k = next(iter(a))
+    assert "." not in k and a[k]["where"] == ".68" and a[k]["ends_at"] == (1000 + 3600) * 1000
+    assert remote_status.events({}, a, soon) == []                    # first look: nothing
+    b = rows(card(fleet.PRINTING_K, file="m.prz", percent=90.0, remaining_s=500))
+    ev = remote_status.events(a, b, soon)
+    assert [e["type"] for e in ev] == ["soon"] and ev[0]["minutes"] == 8
+    assert remote_status.events(b, b, soon) == []                     # not twice
+    c = rows(card(fleet.DONE, file="m.prz", state="complete"))
+    assert [e["type"] for e in remote_status.events(b, c, soon)] == ["done"]
+    # a printer that goes straight back to "ready" at the end also counts as finished
+    d = rows(card(fleet.IDLE_K, state="idle"))
+    near_end = rows(card(fleet.PRINTING_K, file="m.prz", percent=98.0, remaining_s=60))
+    assert [e["type"] for e in remote_status.events(near_end, d, soon)] == ["done"]
+    assert remote_status.events(a, d, soon) == []                     # stopped halfway is not "finished"
+    e = rows(card(fleet.PAUSED_K, file="m.prz", state="paused"))
+    assert [x["type"] for x in remote_status.events(b, e, soon)] == ["attention"]
+    f = rows(card(fleet.PRINTING_K, file="n.prz", percent=1.0, remaining_s=7200))
+    assert [x["type"] for x in remote_status.events(d, f, soon)] == ["started"]
+    # what the phone gets: no address but the last number, no passwords; the "PreForm Server starting" note is
+    # not a printer
+    info = fleet.formlabs_note_card("starting")
+    assert remote_status.rows([info]) == {}
+    title, body = remote_status.describe({"type": "done", "printer": "XL .68", "file": "m.prz"})
+    assert "XL .68" in title and body == "m.prz"
+    # the page has no command buttons left, and its notifications go through the site's function
+    root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "remote_web")
+    page = open(os.path.join(root, "index.html"), encoding="utf-8").read()
+    assert "/commands" not in page and "pause" not in page.lower().replace("paused", "")
+    assert "/.netlify/functions/notify" in page and os.path.exists(os.path.join(root, "netlify", "functions",
+                                                                                 "watchdog.mjs"))
+    for model in ("phrozen_sonic_xl_4k_plus", "asiga_max2_62", "formlabs_form4b"):
+        assert os.path.exists(os.path.join(root, "printers", model + ".png")) and model in page

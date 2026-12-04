@@ -1,0 +1,202 @@
+"""UniSlicer Go: the lab's printers on the owner's phone, from anywhere - VIEW ONLY - with notifications.
+
+What the phone shows is what the "All printers" dashboard already knows (fleet.Card): nothing here asks a printer
+anything (the lab's Phrozen XL froze on 2026-12-03 after being asked too often), and nothing can be sent back to a
+printer - the page has no buttons and this side carries out no command.
+
+How it travels (no port opened on the router, no connection held open):
+* every PUBLISH_EVERY seconds UniSlicer makes one short HTTPS call to the lab's Firebase database with the cards
+  (only when they changed) and a heartbeat (``info/seen``), signed in as this computer's device account
+  (the one linked to the owner's Google account in More > Remote control);
+* when a printer finishes / stops / needs someone / is about to finish, ``events`` makes a notification and
+  ``Publisher`` hands it to the site's ``notify`` function (Netlify), which checks this computer's sign-in,
+  finds its owner's phones and sends the push (Firebase Cloud Messaging). The owner chooses on the page which
+  kinds arrive and the quiet hours;
+* "the lab computer disconnected" is noticed by the site itself (a scheduled function) when the heartbeat stops
+  without UniSlicer saying goodbye.
+
+Standard library only; the tests feed it made-up cards and a stand-in database."""
+from __future__ import annotations
+
+import json
+import re
+import time
+
+from . import fleet, remote
+
+PUBLISH_EVERY = 30.0               # seconds between looks at the cards (a call is made only when they changed)
+HEARTBEAT_EVERY = 60.0             # "UniSlicer is running": the site warns when this stops for 5+ minutes
+SOON_S = 600                       # "ends in 10 minutes"
+OWNER_CHECK_EVERY = 300.0
+NOTIFY_PATH = "/.netlify/functions/notify"
+EVENT_TYPES = ("done", "attention", "soon", "started")
+
+_KEY_BAD = re.compile(r"[.$#\[\]/\s]+")
+
+
+def safe_key(key: str) -> str:
+    """A card key as a database key (no . $ # [ ] / allowed there)."""
+    k = _KEY_BAD.sub("_", str(key or "")).strip("_")
+    return k[:120] or "printer"
+
+
+def card_row(c: fleet.Card, now: float | None = None) -> dict:
+    """What the phone needs for one card - names, state and progress only (no address of anything but the
+    printer's last digits, no password, no API key)."""
+    now = time.time() if now is None else now
+    where = c.where or ""
+    if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", where):
+        where = "." + where.rsplit(".", 1)[1]                # the lab knows its printers by the last number
+    row = {"name": c.name, "vendor": c.vendor, "where": where, "model": c.printer_id or "",
+           "kind": c.kind, "state": c.state, "file": c.file, "layer": c.layer, "layers": c.layers,
+           "percent": None if c.percent is None else round(float(c.percent), 1),
+           "remaining_s": None if c.remaining_s is None else int(c.remaining_s),
+           "ends_at": None if c.remaining_s is None else int((now + c.remaining_s) * 1000),
+           "resin": c.resin, "error": (c.error or "")[:160], "queue": c.queue or None}
+    return {k: v for k, v in row.items() if v not in (None, "")}
+
+
+def rows(cards, now: float | None = None) -> dict:
+    out = {}
+    for c in cards or []:
+        if c.kind == fleet.INFO:                       # "PreForm Server is starting": not a printer
+            continue
+        k = safe_key(c.key)
+        while k in out:
+            k += "_"
+        out[k] = card_row(c, now)
+    return out
+
+
+def _printing(r: dict | None) -> bool:
+    return bool(r) and r.get("kind") == fleet.PRINTING_K
+
+
+def events(prev: dict, cur: dict, soon_sent: set) -> list[dict]:
+    """The notifications that the change from ``prev`` to ``cur`` (both from ``rows``) calls for. Nothing on the
+    first look (prev empty): starting UniSlicer must not ring the phone for every printer."""
+    out = []
+    if not prev:
+        for k, r in cur.items():                       # already near the end when UniSlicer starts: no "soon"
+            if _printing(r) and 0 < r.get("remaining_s", SOON_S + 1) <= SOON_S:
+                soon_sent.add((k, r.get("file", "")))
+        return out
+    for k, r in cur.items():
+        p = prev.get(k)
+        if p is None:
+            continue
+        name, file = r.get("name", ""), r.get("file") or p.get("file", "")
+        kind, was = r.get("kind"), p.get("kind")
+        ev = None
+        if kind == fleet.DONE and was != fleet.DONE:
+            ev = "done"
+        elif kind == fleet.IDLE_K and _printing(p) and (
+                (p.get("percent") or 0) >= 95 or 0 <= p.get("remaining_s", 10 ** 9) <= 180):
+            ev = "done"                               # some printers go straight back to "ready" at the end
+        elif kind in (fleet.ATTENTION, fleet.PAUSED_K) and was in (fleet.PRINTING_K, fleet.IDLE_K, fleet.QUEUE_K,
+                                                                   fleet.DONE):
+            ev = "attention"
+        elif kind == fleet.PRINTING_K and was in (fleet.IDLE_K, fleet.QUEUE_K, fleet.DONE, fleet.OFF):
+            ev = "started"
+        if ev:
+            out.append({"type": ev, "printer": name, "file": file, "state": r.get("state", ""),
+                        "error": r.get("error", ""), "key": k})
+        if _printing(r) and 0 < r.get("remaining_s", SOON_S + 1) <= SOON_S and (k, r.get("file", "")) not in soon_sent:
+            soon_sent.add((k, r.get("file", "")))
+            if ev != "started":
+                out.append({"type": "soon", "printer": name, "file": r.get("file", ""), "key": k,
+                            "minutes": max(1, round(r["remaining_s"] / 60))})
+    return out
+
+
+class Publisher:
+    """Puts the dashboard's cards in the cloud for the phone; one short call at a time, never held open.
+    Raises remote.RemoteError("not_linked") when this computer is not linked to a Google account."""
+
+    def __init__(self, cfg: dict | None, folder: str | None = None, name: str = "", page_url: str = "",
+                 post=None):
+        self.cfg, self.folder, self.name = cfg, folder, name
+        self.page_url = (page_url or (cfg or {}).get("pageURL", "")).rstrip("/")
+        self.post = post or self._post
+        self.fb: remote.Firebase | None = None
+        self.last: dict = {}
+        self.soon_sent: set = set()
+        self.last_beat = 0.0
+        self.last_owner_check = 0.0
+        self.sent: list[dict] = []                     # the notifications handed to the site (last ones)
+        self.error = ""
+
+    def _firebase(self) -> remote.Firebase:
+        st = remote.load_state(self.folder)
+        if self.cfg is None or not st.get("owner") or not st.get("refresh_token"):
+            raise remote.RemoteError("not_linked")
+        if self.fb is None or self.fb.refresh_token != st.get("refresh_token"):
+            self.fb = remote.Firebase(self.cfg, st["refresh_token"])
+            self.fb.sign_in()
+            if self.fb.refresh_token != st["refresh_token"] or st.get("uid") != self.fb.uid:
+                st["refresh_token"], st["uid"] = self.fb.refresh_token, self.fb.uid
+                remote.save_state(st, self.folder)
+        return self.fb
+
+    def _post(self, url: str, body: dict):
+        return remote._request(url, "POST", body, timeout=20.0)
+
+    def publish(self, cards, now: float | None = None) -> list[dict]:
+        """Send what changed; returns the notifications asked for."""
+        now = time.time() if now is None else now
+        fb = self._firebase()
+        if now - self.last_owner_check > OWNER_CHECK_EVERY:
+            self.last_owner_check = now
+            if fb.get(f"agents/{fb.uid}/owner") != remote.load_state(self.folder).get("owner"):
+                st = remote.load_state(self.folder)
+                for k in ("owner", "owner_email"):
+                    st.pop(k, None)
+                remote.save_state(st, self.folder)
+                self.last = {}
+                raise remote.RemoteError("not_linked")
+        cur = rows(cards, now)
+        evs = events(self.last, cur, self.soon_sent)
+        if cur != self.last:
+            fb.put(f"agents/{fb.uid}/printers", cur or None)
+        if cur != self.last or now - self.last_beat >= HEARTBEAT_EVERY:
+            fb.patch(f"agents/{fb.uid}/info", {"name": self.name, "online": True, "closed": False,
+                                               "seen": remote.SERVER_TIME, "app": "UniSlicer", "view_only": True,
+                                               "offline_sent": None})
+            self.last_beat = now
+        self.last = cur
+        if evs and self.page_url:
+            try:
+                self.post(self.page_url + NOTIFY_PATH, {"idToken": fb.token(), "events": evs})
+                self.sent = (self.sent + evs)[-50:]
+                self.error = ""
+            except remote.RemoteError as e:            # the phone page still shows it; never stops publishing
+                self.error = str(e)
+        return evs
+
+    def goodbye(self) -> None:
+        """UniSlicer closes normally: the page says "closed" instead of warning that the computer vanished."""
+        fb = self.fb
+        if fb is None:
+            return
+        try:
+            fb.patch(f"agents/{fb.uid}/info", {"online": False, "closed": True, "seen": remote.SERVER_TIME})
+        except remote.RemoteError:
+            pass
+
+
+def describe(ev: dict, lang: str = "he") -> tuple[str, str]:
+    """A notification's title and text (the site writes the same; kept here for the tests and the log)."""
+    he = lang == "he"
+    p, f = ev.get("printer", ""), ev.get("file", "")
+    t = ev.get("type")
+    if t == "done":
+        return (f"✓ {p} סיימה" if he else f"✓ {p} finished"), f
+    if t == "attention":
+        return (f"⚠ {p} נעצרה – צריכה מישהו" if he else f"⚠ {p} stopped - needs someone"), \
+            " · ".join(x for x in (f, ev.get("error") or ev.get("state", "")) if x)
+    if t == "soon":
+        m = ev.get("minutes", 10)
+        return (f"⏱ {p} מסיימת בעוד {m} דק'" if he else f"⏱ {p} ends in {m} min"), f
+    if t == "started":
+        return (f"▶ {p} התחילה להדפיס" if he else f"▶ {p} started printing"), f
+    return p, json.dumps(ev, ensure_ascii=False)[:120]

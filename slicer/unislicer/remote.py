@@ -8,8 +8,8 @@ How it works (no ports are opened on the router):
 - Linking: the agent shows an 8-character code; the owner types it on the page; UniSlicer asks on its own
   screen whether that Google account may control this computer's printers. Only after "Allow" is the account
   the owner of the agent.
-- The agent publishes the status of the network printers (state, file, progress) every few seconds and
-  carries out the owner's commands (pause / resume / stop) through ``unislicer.network``.
+- Once linked, UniSlicer puts the "All printers" dashboard's cards in the database with short calls
+  (``unislicer.remote_status``) and the page shows them - VIEW ONLY: no command from the page is carried out.
 
 Security: the database rules (``remote_web/database.rules.json``) let only the agent write its own data and
 only its owner read it or send commands; printer passwords and API keys never leave this computer.
@@ -36,9 +36,7 @@ STATE_FILE = "remote.json"
 BUILTIN_CONFIG = os.path.join(os.path.dirname(__file__), "remote_config.json")
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"        # no 0/O, 1/I
 CODE_LIFETIME = 15 * 60
-STATUS_EVERY = 5.0
 OWNER_CHECK_EVERY = 30.0
-COMMAND_MAX_AGE = 5 * 60 * 1000                           # ms: older commands are not carried out
 AUTH_URL = "https://identitytoolkit.googleapis.com/v1"
 TOKEN_URL = "https://securetoken.googleapis.com/v1"
 
@@ -295,10 +293,6 @@ class Agent:
         self._claim: dict | None = None
         self._claim_answer = threading.Event()
         self._claim_ok = False
-        self._last_status: dict = {}
-        self._session = threading.Event()
-        self._done: set[str] = set()
-        self._done_lock = threading.Lock()
 
     # ---- lifecycle
     @property
@@ -318,7 +312,6 @@ class Agent:
 
     def stop(self, wait: float = 3.0):
         self.stop_event.set()
-        self._session.set()
         self._claim_answer.set()
         fb = self.fb
         if fb is not None and fb.uid and self.st.get("owner"):
@@ -461,18 +454,18 @@ class Agent:
         return False
 
     def _linked(self):
-        """Publish status and carry out commands until stopped or the owner removes this computer."""
+        """Linked: say so and stop. The printers' state is put in the cloud by UniSlicer's own short calls
+        (remote_status.Publisher, from the "All printers" dashboard) - nothing here stays connected, and the
+        phone page is VIEW ONLY: no command from it is ever carried out (the lab's rule, 2026-12-04)."""
         fb = self.fb
         fb.patch(f"agents/{fb.uid}/info", {"name": self.name, "online": True, "seen": SERVER_TIME,
-                                           "app": "UniSlicer"})
+                                           "app": "UniSlicer", "view_only": True})
+        try:
+            fb.delete(f"agents/{fb.uid}/commands")       # whatever an older page left there is dropped unread
+        except RemoteError:
+            pass
         self._set("linked", self.owner_email)
-        self._session = threading.Event()
-        status = threading.Thread(target=self._status_loop, args=(self._session,), name="remote-status",
-                                  daemon=True)
-        status.start()
-        self.threads.append(status)
-        fb.stream(f"agents/{fb.uid}/commands", self._on_commands, self._session)
-        status.join(5.0)
+        self.stop_event.set()
 
     # ---- shared learning
     def sync_learning(self, snapshot_text: str) -> list[dict]:
@@ -497,99 +490,6 @@ class Agent:
                 out.append(data)
         out.sort(key=lambda d: -float(d["_from"].get("at") or 0))
         return out
-
-    # ---- printers
-    def publish_status(self):
-        fb = self.fb
-        out = {}
-        for p in self.printers():
-            row = {"name": p.name, "kind": p.kind, "control": network.can_control(p.kind)}
-            try:
-                s = network.printer_status(p)
-                row.update({"state": str(s.get("state") or ""), "file": str(s.get("file") or ""),
-                            "percent": s.get("percent"), "layer": s.get("layer"), "layers": s.get("layers"),
-                            "online": True})
-            except Exception as e:
-                row.update({"state": "offline", "online": False, "error": str(e)[:160]})
-            out[p.id] = {k: v for k, v in row.items() if v is not None}
-        if out != self._last_status:
-            fb.put(f"agents/{fb.uid}/printers", out or None)
-            self._last_status = out
-        fb.patch(f"agents/{fb.uid}/info", {"online": True, "seen": SERVER_TIME})
-
-    def _status_loop(self, session: threading.Event):
-        checked = 0.0
-        while not self.stop_event.is_set() and not session.is_set():
-            try:
-                self.publish_status()
-                if time.time() - checked > OWNER_CHECK_EVERY:      # removed from the control page?
-                    checked = time.time()
-                    if not self._still_owned():
-                        self._set("unlinked", "")
-                        break
-            except RemoteError:
-                pass
-            except Exception:
-                pass
-            self.stop_event.wait(STATUS_EVERY)
-        session.set()
-
-    def _on_commands(self, _ev, msg):
-        data, path = msg.get("data"), msg.get("path", "/")
-        if data is None:
-            return
-        cmds = data if path == "/" else {path.strip("/").split("/")[0]: data}
-        if not isinstance(cmds, dict):
-            return
-        for cid, cmd in cmds.items():
-            if isinstance(cmd, dict):
-                threading.Thread(target=self.run_command, args=(cid, cmd), daemon=True).start()
-
-    def run_command(self, cid: str, cmd: dict):
-        with self._done_lock:                          # a reconnecting stream repeats pending commands
-            if cid in self._done:
-                return
-            self._done.add(cid)
-        fb = self.fb
-        try:
-            fb.delete(f"agents/{fb.uid}/commands/{cid}")
-        except RemoteError:
-            return
-        action, pid = cmd.get("action"), cmd.get("printer")
-        if not isinstance(pid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", pid):
-            pid = ""
-        ok, msg = False, ""
-        at = cmd.get("at")
-        try:
-            if isinstance(at, (int, float)) and abs(time.time() * 1000 - at) > COMMAND_MAX_AGE:
-                raise network.NetworkError("expired: the command is more than 5 minutes old")
-            if action == "refresh":
-                self._last_status = {}
-                self.publish_status()
-            else:
-                p = next((q for q in self.printers() if q.id == pid), None)
-                if p is None:
-                    raise network.NetworkError("printer not found on this computer")
-                network.control(p, action)
-                self._last_status = {}
-            ok = True
-        except Exception as e:
-            msg = str(e)[:200]
-        try:
-            fb.put(f"agents/{fb.uid}/results/{pid or 'agent'}", {"id": cid, "ok": ok, "message": msg, "action": action or "",
-                                                       "printer": pid or "", "at": SERVER_TIME})
-        except RemoteError:
-            pass
-        try:
-            self.on_command(cmd, ok, msg)
-        except Exception:
-            pass
-        if ok and action != "refresh":
-            time.sleep(1.0)
-            try:
-                self.publish_status()
-            except Exception:
-                pass
 
 
 def explain(err: str, lang: str = "he") -> str:

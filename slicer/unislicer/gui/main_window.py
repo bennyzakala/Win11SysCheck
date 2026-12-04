@@ -1385,6 +1385,15 @@ class MainWindow(QMainWindow):
         self._learn_sync_timer.timeout.connect(lambda: self.sync_learning(manual=False))
         self._learn_sync_task = None
         self._later(0, self._init_learning_share)      # the assistant panel is built later
+        # UniSlicer Go: the printers on the owner's phone (view only), one short call every 30 s while linked
+        self._go_timer = QTimer(self)
+        self._go_timer.setInterval(int(1000 * 30))
+        self._go_timer.timeout.connect(self.publish_go)
+        self._go_task = None
+        self._go_pub = None
+        self._go_tracker = None
+        if not os.environ.get("UNISLICER_SMOKE_TEST"):
+            self._later(15000, self._go_timer.start)
         self._autosave_timer = QTimer(self)
         self._autosave_timer.setInterval(120000)          # autosave every 2 minutes while there are models
         self._autosave_timer.timeout.connect(lambda: self._after_job(None, self._autosave))
@@ -8672,6 +8681,61 @@ class MainWindow(QMainWindow):
             self._bg_export(work, done, tr("exporting"))
             res = result
 
+    # ================================================================ UniSlicer Go (phone, view only)
+    def fleet_formlabs(self):
+        """The one link to the Formlabs printers (PreForm Server), shared by the dashboard and the phone."""
+        w = getattr(self, "_fleet_formlabs_w", None)
+        if w is None:
+            from .. import fleet
+            w = fleet.FormlabsWatcher(str(self.store.value("formlabs_exe", "") or ""))
+            self._fleet_formlabs_w = w
+        return w
+
+    def publish_go(self):
+        """Put the printers' cards in the cloud for the phone page. Takes them from the "All printers" window
+        while it runs (it already looks every 10 s); otherwise looks itself, the same way (an XL is asked at
+        most once a minute whoever asks). Only while this computer is linked to a Google account."""
+        from .. import fleet, network, print_queue, remote, remote_status
+        if self._go_task is not None and self._go_task.isRunning():
+            return
+        cfg, st = self.remote.config(), self.remote.state()
+        if cfg is None or not st.get("owner") or not st.get("refresh_token"):
+            return
+        if self._go_pub is None or self._go_pub.cfg != cfg:
+            import socket
+            self._go_pub = remote_status.Publisher(cfg, self.remote.folder,
+                                                   st.get("name") or socket.gethostname() or "UniSlicer",
+                                                   self.remote.page_url())
+        pub = self._go_pub
+        dlg = getattr(self, "_fleet_dialog", None)
+        cards = None
+        try:
+            if dlg is not None and dlg.timer.isActive() and time.time() - getattr(dlg, "cards_at", 0) < 60:
+                cards = list(dlg.cards)
+        except RuntimeError:                         # the window was deleted
+            cards = None
+        if cards is None:
+            if self._go_tracker is None:
+                self._go_tracker = fleet.Tracker()
+            tracker, watcher = self._go_tracker, self.fleet_formlabs()
+
+            def collect():
+                out = fleet.collect(network.load_printers(), tracker, print_queue.Queue.shared(),
+                                    formlabs_fn=watcher.poll)
+                return out
+        else:
+            def collect():
+                return cards
+
+        def work(progress, cancelled):
+            try:
+                return pub.publish(collect())
+            except remote.RemoteError as e:          # offline, not linked: tried again in 30 s
+                return remote.RemoteError(str(e))
+
+        self._go_task = Task(work, self)
+        self._go_task.start()
+
     # ================================================================ remote control
     def remote_control(self):
         from .remote_dialog import RemoteDialog
@@ -8903,6 +8967,14 @@ class MainWindow(QMainWindow):
                   getattr(self, "_joints_task", None), getattr(self, "_thin_task", None)):
             if t is not None and t.isRunning():
                 t.wait(5000)
+        go_task, go_pub = getattr(self, "_go_task", None), getattr(self, "_go_pub", None)
+        if go_task is not None and go_task.isRunning():
+            go_task.wait(3000)
+        if go_pub is not None:                       # the page says "UniSlicer closed", not "disconnected"
+            import threading
+            bye = threading.Thread(target=go_pub.goodbye, name="go-goodbye", daemon=True)
+            bye.start()
+            bye.join(3.0)                            # never holds the closing window up for long
         if getattr(self, "remote", None) is not None:
             self.remote.shutdown()
         self.store.setValue("geometry", self.saveGeometry())

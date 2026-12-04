@@ -211,7 +211,9 @@ printing and free ones. Refreshes every 10 seconds; a click opens the queue, the
 print. Formlabs printers appear while PreForm Server runs, with their cartridge and the resin left in it.</li>
 <li>{t:fl_menu} - through PreForm Server: open PreForm → File → Start PreForm Server, click Connect, choose the
 printer and the resin (picked for you from the resin chosen in UniSlicer) and send.</li>
-<li>{t:remote_title} - watch and control the network printers from a phone or a browser with a Google account
+<li>{t:remote_title} - all the printers (as in the "All printers" window) on your phone from anywhere, with a
+Google account: view only, with notifications when a printer finishes, stops, ends in 10 minutes or the lab
+computer disconnects. Choose the notifications and quiet hours on the page. The phone never talks to the printers
 (UniSlicer must stay open on the computer).</li>
 <li>{t:cad_title} - set a folder as the design software's export folder; every new file that arrives there is
 loaded, recognised by job type and prepared automatically (orientation, supports and layout).</li>

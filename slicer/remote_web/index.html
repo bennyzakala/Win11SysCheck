@@ -2,85 +2,159 @@
 <html lang="he" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>UniSlicer Remote</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>UniSlicer Go</title>
 <meta name="theme-color" content="#14161a">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="UniSlicer">
+<meta name="apple-mobile-web-app-title" content="UniSlicer Go">
 <style>
 :root {
-  --bg: #f4f5f7; --card: #ffffff; --text: #16181d; --faint: #6b7280; --line: #e3e5ea;
-  --accent: #2f7cf6; --ok: #1f9d55; --warn: #d98a00; --bad: #d64545; --bar: #e8ebf0;
+  --bg: #14161a; --head: #1a1d22; --card: #1d2026; --chip: #22262d; --text: #eceef2; --faint: #9aa1ad;
+  --line: #2c3038; --accent: #5b9bff; --ok: #3ccf7f; --warn: #f0b13a; --bad: #ff6b6b; --bar: #2c3038;
+  --okbg: #1f3a2a; --warnbg: #3d3220; --pic: #f4f5f7;
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #14161a; --card: #1d2026; --text: #eceef2; --faint: #9aa1ad; --line: #2c3038;
-    --accent: #5b9bff; --ok: #3ccf7f; --warn: #f0b13a; --bad: #ff6b6b; --bar: #2c3038;
-  }
+:root[data-theme="light"] {
+  --bg: #f4f5f7; --head: #ffffff; --card: #ffffff; --chip: #eceef2; --text: #16181d; --faint: #6b7280;
+  --line: #e3e5ea; --accent: #2f7cf6; --ok: #1f9d55; --warn: #c27c00; --bad: #d64545; --bar: #e8ebf0;
+  --okbg: #dff3e7; --warnbg: #fbeccd; --pic: #f4f5f7;
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text);
-  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Arial, sans-serif; }
-header { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--line);
-  background: var(--card); position: sticky; top: 0; z-index: 2; }
-header h1 { font-size: 17px; margin: 0; flex: 1; }
-main { max-width: 760px; margin: 0 auto; padding: 16px; }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+html, body { margin: 0; background: var(--bg); color: var(--text); }
+body { font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  padding-bottom: env(safe-area-inset-bottom); }
+header { display: flex; align-items: center; gap: 10px; padding: 10px 16px; padding-top: max(10px, env(safe-area-inset-top));
+  border-bottom: 1px solid var(--line); background: var(--head); position: sticky; top: 0; z-index: 3; }
+header img { width: 30px; height: 30px; border-radius: 8px; }
+header h1 { font-size: 18px; margin: 0; flex: 1; white-space: nowrap; }
+.iconbtn { font: inherit; background: none; border: 0; color: var(--text); font-size: 20px; width: 40px; height: 40px;
+  border-radius: 20px; cursor: pointer; }
+.iconbtn:active { background: var(--chip); }
+.badge { font-size: 11.5px; border: 1px solid var(--line); border-radius: 20px; padding: 2px 9px; color: var(--faint); white-space: nowrap; }
+main { max-width: 1280px; margin: 0 auto; padding: 0 16px 24px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin: 14px 0; }
 .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .grow { flex: 1; min-width: 0; }
 .faint { color: var(--faint); font-size: 13px; }
-button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--text);
-  border-radius: 8px; padding: 7px 12px; cursor: pointer; }
+button.btn { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--text);
+  border-radius: 10px; padding: 8px 14px; cursor: pointer; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.danger { color: var(--bad); }
 button:disabled { opacity: .45; cursor: default; }
-input { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg);
+input.code { font: inherit; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg);
   color: var(--text); letter-spacing: 2px; text-transform: uppercase; width: 15ch; direction: ltr; }
-.printer { border-top: 1px solid var(--line); padding: 10px 0 2px; }
-.printer:first-of-type { border-top: 0; }
-.bar { height: 6px; background: var(--bar); border-radius: 3px; overflow: hidden; margin: 6px 0; }
-.bar > div { height: 100%; background: var(--accent); }
-.dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: var(--faint); }
-.dot.on { background: var(--ok); } .dot.off { background: var(--bad); }
-.msg { font-size: 13px; margin-top: 4px; }
-.msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); }
+.msg { font-size: 13px; margin-top: 6px; } .msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); }
 .hidden { display: none !important; }
 a { color: var(--accent); }
+
+/* one lab computer */
+.agent { margin-top: 12px; }
+.live { display: flex; align-items: center; gap: 7px; padding: 8px 2px; font-size: 13px; color: var(--faint); flex-wrap: wrap; }
+.dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: var(--faint); flex: none; }
+.dot.on { background: var(--ok); } .dot.off { background: var(--bad); } .dot.closed { background: var(--faint); }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; padding: 2px 0 10px; }
+.chip { font-size: 12.5px; border-radius: 20px; padding: 3px 11px; background: var(--chip); white-space: nowrap; }
+.chip b { margin-inline-start: 4px; }
+.chip.ok { background: var(--okbg); } .chip.warn { background: var(--warnbg); }
+/* cover screen: one column; Galaxy Z Fold inner screen and tablets: two, wide screens: three */
+.grid { display: grid; grid-template-columns: 1fr; gap: 10px; }
+@media (min-width: 600px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } }
+@media (min-width: 1100px) { .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.pc { display: flex; gap: 12px; background: var(--card); border: 1px solid var(--line); border-radius: 14px;
+  padding: 10px; align-items: center; min-height: 82px; }
+.pc.done { border-color: var(--ok); }
+.pc.attention, .pc.paused { border-color: var(--warn); box-shadow: 0 0 0 1px color-mix(in srgb, var(--warn) 35%, transparent); }
+.pc.off { opacity: .72; }
+.pic { width: 62px; height: 62px; border-radius: 10px; background: var(--pic); display: flex; align-items: center;
+  justify-content: center; flex: none; overflow: hidden; font-weight: 700; color: #555; font-size: 20px; }
+.pic img { max-width: 58px; max-height: 58px; }
+@media (min-width: 600px) { .pic { width: 74px; height: 74px; } .pic img { max-width: 70px; max-height: 70px; } }
+.pn { display: flex; justify-content: space-between; gap: 6px; align-items: baseline; }
+.pn b { unicode-bidi: plaintext; font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pn span { font-size: 11.5px; color: var(--faint); direction: ltr; white-space: nowrap; }
+.st { font-size: 13px; margin-top: 1px; }
+.st.printing { color: var(--accent); } .st.done { color: var(--ok); } .st.attention, .st.paused { color: var(--warn); }
+.st.idle, .st.queue { color: var(--faint); } .st.off { color: var(--bad); }
+.f { unicode-bidi: plaintext; text-align: start; font-size: 12px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bar { height: 6px; background: var(--bar); border-radius: 3px; overflow: hidden; margin: 5px 0 3px; }
+.bar > div { height: 100%; background: var(--accent); }
+.tm { display: flex; justify-content: space-between; font-size: 12px; }
+
+/* notification settings */
+.sheet h2 { font-size: 14px; color: var(--faint); margin: 16px 2px 8px; font-weight: 600; }
+.opt { display: flex; align-items: center; gap: 12px; background: var(--card); border: 1px solid var(--line);
+  border-radius: 12px; padding: 12px; margin-bottom: 8px; cursor: pointer; }
+.opt .grow b { display: block; font-size: 14px; } .opt .grow span { font-size: 12px; color: var(--faint); }
+.sw { width: 44px; height: 26px; border-radius: 13px; background: var(--line); position: relative; flex: none; transition: background .15s; }
+.sw::after { content: ""; position: absolute; top: 3px; inset-inline-start: 3px; width: 20px; height: 20px; border-radius: 50%;
+  background: var(--faint); transition: inset-inline-start .15s; }
+.opt.on .sw { background: var(--accent); } .opt.on .sw::after { inset-inline-start: 21px; background: #fff; }
+.note { font-size: 12.5px; color: var(--faint); background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-top: 10px; }
+.lock { font-size: 12.5px; background: var(--okbg); border-radius: 12px; padding: 10px 12px; margin-top: 10px; }
+@media (min-width: 600px) { .sheet { max-width: 640px; margin: 0 auto; } }
 </style>
 </head>
 <body>
 <header>
-  <h1 data-t="title"></h1>
-  <button id="install" class="primary hidden" type="button" data-t="install"></button>
-  <button id="lang" type="button">English</button>
-  <button id="signout" class="hidden" type="button" data-t="signout"></button>
+  <button id="back" class="iconbtn hidden" type="button" aria-label="back">→</button>
+  <img src="icon-192.png" alt="" id="logo">
+  <h1 id="htitle">UniSlicer Go</h1>
+  <span class="badge" data-t="view_only"></span>
+  <button id="bell" class="iconbtn hidden" type="button" aria-label="notifications">🔔</button>
+  <button id="menu" class="iconbtn hidden" type="button" aria-label="menu">⋮</button>
 </header>
 <main>
   <div id="setup" class="card hidden"><b data-t="setup_title"></b><p class="faint" data-t="setup_body"></p></div>
 
   <div id="signin" class="card hidden">
     <p data-t="signin_body"></p>
-    <button id="google" class="primary" type="button" data-t="signin_google"></button>
+    <button id="google" class="btn primary" type="button" data-t="signin_google"></button>
     <div id="signin_msg" class="msg bad"></div>
   </div>
 
+  <div id="install_card" class="card hidden">
+    <div class="row"><span class="grow" data-t="install_body"></span>
+      <button id="install" class="btn primary" type="button" data-t="install"></button></div>
+  </div>
+  <div id="push_card" class="card hidden">
+    <div class="row"><span class="grow" data-t="push_body"></span>
+      <button id="push_on" class="btn primary" type="button" data-t="push_on"></button></div>
+    <div id="push_msg" class="msg"></div>
+  </div>
+
   <div id="app" class="hidden">
-    <div class="card">
-      <div class="row"><span class="grow faint" id="who"></span></div>
-      <div class="row" style="margin-top:8px">
+    <div id="agents"></div>
+    <div id="empty" class="card faint hidden" data-t="no_agents"></div>
+  </div>
+
+  <div id="settings" class="sheet hidden">
+    <h2 data-t="notify_when"></h2>
+    <div id="opts"></div>
+    <h2 data-t="quiet_title"></h2>
+    <div id="quiet_opts"></div>
+    <div id="push_state" class="note"></div>
+    <div class="lock" id="who"></div>
+    <div class="note" data-t="safety"></div>
+    <h2 data-t="computers"></h2>
+    <div class="card" style="margin-top:0">
+      <div class="row">
         <span data-t="link_label"></span>
-        <input id="code" maxlength="9" autocomplete="off" spellcheck="false" placeholder="ABCD-EFGH">
-        <button id="link" class="primary" type="button" data-t="link_btn"></button>
+        <input id="code" class="code" maxlength="9" autocomplete="off" spellcheck="false" placeholder="ABCD-EFGH">
+        <button id="link" class="btn primary" type="button" data-t="link_btn"></button>
       </div>
       <div class="faint" style="margin-top:6px" data-t="link_help"></div>
       <div id="link_msg" class="msg"></div>
+      <div id="agent_list"></div>
     </div>
-    <div id="agents"></div>
-    <div id="empty" class="card faint hidden" data-t="no_agents"></div>
+    <div class="row" style="margin:14px 0">
+      <button id="lang" class="btn" type="button">English</button>
+      <button id="theme" class="btn" type="button" data-t="theme"></button>
+      <span class="grow"></span>
+      <button id="signout" class="btn danger" type="button" data-t="signout"></button>
+    </div>
   </div>
 </main>
 
@@ -88,54 +162,87 @@ a { color: var(--accent); }
 import { firebaseConfig } from "./config.js";
 
 const T = {
-  title: ["UniSlicer – שליטה מרחוק", "UniSlicer – Remote control"],
+  view_only: ["👁 צפייה בלבד", "👁 View only"],
   signout: ["התנתק", "Sign out"],
-  install: ["התקן אפליקציה", "Install app"],
+  install: ["התקן", "Install"],
+  install_body: ["התקן את UniSlicer Go כאפליקציה במסך הבית.", "Install UniSlicer Go as an app on the home screen."],
+  push_body: ["קבל התראה כשמדפסת מסיימת או צריכה מישהו – גם כשהדף סגור.", "Get notified when a printer finishes or needs someone - even when the page is closed."],
+  push_on: ["הפעל התראות", "Turn on"],
+  push_ready: ["ההתראות פעילות בטלפון הזה.", "Notifications are on for this phone."],
+  push_blocked: ["ההתראות חסומות בדפדפן. פתח את הגדרות האתר (🔒 ליד הכתובת) › הרשאות › התראות › אפשר.", "Notifications are blocked. Open the site settings (🔒 next to the address) › Permissions › Notifications › Allow."],
+  push_unsupported: ["הדפדפן הזה לא תומך בהתראות. באנדרואיד פתח ב-Chrome.", "This browser does not support notifications. On Android use Chrome."],
+  push_failed: ["הפעלת ההתראות נכשלה: ", "Turning notifications on failed: "],
+  push_test: ["שלח התראת בדיקה", "Send a test notification"],
+  push_test_sent: ["נשלחה התראת בדיקה – היא אמורה להגיע תוך כמה שניות.", "A test notification was sent - it should arrive within seconds."],
   setup_title: ["הדף עוד לא מחובר לפרויקט Firebase", "This page is not connected to a Firebase project yet"],
-  setup_body: ["מלא את config.js בהגדרות ה-Web App של הפרויקט (Project settings › Your apps) ופרסם שוב.",
-               "Fill config.js with the project's Web App configuration (Project settings › Your apps) and publish again."],
-  signin_body: ["התחבר עם חשבון Google כדי לראות ולשלוט במדפסות שלך.", "Sign in with Google to see and control your printers."],
+  setup_body: ["מלא את config.js בהגדרות ה-Web App של הפרויקט ופרסם שוב.", "Fill config.js with the project's Web App configuration and publish again."],
+  signin_body: ["התחבר עם חשבון Google שקישרת ל-UniSlicer כדי לראות את המדפסות של המעבדה.", "Sign in with the Google account linked to UniSlicer to see the lab's printers."],
   signin_google: ["התחברות עם Google", "Sign in with Google"],
-  signed_as: ["מחובר כ-", "Signed in as "],
-  link_label: ["קישור מחשב חדש:", "Link a computer:"],
+  signed_as: ["🔒 מחובר כ-{} · צפייה בלבד – מהטלפון לא נשלחת שום פקודה למדפסות.", "🔒 Signed in as {} · view only - nothing is ever sent to the printers from the phone."],
+  safety: ["הטלפון לא פונה למדפסות. הוא מציג רק את מה שחלון \"כל המדפסות\" ב-UniSlicer כבר יודע – בלי שום פנייה נוספת ל-XL.",
+           "The phone never talks to the printers: it shows only what UniSlicer's \"All printers\" window already knows - no extra requests to the XL."],
+  computers: ["מחשבי מעבדה", "Lab computers"],
+  link_label: ["קישור מחשב:", "Link a computer:"],
   link_btn: ["קשר", "Link"],
-  link_help: ["ב-UniSlicer במחשב שליד המדפסות: עוד › שליטה מרחוק. הקלד כאן את הקוד שמופיע שם.",
-              "In UniSlicer on the computer next to the printers: More › Remote control. Type the code it shows."],
-  link_bad: ["הקוד לא נמצא או שפג תוקפו. בדוק את הקוד במסך של UniSlicer.", "Code not found or expired. Check the code on the UniSlicer screen."],
-  link_wait: ["אשר את החיבור במסך של המחשב ({})…", "Confirm the link on the computer's screen ({})…"],
+  link_help: ["ב-UniSlicer במחשב שליד המדפסות: עוד › שליטה מרחוק. הקלד כאן את הקוד שמופיע שם.", "In UniSlicer on the computer next to the printers: More › Remote control. Type the code it shows."],
+  link_bad: ["הקוד לא נמצא או שפג תוקפו.", "Code not found or expired."],
+  link_wait: ["אשר את החיבור במסך של המחשב ({})…", "Confirm on the computer's screen ({})…"],
   link_done: ["המחשב {} קושר לחשבון שלך.", "{} is now linked to your account."],
   link_timeout: ["לא התקבל אישור במחשב. נסה שוב.", "The computer did not confirm. Try again."],
-  denied: ["Firebase דחה את הגישה: חוקי האבטחה של מסד הנתונים עוד לא פורסמו (Realtime Database › Rules › Publish).",
-           "Firebase denied access: the database security rules are not published yet (Realtime Database › Rules › Publish)."],
-  no_agents: ["עוד לא קושרו מחשבים לחשבון.", "No computers linked yet."],
-  online: ["מחובר", "Online"], offline: ["לא מחובר", "Offline"],
-  seen: ["נראה לאחרונה {}", "Last seen {}"],
-  no_printers: ["אין מדפסות רשת במחשב הזה (הוסף ב-UniSlicer › מדפסות ברשת).", "No network printers on this computer (add them in UniSlicer › Network printers)."],
-  pause: ["השהה", "Pause"], resume: ["המשך", "Resume"], stop: ["עצור", "Stop"], refresh: ["רענן", "Refresh"],
-  remove: ["הסר מהחשבון", "Remove"],
-  confirm_stop: ["לעצור את ההדפסה ב-{}? אי אפשר להמשיך אותה אחר כך.", "Stop the print on {}? It cannot be resumed."],
+  remove: ["הסר", "Remove"],
   confirm_remove: ["להסיר את {} מהחשבון? כדי לחבר שוב צריך קוד חדש.", "Remove {} from your account? Linking again needs a new code."],
-  sent: ["נשלח…", "Sent…"], done: ["בוצע", "Done"], failed: ["נכשל: ", "Failed: "],
-  layer: ["שכבה {} מתוך {}", "Layer {} of {}"],
-  st_idle: ["פנויה", "Idle"], st_printing: ["מדפיסה", "Printing"], st_paused: ["מושהית", "Paused"],
-  st_complete: ["הסתיימה", "Finished"], st_offline: ["לא עונה", "Not answering"], st_standby: ["פנויה", "Idle"],
-  st_error: ["שגיאה", "Error"], st_cancelled: ["בוטלה", "Cancelled"], st_folder: ["תיקייה", "Folder"],
+  denied: ["Firebase דחה את הגישה (חוקי האבטחה).", "Firebase denied access (security rules)."],
+  no_agents: ["עוד לא קושרו מחשבים. פתח ⋮ › קישור מחשב.", "No computers linked yet. Open ⋮ › Link a computer."],
+  live_on: ["מחשב המעבדה מחובר · עודכן {}", "Lab computer online · updated {}"],
+  live_off: ["⚠ מחשב המעבדה לא מעדכן מאז {}", "⚠ No update from the lab computer since {}"],
+  live_closed: ["UniSlicer סגור במחשב המעבדה מאז {}", "UniSlicer is closed on the lab computer since {}"],
+  waiting: ["מחכה לנתונים מהמחשב…", "Waiting for data from the computer…"],
+  no_printers: ["אין עדיין מדפסות. פתח ב-UniSlicer את \"כל המדפסות\".", "No printers yet. Open \"All printers\" in UniSlicer."],
+  c_printing: ["מדפיסות", "Printing"], c_done: ["סיימו", "Done"], c_attention: ["צריכה מישהו", "Needs someone"],
+  c_idle: ["פנויות", "Idle"], c_off: ["לא עונות", "Not answering"],
+  k_printing: ["מדפיסה", "Printing"], k_done: ["✓ סיימה", "✓ Finished"], k_attention: ["⚠ צריכה מישהו", "⚠ Needs someone"],
+  k_paused: ["⏸ מושהית", "⏸ Paused"], k_idle: ["פנויה", "Idle"], k_queue: ["פנויה · {} בתור", "Idle · {} queued"],
+  k_off: ["לא עונה", "Not answering"],
+  left: ["נשארו {}", "{} left"], ends: ["סיום {}", "Ends {}"], layer: ["שכבה {}/{}", "Layer {}/{}"],
+  hours: ["{}:{} ש'", "{}:{} h"], minutes: ["{} דק'", "{} min"],
+  now: ["עכשיו", "just now"], ago_s: ["לפני {} שנ'", "{} s ago"], ago_m: ["לפני {} דק'", "{} min ago"],
+  settings: ["הגדרות התראות", "Notification settings"],
+  notify_when: ["התראה כש...", "Notify me when..."],
+  o_done: ["מדפסת סיימה הדפסה", "A printer finished"], o_done_s: ["כל המדפסות", "All printers"],
+  o_attention: ["מדפסת נעצרה / צריכה מישהו", "A printer stopped / needs someone"], o_attention_s: ["השהיה, שגיאה, חסר שרף, מכסה פתוח", "Paused, error, out of resin, lid open"],
+  o_soon: ["10 דקות לפני סיום", "10 minutes before the end"], o_soon_s: ["כדי להגיע בזמן לפנות את המגש", "To be there to empty the plate"],
+  o_offline: ["מחשב המעבדה התנתק", "The lab computer disconnected"], o_offline_s: ["אחרי 5 דקות בלי עדכון (לא כשסוגרים את UniSlicer)", "After 5 minutes without an update (not when UniSlicer is closed)"],
+  o_started: ["מדפסת התחילה הדפסה", "A printer started"], o_started_s: ["", ""],
+  quiet_title: ["שעות שקט", "Quiet hours"],
+  o_quiet: ["בלי צליל 22:00–07:00", "Silent 22:00–07:00"], o_quiet_s: ["ההתראות מגיעות בשקט ומחכות בבוקר", "Notifications arrive silently"],
+  theme: ["בהיר / כהה", "Light / dark"],
 };
 let L = (localStorage.getItem("lang") || (navigator.language || "he").slice(0, 2)) === "he" ? 0 : 1;
 const t = (k, ...a) => { let s = (T[k] || [k, k])[L]; a.forEach(v => s = s.replace("{}", v)); return s; };
 const $ = id => document.getElementById(id);
+function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
+if (store("theme") === "light") document.documentElement.dataset.theme = "light";
+
 function paintText() {
   document.documentElement.lang = L ? "en" : "he";
   document.documentElement.dir = L ? "ltr" : "rtl";
   document.querySelectorAll("[data-t]").forEach(e => e.textContent = t(e.dataset.t));
   $("lang").textContent = L ? "עברית" : "English";
-  renderAll();
+  $("back").textContent = L ? "←" : "→";
+  renderAll(); renderSettings();
 }
-$("lang").onclick = () => { L = 1 - L; try { localStorage.setItem("lang", L ? "en" : "he"); } catch (e) {} paintText(); };
+$("lang").onclick = () => { L = 1 - L; store("lang", L ? "en" : "he"); paintText(); };
+$("theme").onclick = () => {
+  const light = document.documentElement.dataset.theme !== "light";
+  if (light) document.documentElement.dataset.theme = "light"; else delete document.documentElement.dataset.theme;
+  store("theme", light ? "light" : "dark");
+  document.querySelector('meta[name="theme-color"]').content = light ? "#ffffff" : "#14161a";
+};
 
 const V = "10.12.2", G = `https://www.gstatic.com/firebasejs/${V}`;
-let auth, db, A, D, user = null;
+let app, auth, db, A, D, user = null, view = "printers";
 const agents = {}, unsub = {};
+let prefs = { done: true, attention: true, soon: true, offline: true, started: false, quiet: true };
 
 async function boot() {
   paintText();
@@ -143,19 +250,22 @@ async function boot() {
   const [{ initializeApp }, Au, Db] = await Promise.all([
     import(`${G}/firebase-app.js`), import(`${G}/firebase-auth.js`), import(`${G}/firebase-database.js`)]);
   A = Au; D = Db;
-  const app = initializeApp(firebaseConfig);
+  app = initializeApp(firebaseConfig);
   auth = A.getAuth(app); db = D.getDatabase(app);
   A.getRedirectResult(auth).catch(e => $("signin_msg").textContent = e.message);
   A.onAuthStateChanged(auth, u => {
     user = u && !u.isAnonymous ? u : null;
     $("signin").classList.toggle("hidden", !!user);
-    $("app").classList.toggle("hidden", !user);
-    $("signout").classList.toggle("hidden", !user);
+    $("bell").classList.toggle("hidden", !user);
+    $("menu").classList.toggle("hidden", !user);
     Object.values(unsub).forEach(f => f()); Object.keys(unsub).forEach(k => delete unsub[k]);
     Object.keys(agents).forEach(k => delete agents[k]);
-    if (!user) { renderAll(); return; }
-    $("who").textContent = t("signed_as") + (user.email || user.displayName || "");
+    show(user ? view : "none");
+    if (!user) return;
+    $("who").textContent = t("signed_as", user.email || user.displayName || "");
     unsub.list = D.onValue(D.ref(db, `users/${user.uid}/agents`), snap => watchAgents(snap.val() || {}));
+    unsub.prefs = D.onValue(D.ref(db, `users/${user.uid}/go/prefs`), snap => { prefs = { ...prefs, ...(snap.val() || {}) }; renderSettings(); });
+    pushCard();
   });
 }
 
@@ -168,17 +278,41 @@ $("google").onclick = async () => {
     $("signin_msg").textContent = e.message;
   }
 };
-$("signout").onclick = () => A.signOut(auth);
+$("signout").onclick = () => { A.signOut(auth); show("none"); };
+$("bell").onclick = () => show("settings");
+$("menu").onclick = () => show("settings");
+$("back").onclick = () => show("printers");
+window.addEventListener("popstate", () => { if (view === "settings") show("printers", true); });
+
+function show(v, fromHistory) {
+  if (v === "settings" && view !== "settings" && !fromHistory) history.pushState({ s: 1 }, "");
+  if (v === "printers" && view === "settings" && !fromHistory) { try { history.back(); } catch (e) {} }
+  view = v === "none" ? view : v;
+  const s = v === "settings";
+  $("app").classList.toggle("hidden", v !== "printers");
+  pushCard();
+  $("settings").classList.toggle("hidden", !s);
+  $("back").classList.toggle("hidden", !s);
+  $("logo").classList.toggle("hidden", s);
+  $("htitle").textContent = s ? t("settings") : "UniSlicer Go";
+  window.scrollTo(0, 0);
+  renderAll(); renderSettings();
+}
 
 function watchAgents(list) {
-  for (const id of Object.keys(unsub)) if (id !== "list" && !(id in list)) { unsub[id](); delete unsub[id]; delete agents[id]; }
+  for (const id of Object.keys(unsub)) if (!["list", "prefs"].includes(id) && !(id in list)) { unsub[id](); delete unsub[id]; delete agents[id]; }
   for (const id of Object.keys(list)) {
     if (unsub[id]) continue;
     agents[id] = { name: list[id].name || id, loading: true };
-    unsub[id] = D.onValue(D.ref(db, `agents/${id}`), snap => { agents[id] = snap.val() || { gone: true, name: list[id].name }; renderAll(); },
-                          () => { agents[id] = { gone: true, name: list[id].name || id }; renderAll(); });
+    const parts = {};
+    const both = () => { agents[id] = { name: list[id].name || id, ...parts }; renderAll(); };
+    const a = D.onValue(D.ref(db, `agents/${id}/info`), s => { parts.info = s.val() || {}; both(); },
+                        () => { parts.gone = true; both(); });
+    const b = D.onValue(D.ref(db, `agents/${id}/printers`), s => { parts.printers = s.val() || {}; parts.loaded = true; both(); },
+                        () => { parts.gone = true; both(); });
+    unsub[id] = () => { a(); b(); };
   }
-  renderAll();
+  renderAll(); renderSettings();
 }
 
 // ---------------------------------------------------------------- linking a computer
@@ -203,24 +337,13 @@ $("link").onclick = async () => {
           msg.textContent = t("link_done", pair.name || ""); msg.className = "msg ok"; $("code").value = "";
           return;
         }
-      } catch (e) { /* not ours yet: the computer has not confirmed */ }
+      } catch (e) { /* not ours yet */ }
     }
     throw new Error(t("link_timeout"));
   } catch (e) { msg.textContent = /permission.denied/i.test(e.message || e.code || "") ? t("denied") : e.message; msg.className = "msg bad"; }
   finally { $("link").disabled = false; }
 };
-
-// ---------------------------------------------------------------- commands
-async function command(agentId, printerId, action, printerName) {
-  if (action === "stop" && !confirm(t("confirm_stop", printerName))) return;
-  const key = agentId + "/" + printerId;
-  pending[key] = { text: t("sent"), cls: "", sentAt: Date.now() - 5000 }; renderAll();
-  try {
-    await D.push(D.ref(db, `agents/${agentId}/commands`),
-                 { printer: printerId, action, at: D.serverTimestamp(), by: user.uid });
-  } catch (e) { pending[key] = { text: t("failed") + e.message, cls: "bad" }; renderAll(); }
-}
-const pending = {};
+$("code").addEventListener("keydown", e => { if (e.key === "Enter") $("link").click(); });
 async function removeAgent(id) {
   const a = agents[id] || {};
   if (!confirm(t("confirm_remove", (a.info && a.info.name) || a.name || id))) return;
@@ -234,20 +357,50 @@ function el(tag, attrs = {}, ...kids) {
   for (const [k, v] of Object.entries(attrs)) {
     if (k === "class") e.className = v; else if (k.startsWith("on")) e[k] = v; else if (v !== false && v != null) e.setAttribute(k, v);
   }
-  kids.flat().forEach(k => k != null && e.append(k));
+  kids.flat().forEach(k => k != null && k !== false && e.append(k));
   return e;
 }
-function stateText(s) {
-  const k = "st_" + String(s || "").toLowerCase();
-  return T[k] ? t(k) : String(s || "");
-}
 function ago(ms) {
-  if (!ms) return "";
-  const s = Math.max(0, (Date.now() - ms) / 1000);
-  if (s < 90) return L ? "just now" : "עכשיו";
-  if (s < 5400) return L ? `${Math.round(s / 60)} min ago` : `לפני ${Math.round(s / 60)} דק'`;
-  return new Date(ms).toLocaleString(L ? "en" : "he");
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if (s < 5) return t("now");
+  if (s < 90) return t("ago_s", s);
+  if (s < 5400) return t("ago_m", Math.round(s / 60));
+  return new Date(ms).toLocaleString(L ? "en-GB" : "he-IL", { weekday: "short", hour: "2-digit", minute: "2-digit" });
 }
+function dur(sec) {
+  const m = Math.max(0, Math.round(sec / 60));
+  return m >= 60 ? t("hours", Math.floor(m / 60), String(m % 60).padStart(2, "0")) : t("minutes", m);
+}
+const clock = ms => new Date(ms).toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" });
+const KIND_ORDER = { attention: 0, paused: 1, done: 2, printing: 3, idle: 4, queue: 5, off: 6 };
+const MODELS = new Set(["asiga_max2_50", "asiga_max2_53", "asiga_max2_62", "asiga_pro4k_45", "asiga_pro4k_65", "asiga_pro4k_80",
+  "asiga_ultra_32", "asiga_ultra_50", "formlabs_form4b", "formlabs_form4bl", "phrozen_lumii_2k", "phrozen_sonic_cs_plus",
+  "phrozen_sonic_ls_plus", "phrozen_sonic_xl_4k_plus"]);
+
+function printerCard(p) {
+  const k = p.kind || "off";
+  const pct = typeof p.percent === "number" ? Math.max(0, Math.min(100, p.percent)) : null;
+  let state = t("k_" + (k in KIND_ORDER ? k : "off"), p.queue || 0);
+  if (k === "printing" && pct != null) state += ` · ${pct.toFixed(0)}%`;
+  if ((k === "attention" || k === "off") && p.error) state += " · " + p.error.slice(0, 60);
+  const sub = [];
+  if (p.file) sub.push(p.file);
+  if (p.layer != null && p.layers) sub.push(t("layer", p.layer, p.layers));
+  if (p.resin && k !== "printing") sub.push(p.resin);
+  const pic = MODELS.has(p.model) ? el("img", { src: `printers/${p.model}.png`, alt: "", loading: "lazy" })
+                                  : (p.vendor || p.name || "?").slice(0, 1).toUpperCase();
+  const ends = p.ends_at && k === "printing" ? p.ends_at : null;
+  const left = ends ? (ends - Date.now()) / 1000 : null;
+  return el("div", { class: "pc " + k },
+    el("div", { class: "pic" }, pic),
+    el("div", { class: "grow" },
+      el("div", { class: "pn" }, el("b", { dir: "auto" }, p.name || ""), el("span", {}, /^\.\d/.test(p.where || "") ? p.where : (p.vendor || ""))),
+      el("div", { class: "st " + k }, state),
+      sub.length ? el("div", { class: "f", dir: "auto" }, sub.join(" · ")) : null,
+      k === "printing" && pct != null ? el("div", { class: "bar" }, el("div", { style: `width:${pct}%` })) : null,
+      ends ? el("div", { class: "tm" }, el("span", {}, t("left", dur(Math.max(0, left)))), el("span", {}, t("ends", clock(ends)))) : null));
+}
+
 function renderAll() {
   const box = $("agents"); if (!box) return;
   box.replaceChildren();
@@ -255,57 +408,119 @@ function renderAll() {
   $("empty").classList.toggle("hidden", !user || ids.length > 0);
   for (const id of ids) {
     const a = agents[id] || {}, info = a.info || {};
-    const live = info.online && info.seen && Date.now() - info.seen < 60000;
-    const card = el("div", { class: "card" },
-      el("div", { class: "row" },
-        el("span", { class: "dot " + (live ? "on" : "off") }),
-        el("b", { class: "grow" }, info.name || a.name || id),
-        el("span", { class: "faint" }, live ? t("online") : (info.seen ? t("seen", ago(info.seen)) : t("offline"))),
-        el("button", { type: "button", onclick: () => command(id, "agent", "refresh", ""), disabled: !live || a.gone }, t("refresh")),
-        el("button", { type: "button", class: "danger", onclick: () => removeAgent(id) }, t("remove"))));
-    const printers = a.printers || {};
-    const results = a.results || {};
-    if (!a.loading && !a.gone && !Object.keys(printers).length) card.append(el("div", { class: "faint" }, t("no_printers")));
-    for (const [pid, p] of Object.entries(printers)) {
-      const st = String(p.state || "").toLowerCase();
-      const printing = /print|busy|exposure/.test(st), paused = /paus/.test(st);
-      const pct = typeof p.percent === "number" ? Math.max(0, Math.min(100, p.percent)) : null;
-      const key = id + "/" + pid, res = results[pid];
-      let note = pending[key];
-      if (res && res.at && (note ? res.at > (note.sentAt || 0) : Date.now() - res.at < 60000))
-      { delete pending[key]; note = { text: res.ok ? t("done") : t("failed") + (res.message || ""), cls: res.ok ? "ok" : "bad", at: res.at }; }
-      const can = live && p.control && p.online !== false;
-      card.append(el("div", { class: "printer" },
-        el("div", { class: "row" },
-          el("span", { class: "dot " + (p.online === false ? "off" : "on") }),
-          el("b", { class: "grow" }, p.name || pid),
-          el("span", { class: "faint" }, stateText(p.state) + (pct != null ? ` · ${pct.toFixed(0)}%` : ""))),
-        p.file ? el("div", { class: "faint" }, p.file) : null,
-        pct != null ? el("div", { class: "bar" }, el("div", { style: `width:${pct}%` })) : null,
-        p.layer != null && p.layers ? el("div", { class: "faint" }, t("layer", p.layer, p.layers)) : null,
-        p.control ? el("div", { class: "row", style: "margin-top:6px" },
-          el("button", { type: "button", disabled: !can || !printing || paused, onclick: () => command(id, pid, "pause", p.name) }, t("pause")),
-          el("button", { type: "button", disabled: !can || !paused, onclick: () => command(id, pid, "resume", p.name) }, t("resume")),
-          el("button", { type: "button", class: "danger", disabled: !can || !(printing || paused), onclick: () => command(id, pid, "stop", p.name) }, t("stop"))) : null,
-        note ? el("div", { class: "msg " + note.cls }, note.text) : null));
-    }
-    box.append(card);
+    const fresh = info.seen && Date.now() - info.seen < 3 * 60 * 1000;
+    const closed = info.closed && !fresh;
+    const live = el("div", { class: "live" },
+      el("span", { class: "dot " + (fresh ? "on" : closed ? "closed" : "off") }),
+      ids.length > 1 ? el("b", {}, (info.name || a.name || id) + " · ") : null,
+      info.seen ? (fresh ? t("live_on", ago(info.seen)) : closed ? t("live_closed", ago(info.seen)) : t("live_off", ago(info.seen)))
+                : t("waiting"));
+    const list = Object.values(a.printers || {}).sort((x, y) =>
+      (KIND_ORDER[x.kind] ?? 9) - (KIND_ORDER[y.kind] ?? 9) || String(x.name).localeCompare(String(y.name)));
+    const n = k => list.filter(p => (Array.isArray(k) ? k : [k]).includes(p.kind)).length;
+    const chips = el("div", { class: "chips" },
+      el("span", { class: "chip" }, "🖨 " + t("c_printing"), el("b", {}, n("printing"))),
+      n("done") ? el("span", { class: "chip ok" }, "✓ " + t("c_done"), el("b", {}, n("done"))) : null,
+      n(["attention", "paused"]) ? el("span", { class: "chip warn" }, "⚠ " + t("c_attention"), el("b", {}, n(["attention", "paused"]))) : null,
+      el("span", { class: "chip" }, t("c_idle"), el("b", {}, n(["idle", "queue"]))),
+      n("off") ? el("span", { class: "chip" }, t("c_off"), el("b", {}, n("off"))) : null);
+    const grid = el("div", { class: "grid" }, list.map(printerCard));
+    box.append(el("div", { class: "agent" }, live, list.length ? chips : null,
+      list.length ? grid : el("div", { class: "card faint" }, a.loaded ? t("no_printers") : t("waiting"))));
   }
 }
 setInterval(renderAll, 15000);
 
+// ---------------------------------------------------------------- notification settings
+const OPTS = ["done", "attention", "soon", "offline", "started"];
+function opt(key, on, set) {
+  return el("div", { class: "opt" + (on ? " on" : ""), role: "switch", "aria-checked": on ? "true" : "false", onclick: set },
+    el("div", { class: "grow" }, el("b", {}, t("o_" + key)), t("o_" + key + "_s") ? el("span", {}, t("o_" + key + "_s")) : null),
+    el("div", { class: "sw" }));
+}
+async function setPref(key) {
+  prefs[key] = !prefs[key]; renderSettings();
+  if (user) try { await D.update(D.ref(db, `users/${user.uid}/go/prefs`), { [key]: prefs[key] }); } catch (e) {}
+}
+function renderSettings() {
+  if (!$("opts")) return;
+  $("opts").replaceChildren(...OPTS.map(k => opt(k, !!prefs[k], () => setPref(k))));
+  $("quiet_opts").replaceChildren(opt("quiet", !!prefs.quiet, () => setPref("quiet")));
+  const list = $("agent_list"); list.replaceChildren();
+  for (const id of Object.keys(agents)) {
+    const a = agents[id] || {}, info = a.info || {};
+    list.append(el("div", { class: "row", style: "margin-top:10px" },
+      el("span", { class: "dot " + (info.seen && Date.now() - info.seen < 180000 ? "on" : "off") }),
+      el("b", { class: "grow" }, info.name || a.name || id),
+      el("button", { class: "btn danger", type: "button", onclick: () => removeAgent(id) }, t("remove"))));
+  }
+  pushState();
+}
+
+// ---------------------------------------------------------------- push notifications (Firebase Cloud Messaging)
+let swReg = null;
+const pushSupported = () => "Notification" in window && "serviceWorker" in navigator && "PushManager" in window;
+function pushState() {
+  const box = $("push_state"); if (!box) return;
+  box.replaceChildren();
+  if (!pushSupported()) { box.textContent = t("push_unsupported"); return; }
+  if (Notification.permission === "denied") { box.textContent = t("push_blocked"); return; }
+  if (Notification.permission === "granted" && store("go_token")) {
+    box.append(el("div", {}, t("push_ready")),
+      el("button", { class: "btn", type: "button", style: "margin-top:8px", onclick: testPush }, t("push_test")));
+    return;
+  }
+  box.append(el("button", { class: "btn primary", type: "button", onclick: enablePush }, t("push_on")));
+}
+function pushCard() {
+  $("push_card").classList.toggle("hidden", !user || view === "settings" || !pushSupported() || (Notification.permission === "granted" && !!store("go_token")));
+}
+async function enablePush() {
+  const msg = $("push_msg"); msg.textContent = ""; msg.className = "msg";
+  try {
+    if (!pushSupported()) throw new Error(t("push_unsupported"));
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") throw new Error(t("push_blocked"));
+    swReg = swReg || await navigator.serviceWorker.ready;
+    const M = await import(`${G}/firebase-messaging.js`);
+    const messaging = M.getMessaging(app);
+    const opts = { serviceWorkerRegistration: swReg };
+    if (firebaseConfig.vapidKey) opts.vapidKey = firebaseConfig.vapidKey;
+    const token = await M.getToken(messaging, opts);
+    if (!token) throw new Error("no token");
+    const id = token.slice(-24).replace(/[^A-Za-z0-9_-]/g, "_");
+    await D.set(D.ref(db, `users/${user.uid}/go/tokens/${id}`), { token, at: D.serverTimestamp(), ua: navigator.userAgent.slice(0, 160), lang: L ? "en" : "he" });
+    store("go_token", id);
+    msg.textContent = t("push_ready"); msg.className = "msg ok";
+    M.onMessage(messaging, p => {                     // page open: show it anyway (the service worker does it when closed)
+      const n = (p && (p.data || p.notification)) || {};
+      if (swReg) swReg.showNotification(n.title || "UniSlicer Go", { body: n.body || "", icon: "icon-192.png", tag: n.tag, data: { url: "./" } });
+    });
+  } catch (e) { msg.textContent = (e.message === t("push_blocked") || e.message === t("push_unsupported")) ? e.message : t("push_failed") + (e.message || e); msg.className = "msg bad"; }
+  pushCard(); pushState();
+}
+async function testPush() {
+  try {
+    const token = await auth.currentUser.getIdToken();
+    const r = await fetch("/.netlify/functions/notify", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ idToken: token, test: true, lang: L ? "en" : "he" }) });
+    const j = await r.json().catch(() => ({}));
+    alert(r.ok ? t("push_test_sent") : t("push_failed") + (j.error || r.status));
+  } catch (e) { alert(t("push_failed") + e.message); }
+}
+$("push_on").onclick = enablePush;
+
 // ---------------------------------------------------------------- install as an app
 let installPrompt = null;
-window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installPrompt = e; $("install").classList.remove("hidden"); });
-window.addEventListener("appinstalled", () => { installPrompt = null; $("install").classList.add("hidden"); });
+window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installPrompt = e; $("install_card").classList.remove("hidden"); });
+window.addEventListener("appinstalled", () => { installPrompt = null; $("install_card").classList.add("hidden"); });
 $("install").onclick = async () => {
   if (!installPrompt) return;
   installPrompt.prompt();
   try { await installPrompt.userChoice; } catch (e) {}
-  installPrompt = null; $("install").classList.add("hidden");
+  installPrompt = null; $("install_card").classList.add("hidden");
 };
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
-$("code").addEventListener("keydown", e => { if (e.key === "Enter") $("link").click(); });
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").then(r => { swReg = r; }).catch(() => {});
 boot().catch(e => { $("setup").classList.remove("hidden"); $("setup").append(el("div", { class: "msg bad" }, e.message)); });
 </script>
 </body>

@@ -1643,5 +1643,10 @@
  "This computer has PreForm Server {}. Version {} was checked and approved for UniSlicer.\n\nUpdate now? (about 160 MB. PreForm Server closes for a few minutes; if anything fails, the current one stays)": "На этом компьютере PreForm Server {}. Версия {} проверена и одобрена для UniSlicer.\n\nОбновить сейчас? (около 160 МБ. PreForm Server закроется на несколько минут; при сбое текущая версия останется)",
  "Updating PreForm Server to {}…": "Обновление PreForm Server до {}…",
  "PreForm Server was updated to {}.": "PreForm Server обновлён до {}.",
- "The PreForm Server update did not work - the current one stays and works. ({})": "Обновить PreForm Server не удалось - текущая версия остаётся и работает. ({})"
+ "The PreForm Server update did not work - the current one stays and works. ({})": "Обновить PreForm Server не удалось - текущая версия остаётся и работает. ({})",
+ "UniSlicer Go – printers on the phone": "UniSlicer Go – принтеры на телефоне",
+ "Link a phone (code)": "Привязать телефон (код)",
+ "Open UniSlicer Go": "Открыть UniSlicer Go",
+ "All the lab's printers (as in the \"All printers\" window) on your phone, from anywhere, with a Google account – view only, with notifications when a printer finishes or needs someone. Nothing is ever sent to the printers from the phone, and it never talks to them. UniSlicer must stay open on this computer. Printer passwords and keys never leave it.": "Все принтеры лаборатории (как в окне «Все принтеры») на телефоне, откуда угодно, с аккаунтом Google – только просмотр, с уведомлениями, когда принтер закончил или нужен человек. С телефона принтерам ничего не отправляется. UniSlicer должен оставаться открытым на этом компьютере.",
+ "Connected. {} sees all the printers in UniSlicer Go (view only) and gets notifications.": "Подключено. {} видит все принтеры в UniSlicer Go (только просмотр) и получает уведомления."
 }

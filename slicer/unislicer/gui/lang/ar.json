@@ -1643,5 +1643,10 @@
  "This computer has PreForm Server {}. Version {} was checked and approved for UniSlicer.\n\nUpdate now? (about 160 MB. PreForm Server closes for a few minutes; if anything fails, the current one stays)": "على هذا الحاسوب PreForm Server {}. تم فحص الإصدار {} واعتماده لـ UniSlicer.\n\nالتحديث الآن؟ (حوالي 160 ميغابايت. يُغلق PreForm Server لبضع دقائق؛ إذا فشل شيء يبقى الإصدار الحالي)",
  "Updating PreForm Server to {}…": "تحديث PreForm Server إلى {}…",
  "PreForm Server was updated to {}.": "تم تحديث PreForm Server إلى {}.",
- "The PreForm Server update did not work - the current one stays and works. ({})": "لم ينجح تحديث PreForm Server - يبقى الإصدار الحالي ويعمل. ({})"
+ "The PreForm Server update did not work - the current one stays and works. ({})": "لم ينجح تحديث PreForm Server - يبقى الإصدار الحالي ويعمل. ({})",
+ "UniSlicer Go – printers on the phone": "UniSlicer Go – الطابعات على الهاتف",
+ "Link a phone (code)": "ربط هاتف (رمز)",
+ "Open UniSlicer Go": "افتح UniSlicer Go",
+ "All the lab's printers (as in the \"All printers\" window) on your phone, from anywhere, with a Google account – view only, with notifications when a printer finishes or needs someone. Nothing is ever sent to the printers from the phone, and it never talks to them. UniSlicer must stay open on this computer. Printer passwords and keys never leave it.": "كل طابعات المختبر (كما في نافذة «كل الطابعات») على هاتفك من أي مكان بحساب Google – عرض فقط، مع إشعارات عندما تنتهي طابعة أو تحتاج إلى شخص. لا يُرسل أي أمر إلى الطابعات من الهاتف. يجب أن يبقى UniSlicer مفتوحًا على هذا الكمبيوتر.",
+ "Connected. {} sees all the printers in UniSlicer Go (view only) and gets notifications.": "متصل. يرى {} كل الطابعات في UniSlicer Go (عرض فقط) ويتلقى الإشعارات."
 }

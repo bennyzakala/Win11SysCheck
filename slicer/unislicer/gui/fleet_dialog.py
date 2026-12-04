@@ -152,10 +152,14 @@ class FleetDialog(QDialog):
         self.printers = network.load_printers()
         self.formlabs = None
         if collect_fn is None:
-            exe = str(getattr(main, "store", None).value("formlabs_exe", "") or "") if hasattr(main, "store") else ""
-            self.formlabs = fleet.FormlabsWatcher(exe)
+            if hasattr(main, "fleet_formlabs"):         # shared with the phone page's looks
+                self.formlabs = main.fleet_formlabs()
+            else:
+                exe = str(getattr(main, "store", None).value("formlabs_exe", "") or "") if hasattr(main, "store") else ""
+                self.formlabs = fleet.FormlabsWatcher(exe)
         self._collect = collect_fn or self._collect_all
         self.cards: list[fleet.Card] = []
+        self.cards_at = 0.0                  # when the cards were last read (the phone page uses fresh ones)
         v = QVBoxLayout(self)
         bar = QHBoxLayout()
         self.summary = QLabel(tr("fleet_looking"))
@@ -209,6 +213,7 @@ class FleetDialog(QDialog):
 
     def show_cards(self, cards):
         self.cards = sorted(cards or [], key=lambda c: (fleet.ORDER.get(c.kind, 9), c.name.lower()))
+        self.cards_at = time.time()
         while self.grid.count():
             w = self.grid.takeAt(0).widget()
             if w is not None:
