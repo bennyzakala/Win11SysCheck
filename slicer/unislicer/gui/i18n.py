@@ -1180,7 +1180,7 @@ STRINGS = {
     "fleet_clean_links": ("נקה חיבורי רשת שהמדפסת זוכרת", "Clear the network links the printer keeps"),
     "fleet_clean_ok": ("המדפסת התחברה וקיבלה \"ניתוק\" - החיבור הישן נוקה.", "The printer connected and was told \"disconnect\" - the old link is cleared."),
     "fleet_clean_none": ("המדפסת לא התחברה תוך 20 שניות - החיבור הישן מפנה למקום אחר. הפעל את המדפסת מחדש כשהיא פנויה.", "The printer did not connect within 20 s - its old link points elsewhere. Restart the printer while it is idle."),
-    "fleet_mini_tip": ("לחץ כדי להחזיר את חלון כל המדפסות (אפשר לגרור את הפס)", "Click to bring back the All printers window (the bar can be dragged)"),
+    "fleet_mini_tip": ("לחץ כדי להחזיר את חלון כל המדפסות", "Click to bring back the All printers window"),
     "net_sent": ("הקובץ {} נשלח אל {}", "{} was sent to {}"),
     "net_send_speed": ("{:.1f} MB נשלחו ב-{:.0f} שניות ({:.2f} MB לשנייה)", "{:.1f} MB sent in {:.0f} s ({:.2f} MB/s)"),
     "net_sent_started": ("הקובץ {} נשלח אל {} וההדפסה התחילה", "{} was sent to {} and printing started"),

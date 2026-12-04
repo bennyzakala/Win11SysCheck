@@ -1634,5 +1634,5 @@
  "The printer keeps network links: {}": "الطابعة تحتفظ باتصالات شبكة: {}",
  "UniSlicer clears them by itself (waits for the printer to connect and tells it to forget)": "يمسحها UniSlicer تلقائيًا (ينتظر اتصال الطابعة ويطلب منها النسيان)",
  "The automatic clearing did not work - restart the printer while it is idle": "لم ينجح المسح التلقائي - أعد تشغيل الطابعة وهي خاملة",
- "Click to bring back the All printers window (the bar can be dragged)": "انقر لإعادة نافذة كل الطابعات (يمكن سحب الشريط)"
+ "Click to bring back the All printers window": "انقر لإعادة نافذة كل الطابعات"
 }

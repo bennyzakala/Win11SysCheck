@@ -339,8 +339,8 @@ class FleetDialog(QDialog):
 
 class MiniBar(QFrame):
     """The dashboard minimised: a small bar at the bottom of UniSlicer with the same summary, kept up to
-    date; it blinks while a printer has finished or needs someone; a click brings the window back; it can be
-    dragged elsewhere in the window."""
+    date; it blinks while a printer has finished or needs someone; a click brings the window back. It sits
+    fixed in the middle of UniSlicer's status bar."""
 
     def __init__(self, main, on_click):
         super().__init__(main)
@@ -349,7 +349,7 @@ class MiniBar(QFrame):
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip(tr("fleet_mini_tip"))
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(10, 6, 10, 6)
+        lay.setContentsMargins(10, 1, 10, 1)
         icon = QLabel()
         icon.setPixmap(theme.icon("printer", theme.ACCENT, 18).pixmap(18, 18))
         lay.addWidget(icon)
@@ -361,8 +361,6 @@ class MiniBar(QFrame):
         lay.addWidget(up)
         self._alert = False
         self._phase = False
-        self._moved = None
-        self._press = None
         self.blink = QTimer(self)
         self.blink.setInterval(600)
         self.blink.timeout.connect(self._tick)
@@ -378,7 +376,7 @@ class MiniBar(QFrame):
             self._phase = False
             self._paint()
         self.adjustSize()
-        if self.isVisible() and self._moved is None:
+        if self.isVisible():
             self.place()
 
     def _tick(self):
@@ -393,35 +391,24 @@ class MiniBar(QFrame):
                            f" #FleetMini QLabel {{ color: {fg}; background: transparent; }}")
 
     def place(self):
+        """Fixed in the middle of UniSlicer's status bar (where the lab wanted it), never over the 3D view or
+        the Slice / Export buttons."""
         par = self.parentWidget()
         if par is None:
             return
         self.adjustSize()
-        if self._moved is not None:
-            x, y = self._moved
+        sb = par.statusBar() if hasattr(par, "statusBar") else None
+        if sb is not None and sb.isVisible():
+            g = sb.geometry()
+            h = min(self.sizeHint().height(), max(22, g.height() - 2))
+            self.setFixedHeight(h)
+            y = g.y() + (g.height() - h) // 2
         else:
-            # bottom centre, over the 3D view's hint line: the Slice / Export buttons (bottom right) stay free
-            x, y = (par.width() - self.width()) // 2, par.height() - self.height() - 62
-        self.move(max(0, min(x, par.width() - self.width())), max(0, min(y, par.height() - self.height())))
-
-    def mousePressEvent(self, e):
-        if e.button() == Qt.LeftButton:
-            self._press = (e.globalPosition().toPoint(), self.pos())
-        super().mousePressEvent(e)
-
-    def mouseMoveEvent(self, e):
-        if self._press is not None:
-            d = e.globalPosition().toPoint() - self._press[0]
-            if d.manhattanLength() > 6:
-                p = self._press[1] + d
-                self._moved = (p.x(), p.y())
-                self.place()
-        super().mouseMoveEvent(e)
+            y = par.height() - self.height() - 4
+        x = (par.width() - self.width()) // 2
+        self.move(max(0, x), max(0, y))
 
     def mouseReleaseEvent(self, e):
-        if e.button() == Qt.LeftButton and self._press is not None:
-            d = e.globalPosition().toPoint() - self._press[0]
-            self._press = None
-            if d.manhattanLength() <= 6:             # a click, not a drag: the window comes back
-                self.on_click()
+        if e.button() == Qt.LeftButton:            # a click: the window comes back
+            self.on_click()
         super().mouseReleaseEvent(e)

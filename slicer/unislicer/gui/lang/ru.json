@@ -1634,5 +1634,5 @@
  "The printer keeps network links: {}": "Принтер хранит сетевые подключения: {}",
  "UniSlicer clears them by itself (waits for the printer to connect and tells it to forget)": "UniSlicer очищает их сам (ждёт подключения принтера и велит забыть)",
  "The automatic clearing did not work - restart the printer while it is idle": "Автоочистка не удалась - перезапустите принтер в простое",
- "Click to bring back the All printers window (the bar can be dragged)": "Нажмите, чтобы вернуть окно «Все принтеры» (панель можно перетащить)"
+ "Click to bring back the All printers window": "Нажмите, чтобы вернуть окно «Все принтеры»"
 }

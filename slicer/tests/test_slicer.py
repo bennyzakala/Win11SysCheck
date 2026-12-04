@@ -13466,6 +13466,9 @@ def test_printers_dashboard_window(tmp_path):
         d.showMinimized(); app.processEvents()
         assert d.mini is not None and d.mini.isVisibleTo(w) and d.mini.parent() is w
         assert "1" in d.mini.text.text() and d.mini.blink.isActive()     # the CS+ is done: it blinks
+        sb = w.statusBar().geometry()                                     # fixed in the middle of the status bar
+        if w.statusBar().isVisible():
+            assert sb.top() <= d.mini.geometry().center().y() <= sb.bottom()
         d.mini.on_click(); app.processEvents()
         assert not d.mini.isVisibleTo(w) and not d.isMinimized()
         d.showMinimized(); app.processEvents()
