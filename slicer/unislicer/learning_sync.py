@@ -9,7 +9,7 @@ from __future__ import annotations
 import copy
 import json
 
-LOCAL_ONLY = ("enabled", "dismissed", "seed")      # this computer's own switches / dismissed tips
+LOCAL_ONLY = ("enabled", "dismissed", "seed", "support_zone_apply", "support_zones_off")      # this computer's own switches / dismissed tips
 MAX_BYTES = 1_500_000
 
 
@@ -82,6 +82,12 @@ def merge(local: dict, others: list[dict]) -> dict:
     for k in ("learned", "auto_applied"):
         out["repair"][k] = max(int(r.get(k, 0)) for r in rep)
     out["repair"]["auto"] = bool((local.get("repair") or {}).get("auto", False))      # this computer's switch
+    # where the supports are corrected: counts the largest seen, parts joined (support_learning)
+    from . import support_learning
+    out["support_zones"] = support_learning.merge_tables([d.get("support_zones") or {} for d in every])
+    for k in ("support_zone_apply", "support_zones_off"):          # this computer's own switches
+        if k in local:
+            out[k] = copy.deepcopy(local[k])
     # layout habits
     lays = [d.get("layout") or {} for d in every]
     lay = out.setdefault("layout", {})

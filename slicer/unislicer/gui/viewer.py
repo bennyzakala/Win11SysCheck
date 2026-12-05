@@ -1225,6 +1225,7 @@ class Viewer(QOpenGLWidget):
             self._draw_defects(mvp)
         if not preview:
             self._draw_marks(mvp)
+            self._draw_learned(mvp)
         self._draw_measure(mvp)
         cap = getattr(self, "layer_cap", None)
         if cap is not None and preview:
@@ -1578,6 +1579,55 @@ class Viewer(QOpenGLWidget):
                 except Exception:
                     pass
         GL.glDepthFunc(GL.GL_LEQUAL)              # as the view keeps it
+        GL.glEnable(GL.GL_DEPTH_TEST)
+        if not blend:
+            GL.glDisable(GL.GL_BLEND)
+
+    # ------------------------------------------------- green dots: supports added from what was learned
+    LEARNED_R = 0.55      # mm: the green dot under a support added by the learned rules
+
+    def set_learned(self, points: dict):
+        """Green dots under the supports that "Generate supports" added from what it learned from the user's
+        corrections (support_learning). ``points``: uid -> (N, 3) contact points as drawn."""
+        self.learned = {uid: np.asarray(p, dtype=np.float64).reshape(-1, 3) for uid, p in (points or {}).items()
+                        if p is not None and len(p)}
+        self._learned_new = True
+        self.update()
+
+    def _draw_learned(self, mvp):
+        learned = getattr(self, "learned", {})
+        if not learned:
+            return
+        if getattr(self, "_learned_new", True) or getattr(self, "_learned_buf", None) is None:
+            old = getattr(self, "_learned_buf", None)
+            if old is not None:
+                self._trash(old)
+            pts = np.vstack([p for uid, p in learned.items()
+                             if not (uid in self.objects and self.objects[uid].get("hidden"))] or [np.zeros((0, 3))])
+            a = np.linspace(0, 2 * np.pi, 13)
+            r = self.LEARNED_R
+            tris = []
+            for p in pts:
+                z = p[2] - 0.04
+                ring = np.c_[p[0] + r * np.cos(a), p[1] + r * np.sin(a), np.full(len(a), z)]
+                for i in range(len(a) - 1):
+                    tris += [[p[0], p[1], z], ring[i], ring[i + 1]]
+            self._learned_buf = _Buffer(np.array(tris, dtype=np.float32).reshape(-1, 3), [3])
+            self._learned_new = False
+        GL.glUseProgram(self._line_prog)
+        GL.glUniformMatrix4fv(self._u(self._line_prog, "uMVP"), 1, GL.GL_TRUE, mvp.astype(np.float32))
+        blend = GL.glIsEnabled(GL.GL_BLEND)
+        GL.glEnable(GL.GL_BLEND)
+        GL.glBlendFunc(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA)
+        for depth, alpha in ((False, 0.3), (True, 1.0)):       # faint through the model, full in sight
+            if depth:
+                GL.glEnable(GL.GL_DEPTH_TEST)
+                GL.glDepthFunc(GL.GL_LEQUAL)
+            else:
+                GL.glDisable(GL.GL_DEPTH_TEST)
+            GL.glUniform4f(self._u(self._line_prog, "uColor"), 0.09, 0.78, 0.6, alpha)
+            self._learned_buf.draw(GL.GL_TRIANGLES)
+        GL.glDepthFunc(GL.GL_LEQUAL)
         GL.glEnable(GL.GL_DEPTH_TEST)
         if not blend:
             GL.glDisable(GL.GL_BLEND)

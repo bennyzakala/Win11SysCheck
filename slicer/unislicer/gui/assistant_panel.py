@@ -49,6 +49,8 @@ class AssistantPanel(QFrame):
     shareToggled = Signal(bool)
     syncRequested = Signal()
     closeRequested = Signal()
+    supportRuleToggled = Signal(str, bool)   # "<model>|<zone>", on
+    supportRulesReset = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -119,6 +121,28 @@ class AssistantPanel(QFrame):
         self.learn_layout_btn.clicked.connect(self.learnLayoutRequested.emit)
         row.addWidget(self.learn_layout_btn, 0, Qt.AlignTop)
         lay.addLayout(row)
+        # where the user corrects the automatic supports (support_learning): one row per zone, with its switch
+        self.sup_rules = QFrame()
+        self.sup_rules.setStyleSheet(f"QFrame {{ background: {theme.SURFACE_2}; border-radius: 10px; }}")
+        sv = QVBoxLayout(self.sup_rules)
+        sv.setContentsMargins(10, 8, 10, 8)
+        sv.setSpacing(4)
+        st = QLabel(tr("sup_rules_title"))
+        st.setStyleSheet("font-weight: 600;")
+        st.setWordWrap(True)
+        sv.addWidget(st)
+        self.sup_rules_rows = QVBoxLayout()
+        self.sup_rules_rows.setSpacing(2)
+        sv.addLayout(self.sup_rules_rows)
+        note = QLabel(tr("sup_rules_note"))
+        note.setObjectName("Faint")
+        note.setWordWrap(True)
+        sv.addWidget(note)
+        self.sup_rules_reset = QPushButton(tr("sup_rules_reset"))
+        self.sup_rules_reset.clicked.connect(self.supportRulesReset.emit)
+        sv.addWidget(self.sup_rules_reset, 0, Qt.AlignLeft)
+        self.sup_rules.hide()
+        lay.addWidget(self.sup_rules)
         self.auto_repair = QCheckBox(tr("rr_auto_toggle"))
         self.auto_repair.setToolTip(tr("rr_auto_tip"))
         self.auto_repair.toggled.connect(self.autoRepairToggled.emit)
@@ -193,6 +217,47 @@ class AssistantPanel(QFrame):
         if total:
             lines.append(tr("learned_prints").format(total, prints.get("success", 0)))
         self.learned.setText("\n".join(lines))
+
+    @staticmethod
+    def support_rule_text(r: dict) -> str:
+        """One zone as a line: "Crown / bridge · rim: you add supports, about 1.2 mm apart (4 parts)"."""
+        model = tr("sup_model_" + r["model"]) if r["model"] != "other" else tr("sup_model_other")
+        where = f"{model} · {tr('sup_zone_' + r['zone'])}"
+        rule = r.get("rule")
+        if rule:
+            what = tr("sup_rule_add" if rule["kind"] == "add" else "sup_rule_remove").format("", f"{rule['gap']:.1f}")
+            return tr("sup_rule_line").format(where, what.strip(" :"), rule["parts"])
+        return tr("sup_rule_pending").format(where, r["adds"], r["removes"], r["needs"])
+
+    def set_support_rules(self, rows: list[dict]):
+        key = [(r["key"], repr(r.get("rule")), r["adds"], r["removes"], r["on"]) for r in rows]
+        if key == getattr(self, "_rules_key", None):
+            return
+        self._rules_key = key
+        while self.sup_rules_rows.count():
+            w = self.sup_rules_rows.takeAt(0).widget()
+            if w is not None:
+                w.deleteLater()
+        for r in rows:
+            if r.get("rule"):
+                # the switch and its line side by side: a checkbox's own text does not wrap (it was cut off)
+                w = QWidget()
+                h = QHBoxLayout(w)
+                h.setContentsMargins(0, 0, 0, 0)
+                h.setSpacing(6)
+                box = QCheckBox()
+                box.setChecked(r["on"])
+                box.toggled.connect(lambda on, k=r["key"]: self.supportRuleToggled.emit(k, on))
+                h.addWidget(box, 0, Qt.AlignTop)
+                text = QLabel(self.support_rule_text(r))
+                text.setWordWrap(True)
+                h.addWidget(text, 1)
+            else:
+                w = QLabel(self.support_rule_text(r))
+                w.setObjectName("Faint")
+                w.setWordWrap(True)
+            self.sup_rules_rows.addWidget(w)
+        self.sup_rules.setVisible(bool(rows))
 
     def set_suggestions(self, items: list[Suggestion]):
         # the same suggestions as shown: nothing to build (rebuilding the rows, each with its style, held the

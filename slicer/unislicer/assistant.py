@@ -5,7 +5,9 @@ Everything is local: a small JSON file in the user's UniSlicer folder. Nothing i
 What it learns
 - orientation: when the user changes an orientation chosen by auto-orient, the weights of the orientation
   score move towards the user's choice (pairwise logistic update on normalised features);
-- supports: supports added or removed after auto-generation change the density and the overhang angle;
+- supports: supports added or removed after auto-generation change the density and the overhang angle, and
+  WHERE they were added / removed (crown rim, inside, ...) becomes a rule once seen on 3 parts
+  (support_learning) - applied as extra / fewer points, never by changing the settings on screen;
 - print results: reported failures adjust supports / orientation and produce targeted suggestions;
 - layout: the options picked in Auto layout and how the user rearranges parts afterwards (gap between
   parts, distance from the plate edge, centred or gathered in a corner) become the next layout's defaults;
@@ -21,7 +23,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import profiles
+from . import profiles, support_learning
 from .orient import DEFAULT_WEIGHTS, FEATURES
 from .settings import SCHEMA_BY_KEY, Config
 
@@ -58,6 +60,10 @@ def _default_data() -> dict:
         "rescue": {"by_sig": {}, "rescued": 0, "failed": 0},
         # model repairs learned from the user: problem fingerprint -> the repair they ran (and how often)
         "repair": {"by_sig": {}, "learned": 0, "auto": False, "auto_applied": 0},
+        # where the user corrects the automatic supports: "<model type>|<zone>" -> counts (support_learning)
+        "support_zones": {},
+        "support_zone_apply": True,         # this computer's switch: add what was learned to "Generate supports"
+        "support_zones_off": [],            # rules the user switched off (this computer)
     }
 
 
@@ -170,6 +176,7 @@ class Assistant:
             return False
         enabled = self.data.get("enabled", True)
         auto_repair = bool(self.data.get("repair", {}).get("auto", False))
+        zone_apply = bool(self.data.get("support_zone_apply", True))
         data = _default_data()
         try:
             _merge_saved(data, saved)           # each part checked for its kind; weights of another length left out
@@ -181,6 +188,7 @@ class Assistant:
         # this computer's own switch: a file from a computer with auto repair on turned it on here, and every
         # later file was repaired without a click
         data.setdefault("repair", {})["auto"] = auto_repair
+        data["support_zone_apply"] = zone_apply
         data["epoch"] = time.time()                # replaces the shared learning too
         self.data = data
         self.save()
@@ -200,8 +208,10 @@ class Assistant:
 
     def reset(self) -> None:
         enabled = self.data.get("enabled", True)
+        zone_apply = bool(self.data.get("support_zone_apply", True))
         self.data = _default_data()
         self.data["enabled"] = enabled
+        self.data["support_zone_apply"] = zone_apply
         self.data["epoch"] = time.time()          # the other computers' older learning does not come back
         self.save()
 
@@ -270,6 +280,63 @@ class Assistant:
         s["sessions"] += 1
         self.save()
         return True
+
+    # ------------------------------------------- where supports are corrected (support_learning)
+    def learn_support_zones(self, model: str, part: str, auto_zones: list, adds: list, removes: list) -> bool:
+        """One part's finished session: the zone of each automatic support and (zone, gap) of each support the
+        user added / removed. True when a correction was learned."""
+        if not self.enabled or (not adds and not removes):
+            # a session without corrections still says the automatic supports were right there
+            if self.enabled and auto_zones:
+                support_learning.record(self.data.setdefault("support_zones", {}), model, part, auto_zones, [], [])
+                self.save()
+            return False
+        support_learning.record(self.data.setdefault("support_zones", {}), model, part, auto_zones, adds, removes)
+        self.save()
+        return True
+
+    @property
+    def support_zone_apply(self) -> bool:
+        return bool(self.data.get("support_zone_apply", True))
+
+    def set_support_zone_apply(self, on: bool) -> None:
+        self.data["support_zone_apply"] = bool(on)
+        self.save()
+
+    def support_rules(self, model: str) -> dict:
+        """zone -> rule for this model type, as "Generate supports" applies them (none when switched off)."""
+        if not self.enabled or not self.support_zone_apply:
+            return {}
+        return support_learning.rules_for(self.data.get("support_zones") or {}, model,
+                                          set(self.data.get("support_zones_off") or []))
+
+    def support_zone_rows(self) -> list[dict]:
+        """Every zone with corrections, for the assistant window: key, model, zone, rule (or None), counts,
+        how many more parts it needs, and whether it is switched on."""
+        out = []
+        off = set(self.data.get("support_zones_off") or [])
+        for key, st in sorted((self.data.get("support_zones") or {}).items()):
+            if not isinstance(st, dict) or "|" not in key or not (st.get("adds") or st.get("removes")):
+                continue
+            model, zone = key.split("|", 1)
+            rule = support_learning.rule_of(st, zone)
+            parts = max(len(set(st.get("add_parts") or [])), len(set(st.get("rm_parts") or [])))
+            out.append({"key": key, "model": model, "zone": zone, "rule": rule, "adds": int(st.get("adds", 0)),
+                        "removes": int(st.get("removes", 0)), "parts": parts,
+                        "needs": max(0, support_learning.MIN_PARTS - parts), "on": key not in off})
+        return out
+
+    def set_support_rule(self, key: str, on: bool) -> None:
+        off = [k for k in self.data.get("support_zones_off") or [] if k != key]
+        if not on:
+            off.append(key)
+        self.data["support_zones_off"] = off
+        self.save()
+
+    def reset_support_zones(self) -> None:
+        self.data["support_zones"] = {}
+        self.data["support_zones_off"] = []
+        self.save()
 
     # --------------------------------------------------------------- layout
     def record_layout_choice(self, options: dict) -> None:
@@ -595,6 +662,7 @@ class Assistant:
             "repairs_learned": int(self.data.get("repair", {}).get("learned", 0)),
             "repairs_auto": int(self.data.get("repair", {}).get("auto_applied", 0)),
             "auto_repair": self.auto_repair,
+            "support_rules": sum(1 for r in self.support_zone_rows() if r["rule"] and r["on"]),
         }
 
 

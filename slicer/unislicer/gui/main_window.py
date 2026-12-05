@@ -925,6 +925,18 @@ class MainWindow(QMainWindow):
         self.auto_complete_box.toggled.connect(
             lambda on: self.store.setValue("auto_complete_supports", "true" if on else "false"))
         sl.addWidget(self.auto_complete_box)
+        # what was learned from the user's own corrections (support_learning): added to "Generate supports" as
+        # extra / fewer points (green), never by changing the spacing or angle on screen
+        self.learned_sup_box = QCheckBox(tr("sup_learned_apply"))
+        self.learned_sup_box.setToolTip(tr("sup_learned_apply_tip"))
+        self.learned_sup_box.setChecked(self.assistant.support_zone_apply)
+        self.learned_sup_box.toggled.connect(self._toggle_learned_supports)
+        sl.addWidget(self.learned_sup_box)
+        self.learned_sup_note = QLabel("")
+        self.learned_sup_note.setObjectName("Faint")
+        self.learned_sup_note.setWordWrap(True)
+        self.learned_sup_note.setVisible(False)
+        sl.addWidget(self.learned_sup_note)
         self.sup_info = QLabel(tr("sup_none"))
         self.sup_info.setObjectName("Faint")
         self.sup_info.setWordWrap(True)
@@ -1251,6 +1263,8 @@ class MainWindow(QMainWindow):
         self.assistant_panel.syncRequested.connect(lambda: self.sync_learning(manual=True))
         self.assistant_panel.importRequested.connect(self.import_learning)
         self.assistant_panel.autoRepairToggled.connect(self._on_auto_repair_toggled)
+        self.assistant_panel.supportRuleToggled.connect(self._on_support_rule_toggled)
+        self.assistant_panel.supportRulesReset.connect(self._on_support_rules_reset)
         self.assistant_panel.closeRequested.connect(lambda: self.assistant_wrap.hide())
         awrap = QWidget()
         awrap.setObjectName("Overlay")
@@ -2711,6 +2725,7 @@ class MainWindow(QMainWindow):
             return
         self.status.setText(tr("learn_layout_done").format(tpl["count"], tpl["spacing"]))
         self.assistant_panel.set_learning(self.assistant.enabled, self.assistant.summary())
+        self.assistant_panel.set_support_rules(self.assistant.support_zone_rows())
 
     def arrange_objects(self):
         """Quick auto layout (A) with the options learned from earlier layouts."""
@@ -4164,7 +4179,8 @@ class MainWindow(QMainWindow):
             self._added_in_job = []
             self._refresh_objects(select=[u for u in added if any(o.uid == u for o in self.objects)][-1:] or None)
 
-    PER_PART_CACHES = ("_support_cache", "_geometry_cache", "_column_maps", "_label_cache", "_slice_label_cache")
+    PER_PART_CACHES = ("_support_cache", "_geometry_cache", "_column_maps", "_label_cache", "_slice_label_cache",
+                       "_zone_ctx")
 
     def _forget_removed(self, uids: set):
         """Parts that left the plate (deleted, replaced, undone): their cached previews go, and the meshes
@@ -4197,6 +4213,8 @@ class MainWindow(QMainWindow):
             self._schedule_joints()                  # joined rafts follow the parts
             if any("marked_points" in o.__dict__ for o in self.objects) or getattr(self.viewer, "marks", None):
                 self._show_marks()                   # the red marks follow the parts too
+            if any("learned_points" in o.__dict__ for o in self.objects) or getattr(self.viewer, "learned", None):
+                self._show_learned()                 # and the green dots of the learned supports
         outside = {o.uid: o.name for o in out_of_bounds(self.objects, cfg["bed_x"], cfg["bed_y"], cfg["max_z"], rect=plate_rect(cfg), region=plate_region(cfg))}
         uids = {o.uid for o in self.objects}
         for uid in list(self.viewer.objects):
@@ -5751,11 +5769,47 @@ class MainWindow(QMainWindow):
         return hit[1], hit[2]
 
     def _drop_supports(self, o: SceneObject):
+        o.__dict__.pop("learned_points", None)
         if o.__dict__.pop("marked_points", None) is not None:
             self._show_marks()
         if o.support_points is not None:
             o.support_points = None
             self.status.setText(tr("supports_cleared"))
+
+    def _set_learned(self, o: SceneObject, world_points, lift: float):
+        """Remember which of a part's supports the learned rules added (green dots), in its own frame."""
+        pts = np.asarray(world_points, dtype=np.float64).reshape(-1, 3)
+        if not len(pts):
+            o.__dict__.pop("learned_points", None)
+            return
+        m = o.world_matrix()
+        o.__dict__["learned_points"] = (pts - [0, 0, lift] - m[:3, 3]) @ np.linalg.inv(m[:3, :3]).T
+
+    def _learned_world(self, o: SceneObject, lift: float):
+        """The learned supports the part still has (one removed by hand loses its dot), as drawn now."""
+        local = o.__dict__.get("learned_points")
+        if local is None or not len(local) or o.support_points is None or not len(o.support_points):
+            return None
+        sp = np.asarray(o.support_points, dtype=np.float64)
+        still = np.array([bool(np.any(np.all(np.abs(sp - p) < 1e-5, axis=1))) for p in local])
+        if not still.any():
+            return None
+        m = o.world_matrix()
+        return local[still] @ m[:3, :3].T + m[:3, 3] + [0, 0, lift]
+
+    def _show_learned(self):
+        if not hasattr(self, "viewer") or not hasattr(self.viewer, "set_learned"):
+            return
+        cfg = self.settings.config()
+        lift = self._lift(cfg)
+        dots = {}
+        for o in self.objects:
+            if o.role == "cutter" or not self._shows_supports(o):
+                continue
+            w = self._learned_world(o, lift)
+            if w is not None:
+                dots[o.uid] = w
+        self.viewer.set_learned(dots)
 
     def _set_marks(self, o: SceneObject, world_points, lift: float):
         """Keep a part's unsupported high overhang points (red marks), in its own frame like its supports."""
@@ -5870,25 +5924,39 @@ class MainWindow(QMainWindow):
         # the part's own settings (a crown's or a model's preset) with the density and angle learned from earlier
         # edits on top: laid under them, the preset replaced what was learned and dental parts never got it
         ocfgs = [self.assistant.learned_config(o.config(cfg)) for o, _m, _x in jobs]
+        # what was learned from the user's own corrections, per part type (support_learning): extra / fewer
+        # points where they always add / remove them - shown green, the settings on screen untouched
+        from .. import support_learning
+        rules = [self.assistant.support_rules(support_learning.model_key(ocfg)) for ocfg in ocfgs]
 
         def work():
             # each part's support points on every core at once (the worker pool), off the window's thread (a jaw
             # model takes ~0.5 s); the window waits without input meanwhile
             from .. import parallel
             if parallel.busy():                      # behind a (pre-)slice it would wait: here, as before
-                return [(*sla_supports.points_job(mesh, matrix, lift, ocfg), ocfg)
-                        for (_o, mesh, matrix), ocfg in zip(jobs, ocfgs)]
+                return [(*support_learning.points_job(mesh, matrix, lift, ocfg, rule), ocfg)
+                        for (_o, mesh, matrix), ocfg, rule in zip(jobs, ocfgs, rules)]
             # the geometry only: the mesh carries the view's picking tables (~3x its size) to the workers otherwise
-            got = parallel.run_chunks(sla_supports.points_job,
-                                      [(Mesh(mesh.vertices, mesh.faces, mesh.name), matrix, lift, ocfg)
-                                       for (_o, mesh, matrix), ocfg in zip(jobs, ocfgs)],
+            got = parallel.run_chunks(support_learning.points_job,
+                                      [(Mesh(mesh.vertices, mesh.faces, mesh.name), matrix, lift, ocfg, rule)
+                                       for (_o, mesh, matrix), ocfg, rule in zip(jobs, ocfgs, rules)],
                                       weights=[len(mesh.faces) + 1 for _o, mesh, _x in jobs])
             return [(pts, report, ocfg) for (pts, report), ocfg in zip(got, ocfgs)]
 
         results = self._in_background(work) if jobs else []
         marked_total = 0
+        learned_added = learned_removed = 0
         for (o, _mesh, _matrix), (pts, report, ocfg) in zip(jobs, results):
-            o.set_world_support_points(sla_supports.drop_keepout(pts, o.world_keepout(lift)), lift)
+            n_new = int(report.get("learned_added", 0) or 0)
+            learned_removed += int(report.get("learned_removed", 0) or 0)
+            new_pts = pts[len(pts) - n_new:] if n_new else np.zeros((0, 3))
+            keep = sla_supports.drop_keepout(pts, o.world_keepout(lift))
+            if len(keep) != len(pts) and n_new:      # a keep-out zone took some: the learned rows by position
+                kept = {tuple(np.round(p, 6)) for p in keep}
+                new_pts = np.array([p for p in new_pts if tuple(np.round(p, 6)) in kept]).reshape(-1, 3)
+            o.set_world_support_points(keep, lift)
+            self._set_learned(o, new_pts, lift)
+            learned_added += len(new_pts)
             marks = sla_supports.drop_keepout(np.asarray(report.get("marked", np.zeros((0, 3)))).reshape(-1, 3),
                                               o.world_keepout(lift)) if len(report.get("marked", ())) else np.zeros((0, 3))
             self._set_marks(o, marks, lift)
@@ -5899,11 +5967,19 @@ class MainWindow(QMainWindow):
             else:
                 self._fit_down.discard(o.uid)
             o.__dict__["support_session"] = {"auto": len(o.support_points), "added": [], "removed": 0,
-                                             "threshold": ocfg["support_angle"]}
+                                             "threshold": ocfg["support_angle"],
+                                             # where it was corrected (support_learning): (zone, gap) of each
+                                             # support added / removed by hand
+                                             "model": support_learning.model_key(ocfg), "part": o.name or o.uid,
+                                             "zone_adds": [], "zone_removes": []}
         self._objects_changed(refresh_list=False)
         msg = tr("sup_generated_hint") + (" " + tr("sup_skipped_direct").format(skipped) if skipped else "")
         if upside:
             msg = "⚠ " + tr("fit_faces_plate").format(", ".join(upside[:3]) + ("…" if len(upside) > 3 else "")) + " " + msg
+        if learned_added or learned_removed:
+            what = ([tr("sup_learned_added").format(learned_added)] if learned_added else []) + \
+                   ([tr("sup_learned_removed").format(learned_removed)] if learned_removed else [])
+            msg = tr("sup_learned_applied").format(", ".join(what)) + " " + msg
         if marked_total:
             msg = "⚠ " + tr("sup_marked").format(marked_total, f"{cfg['sla_jaw_zone']:g}") + " " + msg
         if cfg["sla_elevation"] < 0.5 and jobs:
@@ -5911,6 +5987,7 @@ class MainWindow(QMainWindow):
             msg = "⚠ " + tr("sup_no_height") + " " + msg
         self.status.setText(msg)
         self._show_marks()
+        self._show_learned()
         if jobs and self.auto_complete_box.isChecked():
             # the lab: after Auto-generate, the red marks and the islands get their supports by themselves too
             # (two clicks they made every time) - in the same Ctrl+Z as the generation
@@ -6248,7 +6325,9 @@ class MainWindow(QMainWindow):
         o.set_world_support_points(np.vstack([pts, p[None, :]]), lift)
         session = o.__dict__.get("support_session")
         if session is not None:
-            session["added"].append(self._surface_angle(o, p - [0, 0, lift]))
+            angle = self._surface_angle(o, p - [0, 0, lift])
+            session["added"].append(angle)
+            self._note_correction(o, session, p, pts, lift, added=True, angle=angle)
         self._objects_changed(refresh_list=False)
         self.status.setText(tr("sup_added_one"))
 
@@ -6261,6 +6340,78 @@ class MainWindow(QMainWindow):
         if "caster" not in geo:
             geo["caster"] = sla_supports.caster_for(world)
         return sla_supports.underside_contact(geo["caster"], p)
+
+    def _on_support_rule_toggled(self, key: str, on: bool):
+        self.assistant.set_support_rule(key, on)
+        self._update_learned_note()
+
+    def _on_support_rules_reset(self):
+        if QMessageBox.question(self, tr("assistant"), tr("sup_rules_reset_q")) != QMessageBox.Yes:
+            return
+        self.assistant.reset_support_zones()
+        self.assistant_panel.set_support_rules(self.assistant.support_zone_rows())
+        self._update_learned_note()
+
+    def _toggle_learned_supports(self, on: bool):
+        self.assistant.set_support_zone_apply(on)
+        self._update_learned_note()
+
+    def learned_support_text(self, model: str) -> str:
+        """One line: what "Generate supports" adds / removes for this part type from what it learned."""
+        rules = self.assistant.support_rules(model)
+        parts = []
+        for zone in ("low", "rim", "inner"):
+            r = rules.get(zone)
+            if r:
+                parts.append(tr("sup_rule_add" if r["kind"] == "add" else "sup_rule_remove")
+                             .format(tr("sup_zone_" + zone), f"{r['gap']:.1f}"))
+        if not parts:
+            return ""
+        return tr("sup_learned_note").format(tr("sup_model_" + model) if model != "other" else tr("sup_model_other"),
+                                             "; ".join(parts), max(r["parts"] for r in rules.values()))
+
+    def _update_learned_note(self):
+        lab = getattr(self, "learned_sup_note", None)
+        if lab is None:
+            return
+        from .. import support_learning
+        try:
+            o = (self.selected_objects() or list(self.objects) or [None])[0]
+            cfg = self.settings.config()
+            model = support_learning.model_key(o.config(cfg) if o is not None else cfg)
+        except Exception:
+            model = "other"
+        text = self.learned_support_text(model) if self.learned_sup_box.isChecked() else ""
+        lab.setText(text)
+        lab.setVisible(bool(text))
+        self.learned_sup_box.setVisible(bool(self.assistant.support_zone_rows()))
+
+    def _note_correction(self, o: SceneObject, session: dict, p, others, lift: float, added: bool,
+                         angle: float | None = None) -> None:
+        """Where a support was added / removed by hand after "Generate supports": its zone on the part (crown
+        rim, inside, where it starts ...) and how far the nearest other support was - what support_learning
+        learns from. A support put on a wall teaches nothing (placed there for another reason)."""
+        from .. import support_learning
+        if "zone_adds" not in session:
+            return
+        if added and angle is not None and angle <= support_learning.WALL_DEG:
+            return
+        try:
+            item = (self._zone_context(o, lift).zone(p), support_learning.nearest_gap(p, others))
+        except Exception:
+            return
+        session["zone_adds" if added else "zone_removes"].append(item)
+
+    def _zone_context(self, o: SceneObject, lift: float):
+        """The part's zones seen from below (support_learning.Context), kept while it stays where it is."""
+        from .. import support_learning
+        key = (o.world_matrix().tobytes(), round(float(lift), 4), id(o.mesh))
+        cache = self.__dict__.setdefault("_zone_ctx", {})
+        hit = cache.get(o.uid)
+        if hit is None or hit[0] != key:
+            world = o.mesh.transform(o.world_matrix()).translated([0, 0, lift])
+            hit = cache[o.uid] = (key, support_learning.Context(world))
+        return hit[1]
 
     @staticmethod
     def _surface_angle(o: SceneObject, point) -> float:
@@ -6378,10 +6529,14 @@ class MainWindow(QMainWindow):
         self.viewer.set_highlight(None)
         self._hover_key = None
         self.status.setText(tr("sup_removed_one"))
+        world = o.world_support_points(self._lift(self.settings.config()))
         o.support_points = np.delete(o.support_points, k, axis=0)
         session = o.__dict__.get("support_session")
         if session is not None:
             session["removed"] += 1
+            if world is not None and k < len(world):
+                self._note_correction(o, session, world[k], np.delete(world, k, axis=0),
+                                      self._lift(self.settings.config()), added=False)
         self._objects_changed(refresh_list=False)
 
     def _update_support_info(self):
@@ -6395,6 +6550,7 @@ class MainWindow(QMainWindow):
             self.sup_info.setText(tr("sup_count").format(sum(counts)))
         else:
             self.sup_info.setText(tr("sup_none"))
+        self._update_learned_note()
 
     # ================================================================ settings
     @staticmethod
@@ -7750,12 +7906,23 @@ class MainWindow(QMainWindow):
             if session is not None:
                 learned |= self.assistant.learn_support_edits(session["auto"], session["added"], session["removed"],
                                                               session["threshold"])
+                if session.get("zone_adds") or session.get("zone_removes"):
+                    # corrected: the supports it has now are what the corrections are measured against
+                    try:
+                        lift = self._lift(cfg)
+                        now = o.world_support_points(lift)
+                        zones = self._zone_context(o, lift).zones(now) if now is not None else []
+                    except Exception:
+                        zones = []
+                    learned |= self.assistant.learn_support_zones(session["model"], session["part"], zones,
+                                                                  session["zone_adds"], session["zone_removes"])
         if getattr(self, "_layout_pending", False):
             from .. import layout
             self._layout_pending = False
             learned |= self.assistant.learn_layout(layout.layout_stats(self.objects, plate_rect(cfg)))
         if learned:
             self.status.setText(tr("assistant_learned"))
+            self._update_learned_note()
 
     def _scene_context(self) -> dict:
         cfg = self.settings.config()
@@ -7980,6 +8147,7 @@ class MainWindow(QMainWindow):
             items = self.assistant.suggestions(self._scene_context())
         self.assistant_panel.set_suggestions(items)
         self.assistant_panel.set_learning(self.assistant.enabled, self.assistant.summary())
+        self.assistant_panel.set_support_rules(self.assistant.support_zone_rows())
         problems = [s for s in items if s.kind == "problem"]
         self.assistant_btn.setText(f"{tr('assistant')} ({len(items)})" if items else tr("assistant"))
         self.assistant_btn.setIcon(theme.icon("bulb", theme.WARNING if problems else (theme.ACCENT if items else theme.TEXT), 18))
@@ -8116,6 +8284,7 @@ class MainWindow(QMainWindow):
         items = extra + self.assistant.suggestions(self._scene_context())
         self.assistant_panel.set_suggestions(items)
         self.assistant_panel.set_learning(self.assistant.enabled, self.assistant.summary())
+        self.assistant_panel.set_support_rules(self.assistant.support_zone_rows())
 
     def _on_learning_toggled(self, on):
         self.assistant.set_enabled(on)
@@ -8208,6 +8377,7 @@ class MainWindow(QMainWindow):
             self.store.setValue("learning_sync_peers", len(others))
             self._show_sync_status()
             self.assistant_panel.set_learning(self.assistant.enabled, self.assistant.summary())
+            self.assistant_panel.set_support_rules(self.assistant.support_zone_rows())
             if manual:
                 self.status.setText(tr("learn_sync_done").format(len(others)))
 

@@ -14389,3 +14389,194 @@ def test_unislicer_go_notifications_follow_the_dashboard_cards():
                                                                                  "watchdog.mjs"))
     for model in ("phrozen_sonic_xl_4k_plus", "asiga_max2_62", "formlabs_form4b"):
         assert os.path.exists(os.path.join(root, "printers", model + ".png")) and model in page
+
+
+def _flipped_bridge():
+    """A 3-unit bridge standing on its occlusal side (three crown caps side by side, opening up)."""
+    parts, off = [], 0
+    for w_, dx in ((8.5, 0.0), (7.5, 8.2), (10.0, 17.6)):
+        m = primitives.crown_cap(w_, 8.0)
+        v = np.asarray(m.vertices, dtype=float).copy()
+        v[:, 2] = -v[:, 2]
+        v[:, 1] = -v[:, 1]
+        v[:, 0] += dx
+        parts.append(Mesh(v, np.asarray(m.faces), "t"))
+    b = Mesh.merge(parts, "TDF-SOD260049999-044-P-14-16-B")
+    return b.translated([0, 0, -float(b.bounds[0][2])])
+
+
+def test_support_corrections_become_a_rule_only_after_three_parts_and_never_move_the_settings(tmp_path):
+    """Lab, 2026-12-05: learn from the supports added / removed by hand. A zone (crown rim, inside, where the
+    part starts) becomes a rule only after 3 different parts corrected the same way; the part where it starts is
+    never thinned; each rule and the whole learning can be switched off; it is shared between the computers but
+    the switches stay each computer's own."""
+    from unislicer import learning_sync, support_learning as sl
+    from unislicer.assistant import Assistant
+    a = Assistant(str(tmp_path))
+    for i in range(2):
+        a.learn_support_zones("cb", f"P{i}", ["rim"] * 10 + ["inner"] * 6, [("rim", 1.1), ("rim", 1.3)],
+                              [("inner", 2.2)])
+    assert a.support_rules("cb") == {}                                     # two parts: not yet
+    a.learn_support_zones("cb", "P1", ["rim"] * 10, [("rim", 1.2)], [])    # the same part again counts once
+    assert a.support_rules("cb") == {}
+    a.learn_support_zones("cb", "P2", ["rim"] * 10 + ["inner"] * 6, [("rim", 1.2)], [("inner", 2.0)])
+    r = a.support_rules("cb")
+    assert r["rim"]["kind"] == "add" and abs(r["rim"]["gap"] - 1.2) < 0.11 and r["rim"]["parts"] == 3
+    assert r["inner"]["kind"] == "remove" and abs(r["inner"]["gap"] - 2.1) < 0.11
+    assert a.support_rules("die") == {}                                    # per part type
+    for i in range(4):                                                     # where it starts: never thinned
+        a.learn_support_zones("cb", f"Q{i}", ["low"] * 5, [], [("low", 0.5)])
+    assert "low" not in a.support_rules("cb")
+    # a session without corrections only says the automatic supports were right there
+    before = dict(a.data["support_zones"]["cb|rim"])
+    assert not a.learn_support_zones("cb", "P9", ["rim"] * 7, [], [])
+    assert a.data["support_zones"]["cb|rim"]["auto"] == before["auto"] + 7
+    assert a.data["support_zones"]["cb|rim"]["adds"] == before["adds"]
+    a.set_support_rule("cb|inner", False)
+    assert "inner" not in a.support_rules("cb") and "rim" in a.support_rules("cb")
+    a.set_support_zone_apply(False)
+    assert a.support_rules("cb") == {}
+    a.set_support_zone_apply(True)
+    rows = {row["key"]: row for row in a.support_zone_rows()}
+    assert rows["cb|rim"]["rule"]["kind"] == "add" and rows["cb|inner"]["on"] is False
+    assert rows["cb|low"]["rule"] is None and rows["cb|low"]["needs"] == 0
+    assert a.summary()["support_rules"] == 1
+    b = Assistant(str(tmp_path))                                          # kept on disk
+    assert b.support_rules("cb")["rim"]["kind"] == "add"
+    other = {"support_zones": {"cb|rim": {"auto": 5, "adds": 99, "removes": 0, "add_parts": ["Z"], "rm_parts": [],
+                                          "add_gaps": [1.0], "rm_gaps": []}},
+             "support_zone_apply": False, "support_zones_off": ["cb|rim"]}
+    m = learning_sync.merge(b.data, [other])
+    assert m["support_zones"]["cb|rim"]["adds"] == 99 and "Z" in m["support_zones"]["cb|rim"]["add_parts"]
+    assert "P0" in m["support_zones"]["cb|rim"]["add_parts"]
+    assert m["support_zone_apply"] is True and "cb|rim" not in m["support_zones_off"]   # this computer's switches
+    import json
+    assert "support_zone_apply" not in json.loads(learning_sync.snapshot(b.data))
+    b.reset_support_zones()
+    assert b.support_rules("cb") == {} and b.support_zone_rows() == []
+    a2 = Assistant(str(tmp_path / "off"))
+    a2.set_enabled(False)                                                  # learning off learns nothing
+    for i in range(3):
+        a2.learn_support_zones("cb", f"P{i}", ["rim"] * 4, [("rim", 1.0)] * 3, [])
+    assert not a2.data["support_zones"]
+
+
+def test_learned_support_rules_add_on_the_rim_and_thin_the_inside_within_limits():
+    """The rules applied to a part: extra points only in the learned zone, on the underside, until nowhere there
+    is further than the learned gap from a support (at most 40 % more); thinning only in its zone, never under
+    the part's minimum, at most 30 % of the zone. Nothing learned: the automatic points as they were."""
+    from unislicer import support_learning as sl, sla_supports
+    bridge = _flipped_bridge()
+    cfg = profiles.build_config("phrozen_sonic_ls_plus", None, None, {"support_enable": True})
+    cfg.update({"sla_model_type": "cb"})
+    auto, rep = sl.points_job(bridge, np.eye(4), 0.0, cfg, None)
+    plain, _ = sla_supports.points_job(bridge, np.eye(4), 0.0, cfg)
+    assert np.allclose(auto, plain) and rep["learned_added"] == 0
+    ctx = sl.Context(bridge)
+    assert set(ctx.zones(auto)) <= set(sl.ZONES) and {"low", "rim"} <= set(ctx.zones(auto))
+    pts, rep2 = sl.points_job(bridge, np.eye(4), 0.0, cfg, {"rim": {"kind": "add", "gap": 1.2, "parts": 3}})
+    n_add = rep2["learned_added"]
+    assert 0 < n_add <= max(2, int(0.4 * len(auto)))
+    new = pts[len(pts) - n_add:]
+    assert np.allclose(pts[:len(auto)], auto)                              # the automatic ones stay as they were
+    assert all(ctx.zone(p) == "rim" for p in new)
+    for p in new:                                                          # on the underside, not in the air
+        hit = sla_supports.underside_contact(sla_supports.caster_for(bridge), p + [0, 0, 0.05])
+        assert hit is None or abs(float(hit[2]) - p[2]) < 0.3
+    gaps = [sl.nearest_gap(p, np.delete(pts, k, axis=0)) for k, p in enumerate(new, start=len(pts) - n_add)]
+    assert min(gaps) > 1.2 - 1e-6                                          # never closer than what was learned
+    # thinning: a plate with a grid of supports, "inside: fewer, at least 6 mm apart"
+    plate = primitives.box(24, 24, 3)
+    for _ in range(4):
+        V, F = np.asarray(plate.vertices, float), np.asarray(plate.faces)
+        mids, NF, V = {}, [], list(V)
+        def mid(a_, b_):
+            k = (min(a_, b_), max(a_, b_))
+            if k not in mids:
+                mids[k] = len(V); V.append((np.asarray(V[a_]) + np.asarray(V[b_])) / 2)
+            return mids[k]
+        for a_, b_, c_ in F:
+            ab, bc, ca = mid(a_, b_), mid(b_, c_), mid(c_, a_)
+            NF += [(a_, ab, ca), (ab, b_, bc), (ca, bc, c_), (ab, bc, ca)]
+        plate = Mesh(np.array(V), np.array(NF), "plate")
+    plate = Mesh.merge([plate.translated([0, 0, 2.0]), primitives.box(1, 1, 2.0)], "plate")   # on a 2 mm post
+    pcfg = profiles.build_config("phrozen_sonic_ls_plus", None, None, {"support_enable": True})
+    grid = np.array([[x, y, 2.0] for x in np.arange(3, 22, 3.0) for y in np.arange(3, 22, 3.0)])
+    pctx = sl.Context(plate)
+    inner = [k for k, p in enumerate(grid) if pctx.zone(p) == "inner"]
+    assert len(inner) >= 9
+    out, added, removed = sl.apply(plate, pcfg, grid, {"inner": {"kind": "remove", "gap": 6.0, "parts": 3}}, need=4)
+    assert added == 0 and 0 < removed <= int(0.3 * len(inner)) and len(out) == len(grid) - removed
+    gone = [p for p in grid if not np.any(np.all(np.abs(out - p) < 1e-9, axis=1))]
+    assert all(pctx.zone(p) == "inner" for p in gone)                       # only inside
+    few, _a, r_few = sl.apply(plate, pcfg, grid[:5], {"inner": {"kind": "remove", "gap": 50.0, "parts": 3}}, need=5)
+    assert r_few == 0 and len(few) == 5                                    # never under the part's minimum
+
+
+def test_generate_supports_adds_the_learned_ones_in_green_and_learns_from_corrections():
+    """In the window: with a learned rule, "Generate supports" adds its points (green dots, counted in the status
+    line), the spacing on screen unchanged; switched off, it does not; a support removed by hand afterwards is
+    learned (its zone and gap) when the plate is sliced."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        import numpy as np
+        from unislicer import primitives
+        from unislicer.mesh import Mesh
+        from unislicer.gui.main_window import MainWindow
+        from unislicer.gui.i18n import tr
+        parts = []
+        for w_, dx in ((8.5, 0.0), (7.5, 8.2), (10.0, 17.6)):
+            m = primitives.crown_cap(w_, 8.0)
+            v = np.asarray(m.vertices, dtype=float).copy(); v[:, 2] = -v[:, 2]; v[:, 1] = -v[:, 1]; v[:, 0] += dx
+            parts.append(Mesh(v, np.asarray(m.faces), "t"))
+        bridge = Mesh.merge(parts, "TDF-SOD260049999-044-P-14-16-B")
+        w = MainWindow(); w.store.setValue("preslice", "false"); w.auto_complete_box.setChecked(False)
+        w.settings.select_printer("phrozen_sonic_ls_plus")
+        o = w.add_mesh(bridge); o.name = "TDF-SOD260049999-044-P-14-16-B"; o.settings["sla_model_type"] = "cb"
+        app.processEvents()
+        assert not w.learned_sup_box.isVisibleTo(w)                    # nothing corrected yet: no switch shown
+        w._select_uid(None); w.generate_supports(); app.processEvents()
+        n_auto = len(o.support_points)
+        assert n_auto > 5 and not len(o.__dict__.get("learned_points", ()))
+        spacing = w.settings.config()["sla_support_spacing"]
+        for i in range(3):
+            w.assistant.learn_support_zones("cb", f"PART{i}", ["rim"] * 10, [("rim", 1.2), ("rim", 1.25)], [])
+        w._update_support_info(); app.processEvents()
+        assert w.learned_sup_box.isChecked()
+        assert w.learned_sup_note.text() and "1.2" in w.learned_sup_note.text()
+        w._select_uid(None); w.generate_supports(); app.processEvents()
+        learned = o.__dict__.get("learned_points")
+        assert learned is not None and len(learned) > 0, "no learned points"
+        assert len(o.support_points) == n_auto + len(learned)
+        assert len(w.viewer.learned.get(o.uid, [])) == len(learned)       # green dots
+        assert tr("sup_learned_applied").split("{")[0].strip() in w.status.text()
+        assert w.settings.config()["sla_support_spacing"] == spacing       # the screen's spacing untouched
+        # a learned support removed by hand: recorded with its zone, and its green dot goes
+        lift = w._lift(w.settings.config())
+        world = o.world_support_points(lift)
+        k = len(world) - 1
+        session = o.__dict__["support_session"]
+        w._note_correction(o, session, world[k], np.delete(world, k, axis=0), lift, added=False)
+        o.support_points = np.delete(o.support_points, k, axis=0)
+        w._objects_changed(refresh_list=False); app.processEvents()
+        assert len(w.viewer.learned.get(o.uid, [])) == len(learned) - 1
+        assert session["zone_removes"] and session["zone_removes"][0][0] == "rim"
+        removes = int(w.assistant.data["support_zones"]["cb|rim"].get("removes", 0))
+        w._learn_from_scene(w.settings.config())
+        assert int(w.assistant.data["support_zones"]["cb|rim"]["removes"]) == removes + 1
+        # switched off: the automatic supports only
+        w.learned_sup_box.setChecked(False)
+        w._select_uid(None); w.generate_supports(); app.processEvents()
+        assert len(o.support_points) == n_auto and not w.viewer.learned.get(o.uid)
+        assert not w.assistant.support_zone_apply
+        print("ok")
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _home = str(__import__("tempfile").mkdtemp())
+    env = dict(os.environ, HOME=_home, USERPROFILE=_home)
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
