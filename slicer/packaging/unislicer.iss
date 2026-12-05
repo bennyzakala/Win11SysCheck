@@ -4,7 +4,7 @@
 #endif
 ; PreForm Server (Formlabs' free background program, used by "Send to Formlabs"): downloaded from Formlabs
 ; during setup only when this computer has none yet - never shipped inside the installer
-#define PreFormServerUrl "https://downloads.formlabs.com/PreFormServer/Release/3.65.1/PreForm_Server_win_3.65.1_release_releaser_672_140371.zip"
+#define PreFormServerUrl "https://downloads.formlabs.com/PreFormServer/Release/3.65.2/PreForm_Server_win_3.65.2_release_releaser_676_142401.zip"
 
 [Setup]
 AppId={{8C4C5D2E-6B1A-4F0E-9B7A-1E2D3C4B5A69}
