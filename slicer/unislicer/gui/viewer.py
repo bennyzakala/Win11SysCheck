@@ -372,10 +372,25 @@ class _Buffer:
 
 
 def mesh_vertices(mesh: Mesh) -> np.ndarray:
-    """Flat-shaded (pos, normal) vertex array."""
-    tris = mesh.triangles.astype(np.float32)
-    normals = np.repeat(mesh.face_normals().astype(np.float32)[:, None, :], 3, axis=1)
-    return np.concatenate([tris, normals], axis=2).reshape(-1, 6)
+    """Flat-shaded (pos, normal) vertex array, written straight into one float32 array (the corners and the
+    normals worked out in double precision and copied twice took 2.8-4.2 s on the window's thread for a plate
+    of 2 million triangles - the lab's performance log of 2026-12-06)."""
+    f = mesh.faces
+    out = np.empty((len(f), 3, 6), dtype=np.float32)
+    if not len(f):
+        return out.reshape(-1, 6)
+    out[:, :, :3] = np.asarray(mesh.vertices, dtype=np.float32)[f]
+    c = mesh.__dict__.get("_normals")
+    if c is not None and c[0] is mesh.vertices and c[1] is mesh.faces:
+        n = c[2]                                    # already worked out (picking, supports): as they are
+    else:
+        t = out[:, :, :3]
+        n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+        length = np.sqrt(np.einsum("ij,ij->i", n, n))
+        length[length == 0] = 1.0
+        n /= length[:, None]
+    out[:, :, 3:] = n[:, None, :]
+    return out.reshape(-1, 6)
 
 
 def _torus(centre, axis: int, radius: float, tube: float, segments: int = 96, sides: int = 8) -> Mesh:

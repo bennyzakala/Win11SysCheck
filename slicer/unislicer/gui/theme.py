@@ -569,8 +569,23 @@ _ICONS = {
 }
 
 
+_ICON_CACHE: dict = {}
+
+
 def icon(name: str, color: str | None = None, size: int = 20) -> QIcon:
     color = color or TEXT        # resolved per call: the theme may have changed since import
+    key = (name, color, size)
+    hit = _ICON_CACHE.get(key)
+    if hit is not None:          # the settings panel asked for ~120 icons each time it was rebuilt
+        return QIcon(hit)
+    result = _make_icon(name, color, size)
+    if len(_ICON_CACHE) > 2000:
+        _ICON_CACHE.clear()
+    _ICON_CACHE[key] = result
+    return QIcon(result)
+
+
+def _make_icon(name: str, color: str, size: int) -> QIcon:
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{color}" '
            f'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{_ICONS[name].replace("currentColor", color)}</svg>')
     renderer = QSvgRenderer(QByteArray(svg.encode()))
