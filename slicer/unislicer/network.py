@@ -319,6 +319,7 @@ def _lenient_post(host: str, port: int, path: str, body, headers: dict, timeout:
     return status, payload
 
 
+_V2_URL_FORM: dict = {}       # host -> the form of the file link its printer fetched last ("ipaddr" / "address")
 UPLOAD_TIMING: dict = {}      # the current send's parts: time sending them vs waiting for the printer's answer
 
 
@@ -1335,11 +1336,18 @@ class _SdcpMqtt:
                     me = s.link.conn.getsockname()[0]
                 except (AttributeError, OSError, IndexError):
                     me = None
-                urls = [u for u in (me and f"http://{me}:{httpd.server_address[1]}{route}",
-                                    f"http://${{ipaddr}}:{httpd.server_address[1]}{route}") if u]
-                for i, url in enumerate(urls):
+                port = httpd.server_address[1]
+                forms = [("ipaddr", f"http://${{ipaddr}}:{port}{route}")]
+                if me:
+                    forms.append(("address", f"http://{me}:{port}{route}"))
+                # the form that worked last time first (2026-12-06: the lab's XL took the file 38 s after the
+                # send began - after the 30 s wait on the first form, the protocol's own "${ipaddr}" first now)
+                forms.sort(key=lambda f: f[0] != _V2_URL_FORM.get(self.p.host, "ipaddr"))
+                for i, (form, url) in enumerate(forms):
                     if self._fetch(s, url, name, size, md5.hexdigest(), fetched, route, progress, cancelled,
-                                   last=i == len(urls) - 1):
+                                   last=i == len(forms) - 1):
+                        _V2_URL_FORM[self.p.host] = form
+                        UPLOAD_TIMING["url_form"] = form
                         return
             self._once(work)
         finally:
@@ -1836,7 +1844,9 @@ def send(p: NetPrinter, path: str, name: str | None = None, start: bool = False,
         up = (t_up or end) - t0
         rec.update(link=_link_name(p), upload_s=round(up, 1), total_s=round(end - t0, 1),
                    mb_per_s=round(size / 1e6 / up, 2) if up > 0 and t_up else None)
-        if UPLOAD_TIMING:                     # SDCP V3 (LS+ / CS+): where the time of the 1 MB parts went
+        if UPLOAD_TIMING.get("url_form"):     # SDCP V2 (the XL): which form of the file link it fetched
+            rec["url_form"] = UPLOAD_TIMING["url_form"]
+        if UPLOAD_TIMING.get("parts"):        # SDCP V3 (LS+ / CS+): where the time of the 1 MB parts went
             rec.update(parts=UPLOAD_TIMING.get("parts"), sending_s=round(UPLOAD_TIMING.get("sending_s", 0), 1),
                        waiting_s=round(UPLOAD_TIMING.get("waiting_s", 0), 1))
         LAST_SEND.clear()

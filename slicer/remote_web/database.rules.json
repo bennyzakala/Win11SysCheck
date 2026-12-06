@@ -23,13 +23,22 @@
             ".write": "auth != null && !data.exists() && root.child('agents').child($agent).child('owner').val() == auth.uid",
             ".validate": "newData.hasChildren(['printer', 'action', 'at', 'by']) && newData.child('by').val() == auth.uid && newData.child('at').val() == now && newData.child('printer').isString() && newData.child('printer').val().matches(/^[A-Za-z0-9_-]{1,40}$/) && newData.child('action').isString() && newData.child('action').val().matches(/^(pause|resume|stop|refresh)$/)"
           }
+        },
+        "info": {
+          ".read": "auth != null && root.child('dashboards').child(auth.uid).val() != null && root.child('dashboards').child(auth.uid).val() == data.parent().child('owner').val()"
+        },
+        "printers": {
+          ".read": "auth != null && root.child('dashboards').child(auth.uid).val() != null && root.child('dashboards').child(auth.uid).val() == data.parent().child('owner').val()"
         }
       }
     },
     "users": {
       "$uid": {
         ".read": "auth != null && auth.uid == $uid",
-        ".write": "auth != null && auth.uid == $uid"
+        ".write": "auth != null && auth.uid == $uid",
+        "agents": {
+          ".read": "auth != null && root.child('dashboards').child(auth.uid).val() == $uid"
+        }
       }
     },
     "teams": {
@@ -41,6 +50,13 @@
             ".validate": "newData.hasChildren(['data', 'at']) && newData.child('data').isString() && newData.child('data').val().length < 1600000 && newData.child('at').val() == now"
           }
         }
+      }
+    },
+    "dashboards": {
+      "$dash": {
+        ".read": "auth != null && (auth.uid == $dash || data.val() == auth.uid)",
+        ".write": "auth != null && ((!data.exists() && newData.val() == auth.uid) || (data.val() == auth.uid && !newData.exists()))",
+        ".validate": "newData.isString() && newData.val().length < 128"
       }
     }
   }

@@ -13999,7 +13999,8 @@ def test_phrozen_xl_sdcp_v2_is_driven_over_mqtt(tmp_path, monkeypatch):
         fake.stale = True        # 2026-12-06: the XL answered an earlier transfer's "failed" before it fetched
         network.send(p, str(f), start=True, progress=seen.append)
         assert fake.got == data and seen[-1] == 1.0
-        assert fake.url.startswith("http://127.0.0.1:")      # its own address, not "${ipaddr}" (2026-12-06)
+        # the protocol's own "${ipaddr}" first (2026-12-06: the lab's XL fetched only that form) - and kept
+        assert fake.url.startswith("http://${ipaddr}:") and network.LAST_SEND["url_form"] == "ipaddr"
         assert fake.cmds[:3] == [0, 1, 512] and 256 in fake.cmds and 128 in fake.cmds
         # every send timed and kept (to find where a slow send loses its time)
         ls = network.LAST_SEND
@@ -14745,3 +14746,38 @@ def test_a_model_the_closing_cannot_close_is_tried_once_not_on_every_check(tmp_p
     monkeypatch.setattr(mesh_tools, "repair_advanced", lambda *a, **k: (tried.append(1), real(*a, **k))[1])
     mesh_tools.make_watertight(Mesh(v + 5, np.array([[0, 2, 1], [0, 1, 3]]), "x"), 0.0)
     assert tried == []
+
+
+def test_the_dashboard_feed_merges_firebase_stream_events_and_serves_them():
+    """tools/dashboard_feed: the lab's printer cards for the lab's own dashboard - Firebase put / patch events
+    merged into one picture, served as JSON (read only: nothing can reach a printer)."""
+    import importlib.util, json, os, threading, urllib.request
+    from http.server import ThreadingHTTPServer
+    path = os.path.join(os.path.dirname(__file__), "..", "tools", "dashboard_feed", "feed.py")
+    spec = importlib.util.spec_from_file_location("dashboard_feed", path)
+    feed = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(feed)
+    st = feed.State()
+    st.change("pc1", "printers", "/", {"xl28": {"name": "XL .28", "state": "idle"}}, False)
+    st.change("pc1", "printers", "/xl28", {"state": "printing", "layer": 3}, True)
+    st.change("pc1", "info", "/", {"online": True, "seen": 1}, False)
+    st.streams_up = 1
+    assert st.snapshot()["computers"]["pc1"]["printers"]["xl28"] == {"name": "XL .28", "state": "printing", "layer": 3}
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), feed.make_handler(st, "secret"))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_address[1]}/printers"
+    try:
+        try:
+            urllib.request.urlopen(url, timeout=5)
+            assert False, "no token: refused"
+        except urllib.error.HTTPError as e:
+            assert e.code == 401
+        req = urllib.request.Request(url, headers={"Authorization": "Bearer secret"})
+        got = json.loads(urllib.request.urlopen(req, timeout=5).read())
+        assert got["computers"]["pc1"]["info"]["online"] is True
+    finally:
+        srv.shutdown()
+    rules = json.load(open(os.path.join(os.path.dirname(__file__), "..", "remote_web", "database.rules.json")))
+    agent = rules["rules"]["agents"]["$agent"]
+    assert "dashboards" in agent["printers"][".read"] and "commands" in agent      # commands stay owner-only
+    assert ".read" not in agent["commands"]["$cmd"]
