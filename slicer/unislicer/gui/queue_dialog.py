@@ -241,7 +241,8 @@ class QueueDialog(QDialog):
 
         def work(progress, cancelled):
             return network.send(printer, job.path, os.path.basename(job.path), start=network.can_start(printer.kind),
-                                progress=lambda f: progress("upload", f), cancelled=cancelled)
+                                progress=lambda f: progress("upload", f), cancelled=cancelled,
+                                time_s=job.time_s or None)
 
         def done(name):
             self.queue.mark(job.id, "sent", tr("queue_sent_note").format(printer.name or printer.host))

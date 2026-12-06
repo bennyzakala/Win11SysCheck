@@ -14781,3 +14781,24 @@ def test_the_dashboard_feed_merges_firebase_stream_events_and_serves_them():
     agent = rules["rules"]["agents"]["$agent"]
     assert "dashboards" in agent["printers"][".read"] and "commands" in agent      # commands stay owner-only
     assert ".read" not in agent["commands"]["$cmd"]
+
+
+def test_the_xl_shows_time_left_from_the_print_unislicer_started_there():
+    # the XL's answer says only "printing" (CurrentStatus 1): no file, layer or time
+    from unislicer import fleet, network
+    xl = network.NetPrinter("XL2", "sdcp", "192.168.10.28")
+    other = network.NetPrinter("XL1", "sdcp", "192.168.10.27")
+    network.note_started(xl, "SOD_Tooth_13.prz", 3600.0, at=1000.0)
+    network._STARTED = None                                   # read back from the file, as after a restart
+    c = fleet.network_card(xl, {"state": "printing"}, "", fleet.Tracker(), None, now=1600.0)
+    assert c.remaining_s == 3000.0 and c.file == "SOD_Tooth_13.prz"
+    assert fleet.network_card(other, {"state": "printing"}, "", fleet.Tracker(), None, now=1600.0).remaining_s is None
+    # long after it should have ended, the printer is busy with something else: no made-up time
+    late = fleet.network_card(xl, {"state": "printing"}, "", fleet.Tracker(), None, now=1000.0 + 3600 + 2000)
+    assert late.remaining_s is None
+    # idle right after the start (the printer not yet begun) keeps it; idle later ends it
+    fleet.network_card(xl, {"state": "idle"}, "", fleet.Tracker(), None, now=1030.0)
+    assert xl.id in network.started_prints()
+    fleet.network_card(xl, {"state": "idle"}, "", fleet.Tracker(), None, now=1700.0)
+    assert xl.id not in network.started_prints()
+    assert fleet.network_card(xl, {"state": "printing"}, "", fleet.Tracker(), None, now=1800.0).remaining_s is None

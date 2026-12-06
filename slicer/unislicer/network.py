@@ -1827,7 +1827,7 @@ def test_connection(p: NetPrinter) -> str:
 
 
 def send(p: NetPrinter, path: str, name: str | None = None, start: bool = False,
-         progress: Progress | None = None, cancelled=None) -> str:
+         progress: Progress | None = None, cancelled=None, time_s: float | None = None) -> str:
     """Upload ``path`` to the printer (and start printing if asked). Returns the name used on the printer.
     Every send is timed and kept in ~/.unislicer/network_sends.jsonl (size, seconds, MB/s, the link used) -
     to see where a slow send loses its time; the last one is in LAST_SEND."""
@@ -1855,6 +1855,8 @@ def send(p: NetPrinter, path: str, name: str | None = None, start: bool = False,
         if p.kind == "asiga":
             CURE_RESULTS[:] = send_to_cure_units(path, name)
         rec["ok"] = True
+        if start and time_s and time_s > 0:
+            note_started(p, name, float(time_s))
         return name
     except BaseException as e:
         rec["ok"], rec["error"] = False, (str(e) or type(e).__name__)[:500]
@@ -1878,6 +1880,48 @@ def send(p: NetPrinter, path: str, name: str | None = None, start: bool = False,
 
 
 LAST_SEND: dict = {}
+
+
+# ---------------------------------------------------------------- prints UniSlicer started
+# The XL's status answer (SDCP V2 over UDP) says only "printing": no file, layer or time. The time left
+# shown for it comes from UniSlicer's own estimate of the print it sent and started there.
+_STARTED: dict | None = None
+
+
+def _started_file() -> str:
+    return os.path.join(os.path.expanduser("~"), ".unislicer", "started_prints.json")
+
+
+def started_prints() -> dict:
+    """{printer id: {"file", "at", "time_s"}} - the last print UniSlicer started on each printer."""
+    global _STARTED
+    if _STARTED is None:
+        try:
+            with open(_started_file(), encoding="utf-8") as f:
+                d = json.load(f)
+            _STARTED = {k: v for k, v in d.items() if isinstance(v, dict)} if isinstance(d, dict) else {}
+        except (OSError, ValueError):
+            _STARTED = {}
+    return _STARTED
+
+
+def _save_started() -> None:
+    try:
+        os.makedirs(os.path.dirname(_started_file()), exist_ok=True)
+        with open(_started_file(), "w", encoding="utf-8") as f:
+            json.dump(started_prints(), f, ensure_ascii=False, indent=1)
+    except (OSError, TypeError, ValueError):
+        pass
+
+
+def note_started(p: NetPrinter, file: str, time_s: float, at: float | None = None) -> None:
+    started_prints()[p.id] = {"file": file, "at": time.time() if at is None else at, "time_s": time_s}
+    _save_started()
+
+
+def forget_started(printer_id: str) -> None:
+    if started_prints().pop(printer_id, None) is not None:
+        _save_started()
 
 
 def _link_name(p: NetPrinter) -> str:

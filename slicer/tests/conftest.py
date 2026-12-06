@@ -17,3 +17,5 @@ def _own_home(tmp_path, monkeypatch):
     home.mkdir(exist_ok=True)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
+    from unislicer import network
+    monkeypatch.setattr(network, "_STARTED", None)    # the prints started on printers, read from that home

@@ -9065,7 +9065,8 @@ class MainWindow(QMainWindow):
                     sla.export(job, cfg, path, os.path.splitext(name)[0], lambda f: progress("export", f), cancelled)
                 progress("upload", 0.0)
                 network.CURE_RESULTS.clear()
-                network.send(target, path, name, start, lambda f: progress("upload", f), cancelled)
+                network.send(target, path, name, start, lambda f: progress("upload", f), cancelled,
+                             time_s=None if result[0] == "fdm" else getattr(result[1], "time_s", None))
                 return ("ok", name, list(network.CURE_RESULTS), dict(network.LAST_SEND))
             except network.NetworkError as e:
                 return ("err", network.explain(e, lang()))

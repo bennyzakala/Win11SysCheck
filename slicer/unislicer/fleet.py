@@ -170,6 +170,24 @@ def _sent_estimate(queue: print_queue.Queue | None, printer_key: str, file: str,
     return None
 
 
+STARTED_GRACE_S = 1800.0     # a started print's estimate is trusted until this long after it should have ended
+
+
+def _started_estimate(printer_id: str, now: float):
+    """(file, seconds left) from the print UniSlicer started on this printer, or None when there is none
+    or it should have ended long ago (the printer is busy with a print started some other way)."""
+    rec = network.started_prints().get(printer_id)
+    if not rec:
+        return None
+    try:
+        at, t = float(rec.get("at", 0)), float(rec.get("time_s", 0))
+    except (TypeError, ValueError):
+        return None
+    if t <= 0 or now < at or now > at + t + STARTED_GRACE_S:
+        return None
+    return str(rec.get("file") or ""), max(0.0, at + t - now)
+
+
 def guess_printer_id(name: str, kind: str = "") -> str:
     """The UniSlicer printer profile a network printer's name points to ("Sonic LS+" -> phrozen_sonic_ls_plus,
     "Sonic XL 4K PLUS" -> phrozen_sonic_xl_4k_plus) - its picture on the card; "" when none or several match.
@@ -240,6 +258,14 @@ def network_card(p: network.NetPrinter, status: dict | None, err: str, tracker: 
         rate = tracker.layer_rate(p.id, card.file, card.layer, now)
         if card.remaining_s is None and rate and card.layers and card.layer is not None:
             card.remaining_s = max(0.0, (card.layers - card.layer) * rate)
+        if card.remaining_s is None and card.layer is None:   # the XL tells only "printing"
+            got = _started_estimate(p.id, now)
+            if got and (not card.file or card.file == got[0]):
+                card.file = card.file or got[0]
+                card.remaining_s = got[1]
+    elif (card.kind in (IDLE_K, DONE) and not err and network.started_prints().get(p.id)
+          and now > float(network.started_prints()[p.id].get("at", 0) or 0) + 120.0):
+        network.forget_started(p.id)           # that print is over: a later one started by hand is not it
     _queue_info(card, queue, p.id)
     tracker.note(card, now)
     return card
