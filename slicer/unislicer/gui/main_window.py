@@ -1362,6 +1362,9 @@ class MainWindow(QMainWindow):
         from .settings_panel import SettingsPanel
         overrides = SettingsPanel.migrate_overrides(overrides, s.value("settings_rev", 0))
         s.setValue("settings_rev", SettingsPanel.SETTINGS_REV)
+        # every start with Model type on Automatic (by file name): a type chosen for the whole plate is for that
+        # plate only - kept, "Crown / bridge" gave every model of the next days crown / bridge supports (2026-12-06)
+        overrides.pop("sla_model_type", None)
         rt = s.value("last_raft_type", "")             # the raft type the user last chose stays the default -
         if rt:                                         # it wins even over a stale saved plate raft (e.g. a
             overrides["sla_raft_type"] = rt            # raft&label chosen once and kept in the saved overrides)

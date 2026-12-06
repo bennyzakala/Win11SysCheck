@@ -1460,7 +1460,8 @@ class SettingsPanel(QWidget):
                     self.changed.emit()
                 return
 
-    SETTINGS_REV = 2        # 2: a hand-set support value no longer switches the model type to "plate"
+    SETTINGS_REV = 3        # 2: a hand-set support value no longer switches the model type to "plate"
+                            # 3: the plate's model type back to Automatic (a saved "Crown / bridge" stuck, 2026-12-06)
 
     @staticmethod
     def migrate_overrides(overrides: dict, rev) -> dict:
@@ -1475,6 +1476,14 @@ class SettingsPanel(QWidget):
             old = True
         if old and out.get("sla_model_type") == "plate":
             out.pop("sla_model_type")
+        try:
+            before3 = int(rev or 0) < 3
+        except (TypeError, ValueError):
+            before3 = True
+        if before3:
+            # the lab, 2026-12-06: "Crown / bridge" had become the plate's type and stayed after every restart -
+            # every model then got crown / bridge supports. Automatic (by file name) is the default.
+            out.pop("sla_model_type", None)
         return out
 
     def state(self) -> dict:

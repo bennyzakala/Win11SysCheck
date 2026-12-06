@@ -5803,7 +5803,10 @@ def test_a_hand_set_support_value_wins_key_by_key_and_each_type_keeps_its_rules(
     assert (c["sla_tip_diameter"], c["sla_pillar_diameter"], c["sla_avoid_fit"]) == (0.8, 1.8, True)
     # the old forced switch is undone once; a later deliberate choice of "plate" is kept
     assert "sla_model_type" not in SettingsPanel.migrate_overrides({"sla_model_type": "plate", "sla_tip_diameter": 0.4}, 0)
-    assert SettingsPanel.migrate_overrides({"sla_model_type": "plate"}, 2)["sla_model_type"] == "plate"
+    assert SettingsPanel.migrate_overrides({"sla_model_type": "plate"}, 3)["sla_model_type"] == "plate"
+    # the lab, 2026-12-06: a "Crown / bridge" saved for the plate stuck after every restart - back to Automatic
+    assert "sla_model_type" not in SettingsPanel.migrate_overrides({"sla_model_type": "cb", "sla_tip_diameter": 0.4}, 2)
+    assert profiles.build_config("phrozen_sonic_xl_4k_plus", None, None)["sla_model_type"] == "auto"
     # a model spacing of a few hundredths is no spacing; a short head or a deep contact still builds supports
     from unislicer import sla_supports
     cfg = profiles.build_config("phrozen_sonic_xl_4k_plus", None, None, {"sla_model_spacing": 0.01})
@@ -14613,9 +14616,8 @@ def test_model_type_row_with_models_selected_shows_their_own_choice_and_an_uncha
         b = w.add_mesh(primitives.box(30, 20, 8)); b.name = "SOD1_upper_model"
         app.processEvents()
         p = w.settings
-        # on Windows the panel's settings live in the registry, shared with the other tests: from the default
-        p.overrides.pop("sla_model_type", None); p.rebuild(); app.processEvents()
-        assert p.config()["sla_model_type"] == "auto"
+        # every start on Automatic, whatever the plate's type was when UniSlicer closed (the lab, 2026-12-06)
+        assert p.config()["sla_model_type"] == "auto", p.config()["sla_model_type"]
         cfg = p.config()
         assert a.config(cfg)["sla_model_type"] == "cb" and b.config(cfg)["sla_model_type"] == "model"
         w._select_uid(a.uid); app.processEvents()
@@ -14639,6 +14641,14 @@ def test_model_type_row_with_models_selected_shows_their_own_choice_and_an_uncha
             app.processEvents()
         assert a.settings.get("sla_model_type") == "die" and b.settings.get("sla_model_type") == "die"
         assert p.config()["sla_model_type"] == "auto"
+        # the plate set to Crown / bridge (nothing selected) and UniSlicer closed: back on Automatic next time
+        w._select_uid(None); app.processEvents()
+        p.overrides["sla_model_type"] = "cb"; w._on_settings_changed(); app.processEvents()
+        import json
+        assert json.loads(w.store.value("overrides", "{}")).get("sla_model_type") == "cb"   # it was saved
+        w.close(); app.processEvents()
+        w2 = MainWindow(); app.processEvents()
+        assert w2.settings.config()["sla_model_type"] == "auto", w2.settings.config()["sla_model_type"]
         print("ok", flush=True)
     ''')
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

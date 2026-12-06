@@ -527,6 +527,8 @@ def build_config(printer: str | None = None, material: str | None = None, qualit
         vals = profs[pid].get("values", {})
         if kind != "printers":            # support / raft geometry belongs to the printer, not the resin or quality
             vals = {k: v for k, v in vals.items() if not _support_raft_key(k)}
+        # the model type is never a profile's: Automatic (by file name) unless chosen for a plate or a model
+        vals = {k: v for k, v in vals.items() if k != "sla_model_type"}
         cfg.update(vals)
     if overrides:
         cfg.update(overrides)
