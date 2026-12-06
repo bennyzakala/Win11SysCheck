@@ -14613,6 +14613,8 @@ def test_model_type_row_with_models_selected_shows_their_own_choice_and_an_uncha
         b = w.add_mesh(primitives.box(30, 20, 8)); b.name = "SOD1_upper_model"
         app.processEvents()
         p = w.settings
+        # on Windows the panel's settings live in the registry, shared with the other tests: from the default
+        p.overrides.pop("sla_model_type", None); p.rebuild(); app.processEvents()
         assert p.config()["sla_model_type"] == "auto"
         cfg = p.config()
         assert a.config(cfg)["sla_model_type"] == "cb" and b.config(cfg)["sla_model_type"] == "model"
