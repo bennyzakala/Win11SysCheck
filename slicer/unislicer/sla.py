@@ -1215,7 +1215,7 @@ _CACHE_SIZE = 12
 # Entries kept one per model (each model's supports, its closed copy) have their own, larger room: a plate of
 # 20 parts wrote 20 of them on every slice, which pushed the plate's contours and post-processed layers out of
 # a shared room of 12 - and, used in turn, never hit themselves either - so slicing again recomputed it all.
-_PER_PART_KINDS = frozenset({"supports-build", "closed"})
+_PER_PART_KINDS = frozenset({"supports-build", "closed", "slice_clean"})
 _PER_PART_SIZE = 64
 _cache: "dict" = {}
 
@@ -1290,6 +1290,28 @@ def _closed_copy(mesh: Mesh) -> Mesh | None:
             hit = (False,)
         _cache_put(key, hit)
     return hit[0] or None
+
+
+def _slice_clean(mesh: Mesh) -> bool:
+    """mesh_tools.defects_slice_clean, worked out once per mesh (cached by its content): ~1.5 s per open model
+    on every slice, in the window's own process - where it held the window (the lab's log of 2026-12-06)."""
+    key = ("slice_clean", mesh_key(mesh))
+    hit = _cache_get(key)
+    if hit is None:
+        from . import parallel
+        from .mesh_tools import defects_slice_clean
+        ok = None
+        ex = parallel.pool()                     # None inside a worker process (no pool of its own)
+        if ex is not None:                       # the first time in a worker process: not held by the window
+            try:
+                ok = ex.submit(defects_slice_clean, Mesh(mesh.vertices, mesh.faces, mesh.name)).result()
+            except Exception:
+                ok = None
+        if ok is None:
+            ok = defects_slice_clean(mesh)
+        hit = (bool(ok),)
+        _cache_put(key, hit)
+    return hit[0]
 
 
 def _mesh_components(mesh: Mesh) -> list[tuple[str, np.ndarray, float, float]]:
@@ -1465,8 +1487,7 @@ def prepare(meshes: list[Mesh], cfg: Config, progress: Callable[[str, float], No
             closed.append(fixed)
         else:
             closed.append(m)
-            from .mesh_tools import defects_slice_clean
-            if not defects_slice_clean(m):
+            if not _slice_clean(m):
                 # (open edges only in flat faces - a mask's bottom touching itself - cut no layer: no warning)
                 warnings.append(f"'{m.name}' is not watertight; check the layer preview.")
     meshes = closed
