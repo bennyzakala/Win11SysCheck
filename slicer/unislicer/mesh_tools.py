@@ -1,6 +1,9 @@
 """Model editing: extruded text, cutting by height, splitting into parts and mesh repair."""
 from __future__ import annotations
 
+import os
+import time
+
 import numpy as np
 import shapely
 from shapely.geometry import MultiPolygon, Polygon
@@ -1174,12 +1177,56 @@ def _same_turn(a, b) -> bool:
     return any(a == b[k:] + b[:k] for k in range(3))
 
 
-def make_watertight(mesh: Mesh) -> tuple[Mesh, dict, bool]:
+WATERTIGHT_BUDGET = 12.0      # seconds the automatic closing (on load, in every check / slice) may spend
+
+
+def _open_memo(mesh: Mesh) -> str:
+    """The file marking a mesh the closing could not close - shared by the window and every worker process,
+    kept between runs (2026-12-06: an exocad model base with an attachment merged in, 580k faces and 377
+    non-manifold edges, was tried 9 ways for ~140 s on every island check, Fix and Fix all, and never closed)."""
+    import hashlib
+    import tempfile
+    h = hashlib.blake2b(digest_size=16)
+    h.update(np.ascontiguousarray(mesh.vertices).tobytes())
+    h.update(np.ascontiguousarray(mesh.faces).tobytes())
+    return os.path.join(tempfile.gettempdir(), "unislicer-open", h.hexdigest())
+
+
+def known_unclosable(mesh: Mesh) -> bool:
+    try:
+        return os.path.exists(_open_memo(mesh))
+    except (OSError, ValueError):
+        return False
+
+
+def _mark_unclosable(mesh: Mesh) -> None:
+    try:
+        p = _open_memo(mesh)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write(mesh.name or "")
+    except (OSError, ValueError):
+        pass
+
+
+def make_watertight(mesh: Mesh, budget: float | None = None) -> tuple[Mesh, dict, bool]:
     """Close a mesh as far as possible: the fast repair first (holes, winding); when that leaves it open, the
     advanced repair (weld near vertices, inner double walls, non-manifold edges, holes by triangulation), then
-    the same with a coarser weld and without specks of scanner noise. Returns (mesh, report, watertight)."""
+    the same with a coarser weld and without specks of scanner noise. Returns (mesh, report, watertight).
+    ``budget``: seconds after which no further attempt starts; a mesh it could not close is remembered (by its
+    content, for every process and the next run) and not tried again."""
     if mesh.is_watertight():
         return mesh, {"steps": []}, True
+    if known_unclosable(mesh):
+        return mesh, {"steps": [("known_open", {})]}, False
+    t0 = time.time()
+    best, rep, ok = _make_watertight(mesh, None if budget is None else t0 + budget)
+    if not ok:
+        _mark_unclosable(mesh)
+    return best, rep, ok
+
+
+def _make_watertight(mesh: Mesh, deadline: float | None) -> tuple[Mesh, dict, bool]:
     steps = []
     try:                                         # duplicate / stray faces over a nearly closed surface
         cleaned, n = drop_stray_faces(mesh)
@@ -1220,6 +1267,9 @@ def make_watertight(mesh: Mesh) -> tuple[Mesh, dict, bool]:
     # one spent 7 s and left it open; the finer weld after it, then the coarse one without scanner specks
     for weld, specks in ((1e-3, 0.0), (1e-4, 0.0), (1e-3, 0.0005)):
         for shift in (None, (0.37, 0.61, 0.23), (0.71, 0.13, 0.52)):
+            if deadline is not None and time.time() > deadline:
+                steps.append(("out_of_time", {}))
+                return best, {"steps": steps}, False
             try:
                 if shift is None:
                     fixed, rep = repair_advanced(mesh, weld=weld, remove_shells_below=specks)
@@ -1240,5 +1290,5 @@ def make_watertight(mesh: Mesh) -> tuple[Mesh, dict, bool]:
 
 def watertight_job(vertices, faces, name: str = ""):
     """Process-pool entry point: (vertices, faces, watertight) of the closed mesh."""
-    m, _rep, ok = make_watertight(Mesh(vertices, faces, name))
+    m, _rep, ok = make_watertight(Mesh(vertices, faces, name), WATERTIGHT_BUDGET)
     return m.vertices, m.faces, ok

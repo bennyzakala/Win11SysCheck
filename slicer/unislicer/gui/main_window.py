@@ -7624,7 +7624,8 @@ class MainWindow(QMainWindow):
             return
         self._push_undo()
         meshes = [o.mesh for o in targets]
-        results = self._in_background(lambda: [mesh_tools.make_watertight(m) for m in meshes])
+        # a time limit: a part it cannot close held the window 2+ minutes (2026-12-06, an exocad model base)
+        results = self._in_background(lambda: [mesh_tools.make_watertight(m, 30.0) for m in meshes])
         failed = []
         for o, (fixed, _rep, ok) in zip(targets, results):
             if fixed is not o.mesh:

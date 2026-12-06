@@ -1297,7 +1297,9 @@ class _SdcpMqtt:
         with open(path, "rb") as fh:
             for block in iter(lambda: fh.read(1 << 20), b""):
                 md5.update(block)
-        route = "/" + uuid.uuid4().hex + os.path.splitext(name)[1].lower()
+        name = _v2_name(name)
+        # the file's own name at the end of the link, as the SDCP tools do (the printer may take the name from it)
+        route = "/" + name
 
         fetched = {"asked": [], "sent": 0}      # what the printer did with the link (said when it fails)
 
@@ -1329,52 +1331,91 @@ class _SdcpMqtt:
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         try:
             def work(s):
-                seq = s.seq
-                # this computer's own address as the printer reached it (its MQTT link) - not "${ipaddr}",
-                # which the XL's firmware (V1.1.5) may not fill in: on 2026-12-06 it refused the file
-                try:
+                try:                       # this computer's own address as the printer reached it (its MQTT link)
                     me = s.link.conn.getsockname()[0]
                 except (AttributeError, OSError, IndexError):
-                    me = "${ipaddr}"
-                url = f"http://{me}:{httpd.server_address[1]}{route}"
-                s.command(256, {"Check": 0, "CleanCache": 1, "Compress": 0, "FileSize": size, "Filename": name,
-                                "MD5": md5.hexdigest(), "URL": url})
-                busy = False
-                while True:
-                    if cancelled and cancelled():
-                        raise NetworkError("cancelled")
-                    seq, st = s.next_status(seq, 60)
-                    fi = st.get("FileTransferInfo") or {}
-                    total = fi.get("FileTotalSize") or size
-                    if progress and isinstance(fi.get("DownloadOffset"), int):
-                        progress(min(1.0, fi["DownloadOffset"] / max(total, 1)))
-                    cur = st.get("CurrentStatus")
-                    cur = cur[0] if isinstance(cur, list) and cur else cur
-                    busy = busy or cur not in (0, None)
-                    whole = isinstance(fi.get("DownloadOffset"), int) and fi["DownloadOffset"] >= total
-                    if cur == 0 and fi.get("Status") == 2 and (busy or whole):   # not an earlier file's "done"
-                        if progress:
-                            progress(1.0)
+                    me = None
+                urls = [u for u in (me and f"http://{me}:{httpd.server_address[1]}{route}",
+                                    f"http://${{ipaddr}}:{httpd.server_address[1]}{route}") if u]
+                for i, url in enumerate(urls):
+                    if self._fetch(s, url, name, size, md5.hexdigest(), fetched, route, progress, cancelled,
+                                   last=i == len(urls) - 1):
                         return
-                    if fi.get("Status") == 3:
-                        asked = fetched["asked"]
-                        how = (f"it asked {len(asked)}x ({asked[0][0]} {'ok' if asked[0][1] == route else 'wrong path'})"
-                               f", {fetched['sent']} of {size} bytes sent" if asked else
-                               "it never asked this computer for the file - a firewall, or the address")
-                        raise NetworkError(f"upload refused: the printer could not fetch the file ({how}; {url}; "
-                                           f"printer said {json.dumps(fi, ensure_ascii=False)[:160]})")
             self._once(work)
         finally:
             httpd.shutdown()
             httpd.server_close()
 
+    FETCH_WAIT = 30.0      # seconds for the printer to ask for the file before the other form of the link
+
+    def _fetch(self, s, url, name, size, md5, fetched, route, progress, cancelled, last=True) -> bool:
+        """Command 256 with one form of the link; True when the file is on the printer, False when the printer
+        never asked for it in FETCH_WAIT seconds and another form is left to try. A "failed" (3) from an earlier
+        transfer - no file name, size 0 (2026-12-06: the XL reported that at once, before it ever asked) - is not
+        this file's answer."""
+        seq = s.seq
+        s.command(256, {"Check": 0, "CleanCache": 1, "Compress": 0, "FileSize": size, "Filename": name,
+                        "MD5": md5, "URL": url})
+        busy = False
+        t0 = time.time()
+        while True:
+            if cancelled and cancelled():
+                raise NetworkError("cancelled")
+            try:
+                seq, st = s.next_status(seq, 10)
+            except NetworkError:
+                if not getattr(s, "alive", True):
+                    raise
+                st = None
+            asked = fetched["asked"]
+            if st is None:
+                if not asked and not busy and time.time() - t0 > self.FETCH_WAIT and not last:
+                    return False
+                if time.time() - t0 > 120:
+                    raise NetworkError("unreachable: no state from the printer during the transfer")
+                continue
+            fi = st.get("FileTransferInfo") or {}
+            total = fi.get("FileTotalSize") or size
+            mine = fi.get("Filename") == name or fi.get("FileTotalSize") == size
+            if progress and mine and isinstance(fi.get("DownloadOffset"), int):
+                progress(min(1.0, fi["DownloadOffset"] / max(total, 1)))
+            cur = st.get("CurrentStatus")
+            cur = cur[0] if isinstance(cur, list) and cur else cur
+            busy = busy or cur not in (0, None)
+            whole = isinstance(fi.get("DownloadOffset"), int) and fi["DownloadOffset"] >= total
+            if cur == 0 and fi.get("Status") == 2 and (busy or whole):   # not an earlier file's "done"
+                if progress:
+                    progress(1.0)
+                return True
+            failed = fi.get("Status") == 3 and (mine or busy or asked)
+            waited = time.time() - t0 > self.FETCH_WAIT
+            if not failed and not (waited and not asked and not busy):
+                continue
+            if not asked and not last:
+                return False                  # never asked: the other form of the link
+            how = (f"it asked {len(asked)}x ({asked[0][0]} {'ok' if asked[0][1] == route else 'wrong path'})"
+                   f", {fetched['sent']} of {size} bytes sent" if asked else
+                   "it never asked this computer for the file - a firewall, or the address")
+            raise NetworkError(f"upload refused: the printer could not fetch the file ({how}; {url}; "
+                               f"printer said {json.dumps(fi, ensure_ascii=False)[:160]})")
+
     def start(self, name: str) -> None:
         self._allowed()
+        name = _v2_name(name)
         self._once(lambda s: s.command(128, {"Filename": name, "StartLayer": 0}))
 
     def control(self, action):
         self._allowed()
         self._once(lambda s: s.command({"pause": 129, "stop": 130, "resume": 131}[action]))
+
+
+def _v2_name(name: str) -> str:
+    """The file's name as an SDCP V1/V2 printer gets it: letters, digits, dot, dash and underscore only (it
+    goes into the link the printer fetches, and onto its screen)."""
+    import re
+    base, ext = os.path.splitext(os.path.basename(name or "print"))
+    base = re.sub(r"[^A-Za-z0-9._-]+", "_", base).strip("._") or "print"
+    return base[:60] + re.sub(r"[^A-Za-z0-9.]+", "", ext).lower()
 
 
 _UDP_HOSTS: set[str] = set()      # hosts found to speak the older UDP protocol (asked once per run)

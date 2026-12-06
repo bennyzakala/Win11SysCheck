@@ -13938,6 +13938,10 @@ class _FakeSdcpV2:
                 pub(f"/sdcp/response/{self.BOARD}", {"Data": {"RequestID": d["RequestID"], "Cmd": d["Cmd"],
                                                               "Data": {"Ack": 0}}})
                 if d["Cmd"] == 256:
+                    if getattr(self, "stale", False):              # an earlier transfer's "failed", at once
+                        pub(f"/sdcp/status/{self.BOARD}", {"Data": {"Status": {"CurrentStatus": 0,
+                            "FileTransferInfo": {"Status": 3, "DownloadOffset": 0, "CheckOffset": 0,
+                                                 "FileTotalSize": 0, "Filename": ""}}}})
                     self.url = d["Data"]["URL"]
                     url = self.url.replace("${ipaddr}", host)
                     self.got = urllib.request.urlopen(url, timeout=5).read()
@@ -13992,6 +13996,7 @@ def test_phrozen_xl_sdcp_v2_is_driven_over_mqtt(tmp_path, monkeypatch):
         data = bytes(range(256)) * 300
         f.write_bytes(data)
         seen = []
+        fake.stale = True        # 2026-12-06: the XL answered an earlier transfer's "failed" before it fetched
         network.send(p, str(f), start=True, progress=seen.append)
         assert fake.got == data and seen[-1] == 1.0
         assert fake.url.startswith("http://127.0.0.1:")      # its own address, not "${ipaddr}" (2026-12-06)
@@ -14700,3 +14705,43 @@ def test_an_xl_known_as_sdcp_v2_is_never_sent_to_the_websocket_and_the_error_nam
         network.send(p, __file__, "x.ctb")
     assert "10.0.0.28" in str(ei.value) and "Sonic XL 4K PLUS" in str(ei.value)
     assert str(ei.value).startswith("unreachable")
+
+
+def test_the_name_an_sdcp_v2_printer_gets_is_plain():
+    from unislicer import network
+    assert network._v2_name("שן 11 model base.PRZ") == "11_model_base.prz"
+    assert network._v2_name("crowns.ctb") == "crowns.ctb"
+    assert network._v2_name("קובץ.prz") == "print.prz"
+
+
+def test_a_model_the_closing_cannot_close_is_tried_once_not_on_every_check(tmp_path, monkeypatch):
+    """2026-12-06: an exocad model base (580k faces, 377 non-manifold edges) was tried 9 ways for ~140 s on
+    every island check, Fix and Fix all - each in another worker process - and never closed: the program
+    looked stuck. The automatic closing now has a time limit and a model it could not close is remembered
+    (by its content, for every process) and not tried again."""
+    import tempfile
+    import numpy as np
+    from unislicer import mesh_tools
+    from unislicer.mesh import Mesh
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
+    v = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float)
+    open_mesh = Mesh(v, np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2]]), "base")       # one face missing
+    calls = []
+
+    def never(mesh, deadline):
+        calls.append(deadline)
+        return mesh, {"steps": []}, False
+    monkeypatch.setattr(mesh_tools, "_make_watertight", never)
+    assert mesh_tools.make_watertight(open_mesh, 12.0)[2] is False and calls[0] is not None
+    assert mesh_tools.known_unclosable(open_mesh)
+    same = Mesh(v.copy(), np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2]]), "again")
+    m, rep, ok = mesh_tools.make_watertight(same, 12.0)
+    assert not ok and m is same and len(calls) == 1 and rep["steps"] == [("known_open", {})]
+    # the deadline: no further attempt starts once it has passed
+    monkeypatch.undo()
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path / "b"))
+    tried = []
+    real = mesh_tools.repair_advanced
+    monkeypatch.setattr(mesh_tools, "repair_advanced", lambda *a, **k: (tried.append(1), real(*a, **k))[1])
+    mesh_tools.make_watertight(Mesh(v + 5, np.array([[0, 2, 1], [0, 1, 3]]), "x"), 0.0)
+    assert tried == []

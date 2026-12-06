@@ -1281,9 +1281,9 @@ def _closed_copy(mesh: Mesh) -> Mesh | None:
     key = ("closed", mesh_key(mesh))
     hit = _cache_get(key)
     if hit is None:
-        from .mesh_tools import make_watertight
+        from .mesh_tools import WATERTIGHT_BUDGET, make_watertight
         try:
-            fixed, _rep, ok = make_watertight(mesh)
+            fixed, _rep, ok = make_watertight(mesh, WATERTIGHT_BUDGET)
             fixed.name = mesh.name
             hit = (fixed if ok else False,)
         except Exception:
