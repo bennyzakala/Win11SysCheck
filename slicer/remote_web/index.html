@@ -44,6 +44,9 @@ button.btn { font: inherit; border: 1px solid var(--line); background: var(--car
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.danger { color: var(--bad); }
 button:disabled { opacity: .45; cursor: default; }
+input.field { font: inherit; padding: 9px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg);
+  color: var(--fg); width: 100%; box-sizing: border-box; margin: 4px 0; }
+.or { text-align: center; margin: 10px 0 8px; font-size: 13px; }
 input.code { font: inherit; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg);
   color: var(--text); letter-spacing: 2px; text-transform: uppercase; width: 15ch; direction: ltr; }
 .msg { font-size: 13px; margin-top: 6px; } .msg.ok { color: var(--ok); } .msg.bad { color: var(--bad); }
@@ -111,7 +114,13 @@ a { color: var(--accent); }
 
   <div id="signin" class="card hidden">
     <p data-t="signin_body"></p>
-    <button id="google" class="btn primary" type="button" data-t="signin_google"></button>
+    <form id="pw_form" autocomplete="on">
+      <input id="pw_user" class="field" autocomplete="username" autocapitalize="none" spellcheck="false" dir="ltr" data-tp="username">
+      <input id="pw_pass" class="field" type="password" autocomplete="current-password" dir="ltr" data-tp="password">
+      <button id="pw_login" class="btn primary" type="submit" data-t="signin_pw" style="width:100%;margin-top:4px"></button>
+    </form>
+    <div class="or faint" data-t="or_google"></div>
+    <button id="google" class="btn" type="button" data-t="signin_google" style="width:100%"></button>
     <div id="signin_msg" class="msg bad"></div>
   </div>
 
@@ -149,6 +158,17 @@ a { color: var(--accent); }
       <div id="link_msg" class="msg"></div>
       <div id="agent_list"></div>
     </div>
+    <h2 data-t="pw_title"></h2>
+    <div class="card" style="margin-top:0">
+      <div id="pw_state" class="faint"></div>
+      <form id="pw_set" autocomplete="off">
+        <input id="pw_new_user" class="field" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr" data-tp="username">
+        <input id="pw_new_pass" class="field" type="password" autocomplete="new-password" dir="ltr" data-tp="password_new">
+        <input id="pw_new_pass2" class="field" type="password" autocomplete="new-password" dir="ltr" data-tp="password_again">
+        <button id="pw_save" class="btn primary" type="submit" data-t="pw_save"></button>
+      </form>
+      <div id="pw_msg" class="msg"></div>
+    </div>
     <div class="row" style="margin:14px 0">
       <button id="lang" class="btn" type="button">English</button>
       <button id="theme" class="btn" type="button" data-t="theme"></button>
@@ -176,7 +196,26 @@ const T = {
   push_test_sent: ["נשלחה התראת בדיקה – היא אמורה להגיע תוך כמה שניות.", "A test notification was sent - it should arrive within seconds."],
   setup_title: ["הדף עוד לא מחובר לפרויקט Firebase", "This page is not connected to a Firebase project yet"],
   setup_body: ["מלא את config.js בהגדרות ה-Web App של הפרויקט ופרסם שוב.", "Fill config.js with the project's Web App configuration and publish again."],
-  signin_body: ["התחבר עם חשבון Google שקישרת ל-UniSlicer כדי לראות את המדפסות של המעבדה.", "Sign in with the Google account linked to UniSlicer to see the lab's printers."],
+  signin_body: ["התחבר עם שם המשתמש והסיסמה של המעבדה, או עם חשבון Google שקישרת ל-UniSlicer.", "Sign in with the lab's username and password, or with the Google account linked to UniSlicer."],
+  signin_pw: ["התחברות", "Sign in"],
+  or_google: ["או", "or"],
+  username: ["שם משתמש", "Username"],
+  password: ["סיסמה", "Password"],
+  password_new: ["סיסמה חדשה (6 תווים לפחות)", "New password (at least 6 characters)"],
+  password_again: ["הסיסמה שוב", "Password again"],
+  pw_title: ["שם משתמש וסיסמה", "Username and password"],
+  pw_none: ["אפשר לקבוע שם משתמש וסיסמה לחשבון הזה, ולהתחבר איתם בטלפונים של המעבדה במקום עם Google. אותן מדפסות, אותו חשבון.", "Set a username and password for this account and sign in with them on the lab's phones instead of Google. Same printers, same account."],
+  pw_has: ["לחשבון יש שם משתמש: {}. אפשר לקבוע כאן סיסמה חדשה.", "This account has the username {}. You can set a new password here."],
+  pw_save: ["שמירה", "Save"],
+  pw_saved: ["נשמר. מעכשיו אפשר להתחבר עם {} והסיסמה.", "Saved. You can now sign in with {} and the password."],
+  pw_changed: ["הסיסמה הוחלפה.", "Password changed."],
+  pw_bad_user: ["שם משתמש: 3–30 אותיות באנגלית, ספרות, נקודה, מקף או קו תחתון.", "Username: 3–30 English letters, digits, dot, dash or underscore."],
+  pw_short: ["הסיסמה קצרה מדי (6 תווים לפחות).", "The password is too short (at least 6 characters)."],
+  pw_mismatch: ["שתי הסיסמאות לא זהות.", "The two passwords differ."],
+  pw_taken: ["שם המשתמש הזה כבר תפוס.", "That username is taken."],
+  pw_wrong: ["שם משתמש או סיסמה שגויים.", "Wrong username or password."],
+  pw_off: ["התחברות בסיסמה עוד לא הופעלה בפרויקט Firebase (Authentication › Sign-in method › Email/Password).", "Password sign-in is not enabled in the Firebase project yet (Authentication › Sign-in method › Email/Password)."],
+  pw_recent: ["מטעמי אבטחה צריך להתנתק ולהתחבר שוב עם Google, ואז להחליף סיסמה.", "For security, sign out and sign in again with Google, then change the password."],
   signin_google: ["התחברות עם Google", "Sign in with Google"],
   signed_as: ["🔒 מחובר כ-{} · צפייה בלבד – מהטלפון לא נשלחת שום פקודה למדפסות.", "🔒 Signed in as {} · view only - nothing is ever sent to the printers from the phone."],
   safety: ["הטלפון לא פונה למדפסות. הוא מציג רק את מה שחלון \"כל המדפסות\" ב-UniSlicer כבר יודע – בלי שום פנייה נוספת ל-XL.",
@@ -227,6 +266,8 @@ function paintText() {
   document.documentElement.lang = L ? "en" : "he";
   document.documentElement.dir = L ? "ltr" : "rtl";
   document.querySelectorAll("[data-t]").forEach(e => e.textContent = t(e.dataset.t));
+  document.querySelectorAll("[data-tp]").forEach(e => e.placeholder = t(e.dataset.tp));
+  if (typeof renderPw === "function") renderPw();
   $("lang").textContent = L ? "עברית" : "English";
   $("back").textContent = L ? "←" : "→";
   renderAll(); renderSettings();
@@ -262,7 +303,8 @@ async function boot() {
     Object.keys(agents).forEach(k => delete agents[k]);
     show(user ? view : "none");
     if (!user) return;
-    $("who").textContent = t("signed_as", user.email || user.displayName || "");
+    $("who").textContent = t("signed_as", (user.email || "").endsWith("@" + PW_DOMAIN) ? pwName(user) : (user.email || user.displayName || ""));
+    renderPw();
     unsub.list = D.onValue(D.ref(db, `users/${user.uid}/agents`), snap => watchAgents(snap.val() || {}));
     unsub.prefs = D.onValue(D.ref(db, `users/${user.uid}/go/prefs`), snap => { prefs = { ...prefs, ...(snap.val() || {}) }; renderSettings(); });
     pushCard();
@@ -278,6 +320,48 @@ $("google").onclick = async () => {
     $("signin_msg").textContent = e.message;
   }
 };
+// username + password: a password on the same Firebase account as the Google sign-in (linked to it), so the
+// computers, printers and learning stay where they are. Firebase needs an e-mail form; the username is kept as
+// <name>@users.unislicer-remote.netlify.app, a made-up address under the site's own name that is never mailed.
+const PW_DOMAIN = "users.unislicer-remote.netlify.app";
+const pwEmail = name => `${name.trim().toLowerCase()}@${PW_DOMAIN}`;
+const pwName = u => { const p = (u && u.providerData || []).find(x => x.providerId === "password");
+  const e = p && p.email || ""; return e.endsWith("@" + PW_DOMAIN) ? e.slice(0, -PW_DOMAIN.length - 1) : ""; };
+const pwErr = e => ({ "auth/operation-not-allowed": "pw_off", "auth/email-already-in-use": "pw_taken",
+  "auth/credential-already-in-use": "pw_taken", "auth/invalid-credential": "pw_wrong", "auth/wrong-password": "pw_wrong",
+  "auth/user-not-found": "pw_wrong", "auth/invalid-email": "pw_bad_user", "auth/weak-password": "pw_short",
+  "auth/requires-recent-login": "pw_recent" })[e && e.code];
+$("pw_form").onsubmit = async ev => {
+  ev.preventDefault();
+  const name = $("pw_user").value, pass = $("pw_pass").value;
+  $("signin_msg").textContent = "";
+  if (!/^[a-z0-9._-]{3,30}$/i.test(name.trim())) { $("signin_msg").textContent = t("pw_bad_user"); return; }
+  try { await A.signInWithEmailAndPassword(auth, pwEmail(name), pass); }
+  catch (e) { const k = pwErr(e); $("signin_msg").textContent = k ? t(k) : e.message; }
+};
+$("pw_set").onsubmit = async ev => {
+  ev.preventDefault();
+  const m = $("pw_msg"), have = pwName(auth.currentUser);
+  const name = have || $("pw_new_user").value.trim().toLowerCase(), pass = $("pw_new_pass").value;
+  m.className = "msg bad";
+  if (!/^[a-z0-9._-]{3,30}$/.test(name)) { m.textContent = t("pw_bad_user"); return; }
+  if (pass.length < 6) { m.textContent = t("pw_short"); return; }
+  if (pass !== $("pw_new_pass2").value) { m.textContent = t("pw_mismatch"); return; }
+  try {
+    if (have) await A.updatePassword(auth.currentUser, pass);
+    else await A.linkWithCredential(auth.currentUser, A.EmailAuthProvider.credential(pwEmail(name), pass));
+    await auth.currentUser.reload();
+    m.className = "msg ok"; m.textContent = have ? t("pw_changed") : t("pw_saved", name);
+    $("pw_new_pass").value = $("pw_new_pass2").value = "";
+    renderPw();
+  } catch (e) { const k = pwErr(e); m.textContent = k ? t(k) : e.message; }
+};
+function renderPw() {
+  const u = auth && auth.currentUser; if (!u) return;
+  const have = pwName(u);
+  $("pw_state").textContent = have ? t("pw_has", have) : t("pw_none");
+  $("pw_new_user").classList.toggle("hidden", !!have);
+}
 $("signout").onclick = () => { A.signOut(auth); show("none"); };
 $("bell").onclick = () => show("settings");
 $("menu").onclick = () => show("settings");

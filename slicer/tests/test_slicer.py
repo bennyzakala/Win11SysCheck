@@ -14817,3 +14817,12 @@ def test_the_form_cure_l_gets_its_own_picture_not_a_printers():
     assert os.path.isfile(os.path.join(root, "printers", "formlabs_form_cure_l.png"))   # UniSlicer Go
     page = open(os.path.join(root, "index.html"), encoding="utf-8").read()
     assert '"formlabs_form_cure_l"' in page and page.index("cure ?l") < page.index('has("4bl")')
+
+
+def test_unislicer_go_signs_in_with_a_username_and_password_on_the_same_account():
+    # the password is linked to the Google account (same uid): computers, printers and learning stay where they are
+    page = open(os.path.join(os.path.dirname(__file__), "..", "remote_web", "index.html"), encoding="utf-8").read()
+    for want in ('id="pw_form"', "signInWithEmailAndPassword", "linkWithCredential", "EmailAuthProvider.credential",
+                 'id="google"', "pw_off", "auth/requires-recent-login"):
+        assert want in page, want
+    assert "createUserWithEmailAndPassword" not in page      # never a second account with its own uid
