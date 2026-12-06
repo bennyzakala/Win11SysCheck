@@ -421,6 +421,9 @@ def _chitu_parse(raw: bytes, addr: str) -> dict | None:
             "brand": ""}
 
 
+_RAW_HELLO: dict = {}         # host -> its last M99999 answer as it came (kept to a file by _SdcpMqtt._hello)
+
+
 def _sdcp_parse(raw: bytes, addr: str) -> dict | None:
     if raw[:2] == b"ok":
         return _chitu_parse(raw, addr)
@@ -428,6 +431,8 @@ def _sdcp_parse(raw: bytes, addr: str) -> dict | None:
     if not isinstance(j, dict) or not isinstance(j.get("Data"), dict):
         return None
     d = j["Data"]
+    if len(_RAW_HELLO) < 64 or addr in _RAW_HELLO:
+        _RAW_HELLO[addr] = j
     a = d.get("Attributes") if isinstance(d.get("Attributes"), dict) else d   # both reply shapes exist
     return {"kind": "sdcp", "name": a.get("Name") or a.get("MachineName") or addr,
             "model": a.get("MachineName", ""), "host": a.get("MainboardIP") or addr,
@@ -1177,11 +1182,25 @@ def sdcp_state(st: dict) -> dict:
         state = "idle"
     else:
         state = "printing" if info else "busy"
-    layer, layers = info.get("CurrentLayer"), info.get("TotalLayer")
-    out = {"state": state, "file": info.get("Filename", "") or "",
-           "layer": layer if isinstance(layer, int) else None,
-           "layers": layers if isinstance(layers, int) and layers > 0 else None}
-    tot, now_t = info.get("TotalTicks"), info.get("CurrentTicks")
+    def num(*names):
+        """A number by any of its names - some boards send numbers as text ("12")."""
+        for n in names:
+            v = info.get(n)
+            if isinstance(v, bool):
+                continue
+            if isinstance(v, (int, float)):
+                return v
+            if isinstance(v, str):
+                try:
+                    return float(v) if "." in v else int(v)
+                except ValueError:
+                    continue
+        return None
+    layer, layers = num("CurrentLayer", "Layer"), num("TotalLayer", "TotalLayers")
+    out = {"state": state, "file": info.get("Filename", "") or info.get("FileName", "") or "",
+           "layer": int(layer) if layer is not None else None,
+           "layers": int(layers) if layers is not None and layers > 0 else None}
+    tot, now_t = num("TotalTicks", "TotalTime"), num("CurrentTicks", "CurrentTime")
     if state in ("printing", "paused") and isinstance(tot, (int, float)) and isinstance(now_t, (int, float)) \
             and tot > now_t >= 0:
         out["remaining_s"] = (tot - now_t) / 1000.0          # ticks are milliseconds
@@ -1212,6 +1231,10 @@ class _SdcpMqtt:
         if not hits:
             raise NetworkError("unreachable: no SDCP reply from " + self.p.host)
         h = hits[0]
+        if _RAW_HELLO.get(self.p.host) is not None:
+            # its last answer as it came (2026-12-06: the XL showed "Printing" with no layer or time left - what
+            # its answer holds while printing is in this file)
+            _keep_raw(f"sdcp_hello_{self.p.host}.json", _RAW_HELLO[self.p.host])
         if h.get("mainboard_id") and h["mainboard_id"] != self.p.mainboard_id:
             self.p.mainboard_id = h["mainboard_id"]
             _remember(self.p)
