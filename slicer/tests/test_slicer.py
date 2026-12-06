@@ -14590,3 +14590,57 @@ def test_generate_supports_adds_the_learned_ones_in_green_and_learns_from_correc
     env = dict(os.environ, HOME=_home, USERPROFILE=_home)
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def test_model_type_row_with_models_selected_shows_their_own_choice_and_an_unchanged_apply_writes_nothing(tmp_path):
+    """Lab, 2026-12-06: a crown selected, then all the models, then Auto-generate - every model got crown / bridge
+    supports and "Crown / bridge" looked like the new default. The row showed the type Automatic found for the
+    FIRST selected model (from its file name) and its Apply wrote that into all of them. Now the row shows the
+    models' own choice (Automatic), and an Apply with nothing changed only runs the action."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer import primitives
+        from unislicer.gui.main_window import MainWindow
+        w = MainWindow(); w.show(); app.processEvents()
+        w.store.setValue("preslice", "false")
+        w.settings.select_printer("phrozen_sonic_xl_4k_plus"); app.processEvents()
+        w.settings.set_simple(False); w.settings._on_advanced(True); app.processEvents()
+        a = w.add_mesh(primitives.box(10, 10, 6)); a.name = "SOD1_crown_11"
+        b = w.add_mesh(primitives.box(30, 20, 8)); b.name = "SOD1_upper_model"
+        app.processEvents()
+        p = w.settings
+        assert p.config()["sla_model_type"] == "auto"
+        cfg = p.config()
+        assert a.config(cfg)["sla_model_type"] == "cb" and b.config(cfg)["sla_model_type"] == "model"
+        w._select_uid(a.uid); app.processEvents()
+        w.select_all(); app.processEvents()
+        assert {o.uid for o in w.selected_objects()} == {a.uid, b.uid}
+        row = p._rows["sla_model_type"]
+        assert row.editor_value() == "auto", row.editor_value()
+        assert not row.reset_btn.isVisibleTo(p)
+        row.apply()
+        for _ in range(50):
+            app.processEvents()
+        assert "sla_model_type" not in a.settings and "sla_model_type" not in b.settings, (a.settings, b.settings)
+        cfg = p.config()
+        assert cfg["sla_model_type"] == "auto"
+        assert a.config(cfg)["sla_model_type"] == "cb" and b.config(cfg)["sla_model_type"] == "model"
+        # a type really picked still goes to the selected models
+        i = row.editor.findData("die"); row.editor.setCurrentIndex(i); app.processEvents()
+        assert row._has_pending
+        row.apply()
+        for _ in range(50):
+            app.processEvents()
+        assert a.settings.get("sla_model_type") == "die" and b.settings.get("sla_model_type") == "die"
+        assert p.config()["sla_model_type"] == "auto"
+        print("ok", flush=True)
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _home = str(tmp_path / "home")
+    env = dict(os.environ, HOME=_home, USERPROFILE=_home, UNISLICER_NO_SEED="1")
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]

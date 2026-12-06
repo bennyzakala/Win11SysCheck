@@ -307,9 +307,14 @@ class SettingRow(QWidget):
         """Commit what the editor shows (only this setting) and make it take effect now. Clickable at any
         time: with nothing changed it runs the setting's action with its current value."""
         value = self.editor_value()
+        edited = self._has_pending
         self._pending, self._has_pending = None, False
         self._mark(False)
-        self.changed.emit(self.key, value)
+        # only a value the user changed is committed: with several models selected the row shows the FIRST
+        # one's value, and an Apply without a change wrote it into all of them (the lab, 2026-12-06: one crown
+        # selected first, then all - every model got Crown / bridge supports)
+        if edited:
+            self.changed.emit(self.key, value)
         self.applied.emit(self.key)
 
     def set_value(self, value):
@@ -1578,8 +1583,14 @@ class SettingsPanel(QWidget):
             if not self.scoped_key(key):
                 continue
             own = (key in group[0].settings) if group else key in self.overrides
+            shown = view[key]
+            if key == "sla_model_type" and group:
+                # the model's own choice ("Automatic" unless one was set), not the type Automatic found from its
+                # file name: a crown selected showed "Crown / bridge" as if it had become the setting, and an
+                # Apply then gave every selected model crown / bridge supports (the lab, 2026-12-06)
+                shown = group[0].settings.get(key, cfg[key])
             if not (same_selection and getattr(row, "_has_pending", False)):
-                row.set_value(view[key])             # a value typed in another row (not applied yet) stays
+                row.set_value(shown)                 # a value typed in another row (not applied yet) stays
             row.reset_btn.setVisible(own)
             row.label.setStyleSheet(f"color: {theme.TEXT}; font-weight: 600;" if own else "")
         b = self._scope_banner
