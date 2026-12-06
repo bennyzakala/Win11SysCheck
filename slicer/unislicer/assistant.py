@@ -62,7 +62,7 @@ def _default_data() -> dict:
         "repair": {"by_sig": {}, "learned": 0, "auto": False, "auto_applied": 0},
         # where the user corrects the automatic supports: "<model type>|<zone>" -> counts (support_learning)
         "support_zones": {},
-        "support_zone_apply": True,         # this computer's switch: add what was learned to "Generate supports"
+        "support_zone_apply_on": False,        # this computer's switch: add what was learned to "Generate supports"
         "support_zones_off": [],            # rules the user switched off (this computer)
     }
 
@@ -176,7 +176,7 @@ class Assistant:
             return False
         enabled = self.data.get("enabled", True)
         auto_repair = bool(self.data.get("repair", {}).get("auto", False))
-        zone_apply = bool(self.data.get("support_zone_apply", True))
+        zone_apply = bool(self.data.get("support_zone_apply_on", False))
         data = _default_data()
         try:
             _merge_saved(data, saved)           # each part checked for its kind; weights of another length left out
@@ -188,7 +188,7 @@ class Assistant:
         # this computer's own switch: a file from a computer with auto repair on turned it on here, and every
         # later file was repaired without a click
         data.setdefault("repair", {})["auto"] = auto_repair
-        data["support_zone_apply"] = zone_apply
+        data["support_zone_apply_on"] = zone_apply
         data["epoch"] = time.time()                # replaces the shared learning too
         self.data = data
         self.save()
@@ -208,10 +208,10 @@ class Assistant:
 
     def reset(self) -> None:
         enabled = self.data.get("enabled", True)
-        zone_apply = bool(self.data.get("support_zone_apply", True))
+        zone_apply = bool(self.data.get("support_zone_apply_on", False))
         self.data = _default_data()
         self.data["enabled"] = enabled
-        self.data["support_zone_apply"] = zone_apply
+        self.data["support_zone_apply_on"] = zone_apply
         self.data["epoch"] = time.time()          # the other computers' older learning does not come back
         self.save()
 
@@ -297,10 +297,10 @@ class Assistant:
 
     @property
     def support_zone_apply(self) -> bool:
-        return bool(self.data.get("support_zone_apply", True))
+        return bool(self.data.get("support_zone_apply_on", False))
 
     def set_support_zone_apply(self, on: bool) -> None:
-        self.data["support_zone_apply"] = bool(on)
+        self.data["support_zone_apply_on"] = bool(on)
         self.save()
 
     def support_rules(self, model: str) -> dict:

@@ -789,7 +789,7 @@ STRINGS = {
     "islands_support_all": ("הוסף תמיכה לכל האיים", "Support all islands"),
     "islands_supported": ("נוספו {} תמיכות לאיים. פרוס שוב כדי לבדוק", "Added {} supports at islands. Slice again to check"),
     "sup_learned_apply": ("להוסיף את מה שלמדתי מהתיקונים שלך", "Add what I learned from your corrections"),
-    "sup_learned_apply_tip": ("כשאתה מוסיף או מוריד תמיכות אחרי \"צור אוטומטית\", UniSlicer זוכר איפה. אחרי 3 עבודות שונות עם אותו תיקון, הוא מוסיף או מוריד תמיכות שם בעצמו (בירוק). המרווח והזווית במסך לא משתנים.", "When you add or remove supports after Auto-generate, UniSlicer remembers where. After 3 different parts with the same correction it adds or removes supports there by itself (shown green). The spacing and angle on screen never change."),
+    "sup_learned_apply_tip": ("כשאתה מוסיף או מוריד תמיכות אחרי \"צור אוטומטית\", UniSlicer זוכר איפה. אחרי 3 עבודות שונות עם אותו תיקון, הוא מוסיף או מוריד תמיכות שם בעצמו (בירוק). כבוי כברירת מחדל: הדפוסים הקבועים לא משתנים עד שתסמן. המרווח והזווית במסך לא משתנים.", "When you add or remove supports after Auto-generate, UniSlicer remembers where. After 3 different parts with the same correction it adds or removes supports there by itself (shown green). Off by default: the fixed patterns stay as they are until you tick it. The spacing and angle on screen never change."),
     "sup_learned_applied": ("✓ ממה שלמדתי מהתיקונים שלך: {} · Ctrl+Z מבטל.", "✓ From what I learned from your corrections: {} · Ctrl+Z undoes."),
     "sup_learned_added": ("נוספו {} תמיכות (בירוק)", "{} supports added (green)"),
     "sup_learned_removed": ("הורדו {}", "{} removed"),

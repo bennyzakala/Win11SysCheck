@@ -233,11 +233,11 @@ settings) and suggests improvements in the assistant panel. A plate layout you t
 {t:auto_layout}. The panel never opens by itself: when there is something new (a problem found, or after slicing and sending) the {t:assistant} lamp blinks, and you choose whether to open it.</p>
 <p><b>{t:sup_rules_title}:</b> when you add or remove supports after {t:sup_auto}, UniSlicer remembers where: the
 model type (crown / bridge, die, model …) and the zone of the part – {t:sup_zone_low}, {t:sup_zone_rim} or
-{t:sup_zone_inner} – and at what spacing. After 3 different parts you corrected the same way, {t:sup_auto} adds
+{t:sup_zone_inner} – and at what spacing. The fixed support patterns never change by themselves: what is learned is only shown, until you tick {t:sup_learned_apply} (off by default).
+With it ticked, after 3 different parts you corrected the same way, {t:sup_auto} adds
 supports there by itself (a green dot under them) or thins them out, and the status line says how many. Ctrl+Z
 goes back to the automatic supports only. The spacing and angle on screen never change; never on the fitting
-surface and never under a part's minimum. To switch it off: {t:sup_learned_apply} in the supports card, or each
-rule on its own in the assistant panel.</p>
+surface and never under a part's minimum. Each rule can be switched off on its own in the assistant panel.</p>
 """),
     ("trouble", "Troubleshooting", """
 <table class="grid">

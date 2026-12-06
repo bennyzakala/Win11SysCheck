@@ -14413,6 +14413,9 @@ def test_support_corrections_become_a_rule_only_after_three_parts_and_never_move
     from unislicer import learning_sync, support_learning as sl
     from unislicer.assistant import Assistant
     a = Assistant(str(tmp_path))
+    # the lab, 2026-12-06: the support patterns are fixed - nothing learned is laid over them unless switched on
+    assert not a.support_zone_apply
+    a.set_support_zone_apply(True)
     for i in range(2):
         a.learn_support_zones("cb", f"P{i}", ["rim"] * 10 + ["inner"] * 6, [("rim", 1.1), ("rim", 1.3)],
                               [("inner", 2.2)])
@@ -14445,13 +14448,13 @@ def test_support_corrections_become_a_rule_only_after_three_parts_and_never_move
     assert b.support_rules("cb")["rim"]["kind"] == "add"
     other = {"support_zones": {"cb|rim": {"auto": 5, "adds": 99, "removes": 0, "add_parts": ["Z"], "rm_parts": [],
                                           "add_gaps": [1.0], "rm_gaps": []}},
-             "support_zone_apply": False, "support_zones_off": ["cb|rim"]}
+             "support_zone_apply_on": False, "support_zones_off": ["cb|rim"]}
     m = learning_sync.merge(b.data, [other])
     assert m["support_zones"]["cb|rim"]["adds"] == 99 and "Z" in m["support_zones"]["cb|rim"]["add_parts"]
     assert "P0" in m["support_zones"]["cb|rim"]["add_parts"]
-    assert m["support_zone_apply"] is True and "cb|rim" not in m["support_zones_off"]   # this computer's switches
+    assert m["support_zone_apply_on"] is True and "cb|rim" not in m["support_zones_off"]   # this computer's switches
     import json
-    assert "support_zone_apply" not in json.loads(learning_sync.snapshot(b.data))
+    assert "support_zone_apply_on" not in json.loads(learning_sync.snapshot(b.data))
     b.reset_support_zones()
     assert b.support_rules("cb") == {} and b.support_zone_rows() == []
     a2 = Assistant(str(tmp_path / "off"))
@@ -14546,7 +14549,14 @@ def test_generate_supports_adds_the_learned_ones_in_green_and_learns_from_correc
         for i in range(3):
             w.assistant.learn_support_zones("cb", f"PART{i}", ["rim"] * 10, [("rim", 1.2), ("rim", 1.25)], [])
         w._update_support_info(); app.processEvents()
-        assert w.learned_sup_box.isChecked()
+        # the lab, 2026-12-06: the fixed support patterns stay as they are - rules learned, switch off by default
+        assert not w.learned_sup_box.isChecked()
+        before = np.array(o.support_points, copy=True)
+        w._select_uid(None); w.generate_supports(); app.processEvents()
+        assert len(o.support_points) == n_auto and np.allclose(o.support_points, before)
+        assert not len(o.__dict__.get("learned_points", ()))
+        w.learned_sup_box.setChecked(True)
+        w._update_support_info(); app.processEvents()
         assert w.learned_sup_note.text() and "1.2" in w.learned_sup_note.text()
         w._select_uid(None); w.generate_supports(); app.processEvents()
         learned = o.__dict__.get("learned_points")
