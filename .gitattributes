@@ -3,3 +3,4 @@
 
 # Asiga templates: Material.ini is signed by Asiga (a checksum over its bytes) - never change line endings
 slicer/unislicer/profiles/asiga/** -text
+slicer/tools/dashboard_feed/run_feed.bat -text
