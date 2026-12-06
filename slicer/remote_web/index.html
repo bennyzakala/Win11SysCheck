@@ -117,6 +117,7 @@ a { color: var(--accent); }
     <form id="pw_form" autocomplete="on">
       <input id="pw_user" class="field" autocomplete="username" autocapitalize="none" spellcheck="false" dir="ltr" data-tp="username">
       <input id="pw_pass" class="field" type="password" autocomplete="current-password" dir="ltr" data-tp="password">
+      <label class="row" style="gap:8px;margin:6px 0"><input id="pw_remember" type="checkbox" checked> <span data-t="remember"></span></label>
       <button id="pw_login" class="btn primary" type="submit" data-t="signin_pw" style="width:100%;margin-top:4px"></button>
     </form>
     <div class="or faint" data-t="or_google"></div>
@@ -198,6 +199,7 @@ const T = {
   setup_body: ["מלא את config.js בהגדרות ה-Web App של הפרויקט ופרסם שוב.", "Fill config.js with the project's Web App configuration and publish again."],
   signin_body: ["התחבר עם שם המשתמש והסיסמה של המעבדה, או עם חשבון Google שקישרת ל-UniSlicer.", "Sign in with the lab's username and password, or with the Google account linked to UniSlicer."],
   signin_pw: ["התחברות", "Sign in"],
+  remember: ["זכור אותי במכשיר הזה", "Remember me on this device"],
   or_google: ["או", "or"],
   username: ["שם משתמש", "Username"],
   password: ["סיסמה", "Password"],
@@ -287,6 +289,8 @@ let prefs = { done: true, attention: true, soon: true, offline: true, started: f
 
 async function boot() {
   paintText();
+  $("pw_remember").checked = store("remember") !== "0";
+  $("pw_user").value = store("pw_user") || "";
   if (!firebaseConfig || !firebaseConfig.apiKey) { $("setup").classList.remove("hidden"); return; }
   const [{ initializeApp }, Au, Db] = await Promise.all([
     import(`${G}/firebase-app.js`), import(`${G}/firebase-auth.js`), import(`${G}/firebase-database.js`)]);
@@ -336,7 +340,14 @@ $("pw_form").onsubmit = async ev => {
   const name = $("pw_user").value, pass = $("pw_pass").value;
   $("signin_msg").textContent = "";
   if (!/^[a-z0-9._-]{3,30}$/i.test(name.trim())) { $("signin_msg").textContent = t("pw_bad_user"); return; }
-  try { await A.signInWithEmailAndPassword(auth, pwEmail(name), pass); }
+  // remembered: stays signed in after the app or phone restarts, until "Sign out" (Firebase keeps it on the device)
+  const keep = $("pw_remember").checked;
+  store("remember", keep ? "1" : "0");
+  store("pw_user", keep ? name.trim().toLowerCase() : "");
+  try {
+    await A.setPersistence(auth, keep ? A.browserLocalPersistence : A.browserSessionPersistence);
+    await A.signInWithEmailAndPassword(auth, pwEmail(name), pass);
+  }
   catch (e) { const k = pwErr(e); $("signin_msg").textContent = k ? t(k) : e.message; }
 };
 $("pw_set").onsubmit = async ev => {
