@@ -239,7 +239,7 @@ def network_card(p: network.NetPrinter, status: dict | None, err: str, tracker: 
     vendor = {"sdcp": "Phrozen", "asiga": "Asiga", "asiga_cure": "Asiga", "folder": ""}.get(p.kind, p.kind.title())
     st = status or {}
     card = Card(key=p.id, name=p.name or p.host, vendor=vendor, where=p.host,
-                printer_id=p.printer_id or guess_printer_id(p.name or "", p.kind),
+                printer_id=p.printer_id or guess_printer_id(p.name or "", p.kind) or _formlabs_unit(p.name or ""),
                 state=str(st.get("state", "") or ""), file=str(st.get("file", "") or ""),
                 layer=st.get("layer") if isinstance(st.get("layer"), int) else None,
                 layers=st.get("layers") if isinstance(st.get("layers"), int) else None,
@@ -289,6 +289,13 @@ def _dig(d, *keys):
     return None
 
 
+def _formlabs_unit(product: str) -> str:
+    """The picture id of a Formlabs post-processing unit PreForm Server lists with the printers ("Form Cure L"):
+    its own photo, never a printer's ("" for the ones without one - Form Cure, Form Wash)."""
+    n = re.sub(r"[^a-z0-9]+", " ", (product or "").lower()).strip()
+    return "formlabs_form_cure_l" if re.search(r"cure ?l\b", n) else ""
+
+
 def formlabs_card(dev: dict, tracker: Tracker, now: float | None = None) -> Card:
     now = time.time() if now is None else now
     serial = str(dev.get("id") or dev.get("serial") or dev.get("name") or "?")
@@ -302,7 +309,7 @@ def formlabs_card(dev: dict, tracker: Tracker, now: float | None = None) -> Card
                 vendor="Formlabs", where="PreForm Server", state=state.lower())
     pid = {"form 4b": "formlabs_form4b", "form 4bl": "formlabs_form4bl", "form 4": "formlabs_form4",
            "form 4l": "formlabs_form4l", "form 3+": "formlabs_form3_plus", "form 3l": "formlabs_form3l"}
-    card.printer_id = pid.get(product.lower().replace("_", " ").strip(), "")
+    card.printer_id = pid.get(product.lower().replace("_", " ").strip(), "") or _formlabs_unit(product)
     if isinstance(run, dict) and run:
         card.file = str(_dig(run, "name", "print_name", "job_name") or "")
         card.layer = int(_num(_dig(run, "currently_printing_layer", "current_layer")) or 0) or None

@@ -14802,3 +14802,18 @@ def test_the_xl_shows_time_left_from_the_print_unislicer_started_there():
     fleet.network_card(xl, {"state": "idle"}, "", fleet.Tracker(), None, now=1700.0)
     assert xl.id not in network.started_prints()
     assert fleet.network_card(xl, {"state": "printing"}, "", fleet.Tracker(), None, now=1800.0).remaining_s is None
+
+
+def test_the_form_cure_l_gets_its_own_picture_not_a_printers():
+    from unislicer import fleet
+    from unislicer.gui import printer_images
+    for name in ("Form Cure L", "FormCureL", "Form_Cure_L", "FORM CURE L · BlueHeron"):
+        assert fleet._formlabs_unit(name) == "formlabs_form_cure_l"
+    for name in ("Form Cure", "Form Wash L", "Form 4B", "Curing box"):
+        assert fleet._formlabs_unit(name) == ""
+    card = fleet.formlabs_card({"id": "BrightCure", "product_name": "Form Cure L"}, fleet.Tracker(), now=1.0)
+    assert card.printer_id == "formlabs_form_cure_l" and printer_images.photo_path(card.printer_id)
+    root = os.path.join(os.path.dirname(__file__), "..", "remote_web")
+    assert os.path.isfile(os.path.join(root, "printers", "formlabs_form_cure_l.png"))   # UniSlicer Go
+    page = open(os.path.join(root, "index.html"), encoding="utf-8").read()
+    assert '"formlabs_form_cure_l"' in page and page.index("cure ?l") < page.index('has("4bl")')

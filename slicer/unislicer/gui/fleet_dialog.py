@@ -49,6 +49,8 @@ class CardWidget(QFrame):
         printers = profiles.load("printers")
         if card.printer_id and card.printer_id in printers:
             pic.setPixmap(printer_images.pixmap(card.printer_id, printers[card.printer_id], 56))
+        elif card.printer_id and printer_images.photo_path(card.printer_id):    # a unit with no profile (Form Cure L)
+            pic.setPixmap(printer_images.pixmap(card.printer_id, {}, 56))
         pic.setFixedSize(58, 58)
         top.addWidget(pic)
         names = QVBoxLayout()

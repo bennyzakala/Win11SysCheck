@@ -374,13 +374,15 @@ function dur(sec) {
 const clock = ms => new Date(ms).toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" });
 const KIND_ORDER = { attention: 0, paused: 1, done: 2, printing: 3, idle: 4, queue: 5, off: 6 };
 const MODELS = new Set(["asiga_max2_50", "asiga_max2_53", "asiga_max2_62", "asiga_pro4k_45", "asiga_pro4k_65", "asiga_pro4k_80",
-  "asiga_ultra_32", "asiga_ultra_50", "formlabs_form4b", "formlabs_form4bl", "phrozen_lumii_2k", "phrozen_sonic_cs_plus",
+  "asiga_ultra_32", "asiga_ultra_50", "formlabs_form4b", "formlabs_form4bl", "formlabs_form_cure_l", "phrozen_lumii_2k", "phrozen_sonic_cs_plus",
   "phrozen_sonic_ls_plus", "phrozen_sonic_xl_4k_plus"]);
 
 // the lab's own names when UniSlicer has no profile for a printer ("CS+/2", "Form 4BL", "MAX 2 62")
 function guessModel(p) {
   const n = ` ${p.name || ""} ${p.model || ""} ${p.vendor || ""} `.toLowerCase().replace(/\+/g, " plus ");
   const has = (...w) => w.every(x => n.includes(x));
+  if (/cure ?l\b/.test(n)) return "formlabs_form_cure_l";   // the curing unit: its own photo, not a printer's
+  if (has("cure") || has("wash")) return "";
   if (has("4bl")) return "formlabs_form4bl";
   if (has("form") || has("formlabs")) return "formlabs_form4b";
   if (has("ultra")) return n.includes("32") ? "asiga_ultra_32" : "asiga_ultra_50";
