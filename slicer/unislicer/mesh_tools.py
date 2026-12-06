@@ -960,7 +960,7 @@ def repair_advanced_closed(mesh: Mesh, weld: float = 1e-4, remove_shells_below: 
     rep["closed_further"] = False
     if fill_holes and not rep["after"]["watertight"]:
         try:
-            closed, _steps, ok = make_watertight(mesh)
+            closed, _steps, ok = make_watertight(mesh, WATERTIGHT_BUDGET)
         except Exception:
             ok = False
         if ok:
@@ -1286,6 +1286,24 @@ def _make_watertight(mesh: Mesh, deadline: float | None) -> tuple[Mesh, dict, bo
             if _bad_edges(np.asarray(fixed.faces)) < best_bad:
                 best, best_bad = fixed, _bad_edges(np.asarray(fixed.faces))
     return best, {"steps": steps}, False
+
+
+def repair_job(vertices, faces, name: str, mode: str, args: tuple = ()):
+    """Process-pool entry point for the window's repairs (Print check > Fix, a repair learned from the user):
+    run in a worker process, not on a thread of the window's own process - the repair's Python loops held the
+    window there (stalls of 0.5-1.9 s, one of 69 s, in the lab's performance log of 2026-12-06).
+    Returns (vertices, faces, report, watertight, unchanged)."""
+    m = Mesh(vertices, faces, name)
+    if mode == "watertight":
+        fixed, rep, ok = make_watertight(m, *args)
+    elif mode == "advanced":
+        fixed, rep = repair_advanced_closed(m, *args)
+        ok = bool(rep.get("after", {}).get("watertight"))
+    else:
+        fixed, rep = repair(m)
+        ok = fixed.is_watertight()
+    same = fixed is m
+    return (None, None, rep, ok, True) if same else (fixed.vertices, fixed.faces, rep, ok, False)
 
 
 def watertight_job(vertices, faces, name: str = ""):

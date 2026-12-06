@@ -2136,13 +2136,12 @@ class MainWindow(QMainWindow):
 
     def _apply_repair_recipe(self, o, recipe: dict) -> dict:
         """Repair a model the way the user repaired similar ones (quick repair, or the advanced options)."""
-        from .. import mesh_tools
         mesh = o.mesh
         if recipe.get("mode") == "advanced":
-            fixed, rep = self._in_background(lambda: mesh_tools.repair_advanced_closed(
-                mesh, recipe["weld"], recipe["shells"], recipe["nonmanifold"], recipe["holes"]))
+            fixed, rep, _ok = self._repair_in_worker(
+                mesh, "advanced", (recipe["weld"], recipe["shells"], recipe["nonmanifold"], recipe["holes"]))
         else:
-            fixed, rep = self._in_background(lambda: mesh_tools.repair(mesh))
+            fixed, rep, _ok = self._repair_in_worker(mesh, "quick")
         o.mesh = fixed
         o.regions = []                    # faces changed: shaded regions / filament parts no longer apply
         o.filament_parts = []
@@ -5425,6 +5424,24 @@ class MainWindow(QMainWindow):
                 return code
         return o.name if cfg["sla_raft_label"] else ""
 
+    def _repair_in_worker(self, mesh, mode: str, args: tuple = ()):
+        """A repair of ``mesh`` (mesh_tools.repair_job) in a worker process while the window waits responsive;
+        here when there is no pool. Returns (mesh, report, watertight) - the same mesh object when unchanged."""
+        from .. import mesh_tools
+
+        def run():
+            from concurrent.futures.process import BrokenProcessPool
+            from .. import parallel
+            ex = parallel.pool()
+            if ex is not None:
+                try:
+                    return ex.submit(mesh_tools.repair_job, mesh.vertices, mesh.faces, mesh.name, mode, args).result()
+                except (BrokenProcessPool, RuntimeError):
+                    pass                         # the pool ended: here instead
+            return mesh_tools.repair_job(mesh.vertices, mesh.faces, mesh.name, mode, args)
+        v, f, rep, ok, same = self._in_background(run)
+        return (mesh if same else Mesh(v, f, mesh.name)), rep, ok
+
     def _in_background(self, fn):
         """Run ``fn()`` on a background thread and return its result; meanwhile the window keeps repainting
         and stays 'responding' (clicks and keys wait until it is done)."""
@@ -7618,14 +7635,14 @@ class MainWindow(QMainWindow):
         """Print check > Fix next to "not watertight": the full closing repair, on the open parts only (it
         selected every part and ran the quick repair, which could not close what the slicer had already tried
         to); a part it cannot close is named."""
-        from .. import mesh_tools
         targets = [o for o in self.objects if o.role != "cutter" and not o.mesh.is_watertight()]
         if not targets:
             return
         self._push_undo()
         meshes = [o.mesh for o in targets]
-        # a time limit: a part it cannot close held the window 2+ minutes (2026-12-06, an exocad model base)
-        results = self._in_background(lambda: [mesh_tools.make_watertight(m, 30.0) for m in meshes])
+        # a time limit: a part it cannot close held the window 2+ minutes (2026-12-06, an exocad model base);
+        # in a worker process: on a thread here its Python loops held the window anyway
+        results = [self._repair_in_worker(m, "watertight", (30.0,)) for m in meshes]
         failed = []
         for o, (fixed, _rep, ok) in zip(targets, results):
             if fixed is not o.mesh:
