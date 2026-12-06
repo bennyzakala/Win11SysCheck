@@ -13938,7 +13938,8 @@ class _FakeSdcpV2:
                 pub(f"/sdcp/response/{self.BOARD}", {"Data": {"RequestID": d["RequestID"], "Cmd": d["Cmd"],
                                                               "Data": {"Ack": 0}}})
                 if d["Cmd"] == 256:
-                    url = d["Data"]["URL"].replace("${ipaddr}", host)
+                    self.url = d["Data"]["URL"]
+                    url = self.url.replace("${ipaddr}", host)
                     self.got = urllib.request.urlopen(url, timeout=5).read()
                     for off, cur in ((0, 1), (len(self.got) // 2, 1), (len(self.got), 0)):
                         pub(f"/sdcp/status/{self.BOARD}", {"Data": {"Status": {"CurrentStatus": cur,
@@ -13993,6 +13994,7 @@ def test_phrozen_xl_sdcp_v2_is_driven_over_mqtt(tmp_path, monkeypatch):
         seen = []
         network.send(p, str(f), start=True, progress=seen.append)
         assert fake.got == data and seen[-1] == 1.0
+        assert fake.url.startswith("http://127.0.0.1:")      # its own address, not "${ipaddr}" (2026-12-06)
         assert fake.cmds[:3] == [0, 1, 512] and 256 in fake.cmds and 128 in fake.cmds
         # every send timed and kept (to find where a slow send loses its time)
         ls = network.LAST_SEND

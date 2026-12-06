@@ -1299,8 +1299,17 @@ class _SdcpMqtt:
                 md5.update(block)
         route = "/" + uuid.uuid4().hex + os.path.splitext(name)[1].lower()
 
+        fetched = {"asked": [], "sent": 0}      # what the printer did with the link (said when it fails)
+
         class Handler(http.server.BaseHTTPRequestHandler):
+            def do_HEAD(self):
+                fetched["asked"].append(("HEAD", self.path))
+                self.send_response(200 if self.path == route else 404)
+                self.send_header("Content-Length", str(size))
+                self.end_headers()
+
             def do_GET(self):
+                fetched["asked"].append(("GET", self.path))
                 if self.path != route:
                     self.send_error(404)
                     return
@@ -1309,7 +1318,9 @@ class _SdcpMqtt:
                 self.send_header("Content-Length", str(size))
                 self.end_headers()
                 with open(path, "rb") as f:
-                    shutil.copyfileobj(f, self.wfile, 1 << 16)
+                    for block in iter(lambda: f.read(1 << 16), b""):
+                        self.wfile.write(block)
+                        fetched["sent"] += len(block)
 
             def log_message(self, *a):
                 pass
@@ -1319,9 +1330,15 @@ class _SdcpMqtt:
         try:
             def work(s):
                 seq = s.seq
+                # this computer's own address as the printer reached it (its MQTT link) - not "${ipaddr}",
+                # which the XL's firmware (V1.1.5) may not fill in: on 2026-12-06 it refused the file
+                try:
+                    me = s.link.conn.getsockname()[0]
+                except (AttributeError, OSError, IndexError):
+                    me = "${ipaddr}"
+                url = f"http://{me}:{httpd.server_address[1]}{route}"
                 s.command(256, {"Check": 0, "CleanCache": 1, "Compress": 0, "FileSize": size, "Filename": name,
-                                "MD5": md5.hexdigest(),
-                                "URL": f"http://${{ipaddr}}:{httpd.server_address[1]}{route}"})
+                                "MD5": md5.hexdigest(), "URL": url})
                 busy = False
                 while True:
                     if cancelled and cancelled():
@@ -1340,7 +1357,12 @@ class _SdcpMqtt:
                             progress(1.0)
                         return
                     if fi.get("Status") == 3:
-                        raise NetworkError("upload refused: the printer could not fetch the file")
+                        asked = fetched["asked"]
+                        how = (f"it asked {len(asked)}x ({asked[0][0]} {'ok' if asked[0][1] == route else 'wrong path'})"
+                               f", {fetched['sent']} of {size} bytes sent" if asked else
+                               "it never asked this computer for the file - a firewall, or the address")
+                        raise NetworkError(f"upload refused: the printer could not fetch the file ({how}; {url}; "
+                                           f"printer said {json.dumps(fi, ensure_ascii=False)[:160]})")
             self._once(work)
         finally:
             httpd.shutdown()
@@ -1763,7 +1785,7 @@ def send(p: NetPrinter, path: str, name: str | None = None, start: bool = False,
         rec["ok"] = True
         return name
     except BaseException as e:
-        rec["ok"], rec["error"] = False, (str(e) or type(e).__name__)[:200]
+        rec["ok"], rec["error"] = False, (str(e) or type(e).__name__)[:500]
         if (isinstance(e, NetworkError) and str(e).startswith(("unreachable", "no answer")) and p.host
                 and p.host not in str(e)):
             raise NetworkError(f"{e} [{p.name} {p.host}]") from e     # which printer did not answer
