@@ -1,7 +1,7 @@
 // UniSlicer Go: lets the page install as an app, open without a connection to the site, and show the
 // printers' notifications while it is closed. Live data always comes from Firebase; only the page's own files
 // are cached (network first).
-const CACHE = "unislicer-go-v2";
+const CACHE = "unislicer-go-v3";
 const SHELL = ["./", "index.html", "config.js", "manifest.webmanifest", "icon-192.png", "icon-512.png"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
