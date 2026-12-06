@@ -6,7 +6,7 @@
         ".write": "auth != null && ((!data.exists() && newData.child('agent').val() == auth.uid) || (data.exists() && data.child('agent').val() == auth.uid))",
         ".validate": "!newData.exists() || newData.hasChildren(['agent', 'created'])",
         "claim": {
-          ".write": "auth != null && !data.exists() && data.parent().exists() && auth.token.firebase.sign_in_provider == 'google.com' && auth.token.email_verified == true",
+          ".write": "auth != null && !data.exists() && data.parent().exists() && ((auth.token.firebase.sign_in_provider == 'google.com' && auth.token.email_verified == true) || (auth.token.firebase.sign_in_provider == 'password' && (auth.token.email_verified == true || auth.token.email.endsWith('@users.unislicer-remote.netlify.app'))))",
           ".validate": "newData.child('uid').val() == auth.uid && newData.child('email').val() == auth.token.email"
         }
       }

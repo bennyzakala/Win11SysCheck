@@ -14826,3 +14826,13 @@ def test_unislicer_go_signs_in_with_a_username_and_password_on_the_same_account(
                  'id="google"', "pw_off", "auth/requires-recent-login"):
         assert want in page, want
     assert "createUserWithEmailAndPassword" not in page      # never a second account with its own uid
+
+
+def test_a_computer_can_be_linked_from_unislicer_go_signed_in_with_the_username():
+    import json
+    from unislicer import remote
+    rules = json.load(open(os.path.join(os.path.dirname(__file__), "..", "remote_web", "database.rules.json")))
+    claim = rules["rules"]["pairing"]["$code"]["claim"][".write"]
+    assert "'google.com'" in claim and "'password'" in claim and "@" + remote.PASSWORD_DOMAIN in claim
+    assert remote.shown_account("lab@" + remote.PASSWORD_DOMAIN) == "lab"
+    assert remote.shown_account("someone@gmail.com") == "someone@gmail.com"

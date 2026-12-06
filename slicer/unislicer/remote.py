@@ -134,6 +134,15 @@ def sync_learning_once(cfg: dict, folder: str | None, snapshot_text: str, name: 
     return out
 
 
+PASSWORD_DOMAIN = "users.unislicer-remote.netlify.app"     # UniSlicer Go's username sign-in (never mailed)
+
+
+def shown_account(email: str) -> str:
+    """The account as the lab knows it: a UniSlicer Go username ("lab") rather than its made-up address."""
+    e = email or ""
+    return e[:-len(PASSWORD_DOMAIN) - 1] if e.endswith("@" + PASSWORD_DOMAIN) else e
+
+
 def new_code(n: int = 8) -> str:
     rnd = random.SystemRandom()
     return "".join(rnd.choice(CODE_ALPHABET) for _ in range(n))
@@ -435,9 +444,10 @@ class Agent:
                 continue                                # code expired: show a new one
             self._claim_answer.clear()
             self._claim_ok = False
-            self._set("confirm", claim.get("email", ""))
+            who = shown_account(claim.get("email", ""))
+            self._set("confirm", who)
             try:
-                self.on_claim(claim.get("email", ""))
+                self.on_claim(who)
             except Exception:
                 pass
             self._claim_answer.wait(300)
@@ -445,10 +455,10 @@ class Agent:
                 return False
             if not self._claim_ok:
                 continue
-            fb.patch(f"agents/{fb.uid}", {"owner": claim["uid"], "owner_email": claim.get("email", ""),
+            fb.patch(f"agents/{fb.uid}", {"owner": claim["uid"], "owner_email": who,
                                           "info": {"name": self.name, "online": True, "seen": SERVER_TIME,
                                                    "app": "UniSlicer"}})
-            self.st["owner"], self.st["owner_email"] = claim["uid"], claim.get("email", "")
+            self.st["owner"], self.st["owner_email"] = claim["uid"], who
             self._save()
             return True
         return False
