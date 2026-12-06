@@ -44,6 +44,9 @@ uniform int uShape; uniform vec2 uSector; uniform float uMaxZ;
 uniform int uRaftCut; uniform float uRaftTop;
 // seen from below the plate: the faces of a model that lie flat ON the plate take the theme's contact colour
 uniform int uShowContact; uniform vec3 uContact;
+// seen from below the plate (0..1): a light from the eye and from under the plate, so the undersides of the
+// models and the supports read clearly - the theme's lights all come from above and left them dark there
+uniform float uUnder;
 bool outsidePlate(vec3 p){
   if (p.z > uMaxZ + 0.01) return true;
   if (uShape == 0) return p.x < uPlate.x - 0.01 || p.y < uPlate.y - 0.01 || p.x > uPlate.z + 0.01 || p.y > uPlate.w + 0.01;
@@ -70,6 +73,10 @@ void main(){
   vec3 d = max(dot(n, l1), 0.0) * uKey + max(dot(n, l2), 0.0) * uFill;
   float hemi = 0.5 + 0.5 * n.z;
   vec3 amb = mix(uAmbLo, uAmbHi, hemi);
+  if (uUnder > 0.0) {
+    amb += uUnder * vec3(0.16);
+    d += uUnder * (max(dot(n, v), 0.0) * vec3(0.55) + max(-n.z, 0.0) * vec3(0.30));
+  }
   vec3 h = normalize(l1 + v); float spec = pow(max(dot(n, h), 0.0), 48.0) * 0.30;
   float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
   vec3 c = base * (amb + d) + vec3(spec) + rim * uRim;
@@ -1296,7 +1303,7 @@ class Viewer(QOpenGLWidget):
                 buf.draw(GL.GL_TRIANGLES)
 
         if below:
-            self._draw_bed(mvp, 0.28)
+            self._draw_bed(mvp, 0.18)
         if preview and self._paths_buffer is not None:
             q = self._path_prog
             GL.glUseProgram(q)
@@ -1441,6 +1448,9 @@ class Viewer(QOpenGLWidget):
         light = theme.light()
         for name in ("uKey", "uFill", "uRim", "uAmbLo", "uAmbHi"):
             GL.glUniform3f(self._u(p, name), *light[name])
+        loc = self._u(p, "uUnder")
+        if loc != -1:
+            GL.glUniform1f(loc, self.UNDER_LIGHT if self.camera.eye()[2] < 0.0 else 0.0)
 
     def _draw_selection_box(self, mvp, uid, primary: bool = True):
         box = self._world_box(self.objects[uid])
@@ -2088,6 +2098,7 @@ class Viewer(QOpenGLWidget):
         self._set_hover_uid(uid)
         self.objectHovered.emit(uid)
 
+    UNDER_LIGHT = 1.0                            # extra light on models and supports seen from below the plate
     HOVER_LIGHT = 0.4                            # the model under the cursor is drawn this much closer to white
 
     def _set_hover_uid(self, uid):
