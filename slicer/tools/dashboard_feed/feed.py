@@ -253,7 +253,11 @@ def make_handler(state: State, token: str = ""):
 
 
 def main() -> None:
-    env = os.environ
+    # the project's public web settings (the same as UniSlicer Go's config.js) and the dashboard account's name
+    # are defaults; only the password must be given (DASH_PASSWORD, kept out of every file)
+    env = {"DASH_EMAIL": "dashboard@unislicer-dash.app", "DASH_API_KEY": "AIzaSyCqoc8_l8k3ZHjsPxRDInzkAEtPaEpjAdY",
+           "DASH_DB_URL": "https://unislicer-8cf3e-default-rtdb.europe-west1.firebasedatabase.app",
+           **{k: v for k, v in os.environ.items() if v}}
     missing = [k for k in ("DASH_EMAIL", "DASH_PASSWORD", "DASH_API_KEY", "DASH_DB_URL") if not env.get(k)]
     if missing:
         raise SystemExit("missing settings: " + ", ".join(missing) + " (see the top of this file)")

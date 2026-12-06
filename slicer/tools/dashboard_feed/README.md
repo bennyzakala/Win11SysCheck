@@ -25,3 +25,12 @@ python3 feed.py
 ```
 
 Data arrives as UniSlicer publishes it: on every change, checked every 30 s on the lab computer.
+
+## Windows server (the lab's)
+
+1. Python 3 (`python --version`; if missing: `winget install Python.Python.3.12`, tick "Add to PATH").
+2. Put `feed.py` and `run_feed.bat` in `C:\UniSlicerFeed`.
+3. Once, in a Command Prompt: `setx DASH_PASSWORD "<the dashboard account's password>"` (stored in Windows for
+   this user, never in a file), then open a new window. The account name, API key and database are defaults.
+4. Double-click `run_feed.bat` and open http://127.0.0.1:8787/printers. To start it with Windows: Task
+   Scheduler > Create Task > trigger "At log on" (or "At startup" with the same user) > action `run_feed.bat`.
