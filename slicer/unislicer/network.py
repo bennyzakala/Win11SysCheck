@@ -71,6 +71,8 @@ class NetPrinter:
     mainboard_id: str = ""          # SDCP
     network_jobs: bool = False      # SDCP V1/V2 (Phrozen XL): send / start / pause / stop over the network -
                                     # off unless the user turns it on for this printer (the controlled test)
+    link: str = ""                  # SDCP: how it was last reached - "v2" (MQTT, the XL), "udp" (older ChiTu)
+                                    # or "" (the websocket, V3) - kept so a send never guesses again
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
 
     def base_url(self) -> str:
@@ -1501,28 +1503,41 @@ class _SdcpAuto:
         self.p = p
 
     def _pick(self):
-        if self.p.host in _UDP_HOSTS:
+        if self.p.host in _UDP_HOSTS or self.p.link == "udp":
+            _UDP_HOSTS.add(self.p.host)
             return _ChituUdp(self.p)
-        if self.p.host in _MQTT_HOSTS:
+        if self.p.host in _MQTT_HOSTS or self.p.link == "v2":
+            # known to be SDCP V1/V2 (the XL): never tried on the websocket (it keeps no port open; on
+            # 2026-12-06 a missed UDP answer sent the XL's file to port 3030 and it failed with WinError 10060)
+            _MQTT_HOSTS.add(self.p.host)
             return _SdcpMqtt(self.p)
         try:
             socket.create_connection((self.p.host, self.p.port or 3030), 2.0).close()
             return _Sdcp(self.p)
         except OSError as e:
             # refused (on Windows a refused port can also show as a time-out): does it answer on UDP 3000?
-            hits = discover(1.5, [self.p.host]) or chitu_probe(self.p.host)
+            # asked twice - one UDP answer can get lost on a busy network
+            hits = (discover(1.5, [self.p.host]) or chitu_probe(self.p.host)
+                    or discover(3.0, [self.p.host]))
             if hits and not hits[0].get("legacy"):
                 _MQTT_HOSTS.add(self.p.host)       # answers SDCP but keeps no port open: V1/V2 over MQTT
+                self._keep("v2", hits[0])
                 return _SdcpMqtt(self.p)
             if hits and hits[0].get("legacy"):
                 _UDP_HOSTS.add(self.p.host)
-                if hits[0].get("mainboard_id") and not self.p.mainboard_id:
-                    self.p.mainboard_id = hits[0]["mainboard_id"]
-                    _remember(self.p)
+                self._keep("udp", hits[0])
                 return _ChituUdp(self.p)
             if isinstance(e, ConnectionRefusedError):
                 raise
             return _Sdcp(self.p)     # unreachable: let it report that its own way
+
+    def _keep(self, link: str, hit: dict) -> None:
+        changed = self.p.link != link
+        self.p.link = link
+        if hit.get("mainboard_id") and not self.p.mainboard_id:
+            self.p.mainboard_id, changed = hit["mainboard_id"], True
+        if changed:
+            _remember(self.p)
 
     def test(self):
         return self._pick().test()
@@ -1749,6 +1764,9 @@ def send(p: NetPrinter, path: str, name: str | None = None, start: bool = False,
         return name
     except BaseException as e:
         rec["ok"], rec["error"] = False, (str(e) or type(e).__name__)[:200]
+        if (isinstance(e, NetworkError) and str(e).startswith(("unreachable", "no answer")) and p.host
+                and p.host not in str(e)):
+            raise NetworkError(f"{e} [{p.name} {p.host}]") from e     # which printer did not answer
         raise
     finally:
         end = time.time()
@@ -1821,8 +1839,8 @@ def _remember(p: NetPrinter, folder: str | None = None) -> None:
     try:
         items = load_printers(folder)
         for x in items:
-            if x.id == p.id and (x.host != p.host or x.mainboard_id != p.mainboard_id):
-                x.host, x.mainboard_id = p.host, p.mainboard_id
+            if x.id == p.id and (x.host, x.mainboard_id, x.link) != (p.host, p.mainboard_id, p.link):
+                x.host, x.mainboard_id, x.link = p.host, p.mainboard_id, p.link
                 save_printers(items, folder)
                 return
     except OSError:

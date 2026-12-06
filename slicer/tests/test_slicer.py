@@ -14656,3 +14656,45 @@ def test_model_type_row_with_models_selected_shows_their_own_choice_and_an_uncha
     env = dict(os.environ, HOME=_home, USERPROFILE=_home, UNISLICER_NO_SEED="1")
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def test_an_xl_known_as_sdcp_v2_is_never_sent_to_the_websocket_and_the_error_names_the_printer(monkeypatch):
+    """2026-12-06, the controlled test: the XL at .28 answered the status check, but at send time its UDP
+    answer was missed and the file went to the websocket on port 3030 (WinError 10060). Its kind is now kept
+    with the printer, discovery is asked twice, and a failed send says which printer did not answer."""
+    from unislicer import network
+    kept = []
+    monkeypatch.setattr(network, "_MQTT_HOSTS", set())
+    monkeypatch.setattr(network, "_UDP_HOSTS", set())
+    monkeypatch.setattr(network, "_remember", lambda p, folder=None: kept.append((p.host, p.link, p.mainboard_id)))
+
+    def no_port(*a, **k):
+        raise TimeoutError("timed out")
+    monkeypatch.setattr(network.socket, "create_connection", no_port)
+    asked = []
+
+    def disc(timeout=2.0, targets=None):
+        asked.append(timeout)
+        return [{"host": "10.0.0.28", "mainboard_id": "B1", "legacy": False}] if len(asked) == 2 else []
+    monkeypatch.setattr(network, "discover", disc)
+    monkeypatch.setattr(network, "chitu_probe", lambda host, timeout=1.5: [])
+    p = network.NetPrinter("Sonic XL 4K PLUS", "sdcp", "10.0.0.28")
+    assert isinstance(network._SdcpAuto(p)._pick(), network._SdcpMqtt)     # found on the second ask
+    assert p.link == "v2" and kept == [("10.0.0.28", "v2", "B1")]
+    # next run (sets empty), the network silent: still the V2 path, never the websocket
+    network._MQTT_HOSTS.clear()
+    monkeypatch.setattr(network, "discover", lambda timeout=2.0, targets=None: [])
+    assert isinstance(network._SdcpAuto(p)._pick(), network._SdcpMqtt)
+    # the error of a failed send names the printer
+    monkeypatch.setattr(network, "relocate", lambda p, *a, **k: False)
+
+    class Dead:
+        def upload(self, *a, **k):
+            raise network.NetworkError("unreachable: no SDCP reply from somewhere")
+    monkeypatch.setattr(network, "client", lambda p: Dead())
+    monkeypatch.setattr(network, "_log_send", lambda rec: None)
+    import pytest as _pt
+    with _pt.raises(network.NetworkError) as ei:
+        network.send(p, __file__, "x.ctb")
+    assert "10.0.0.28" in str(ei.value) and "Sonic XL 4K PLUS" in str(ei.value)
+    assert str(ei.value).startswith("unreachable")
