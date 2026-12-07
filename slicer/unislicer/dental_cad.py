@@ -89,6 +89,8 @@ _MODEL_WORD = re.compile(r" model[a-z]+ ")
 _TOOTH_RANGE = re.compile(rf"-{_FDI}-{_FDI}-[A-Za-z]{{0,2}}\d{{1,2}}(?=[-_.]|$)")
 # a lab order with its restoration code and the teeth written another way: single crowns listed apart
 # ("...-044-P-12--P-24-P-27-", crowns on 12, 24 and 27) or a range with an empty field ("...-P-15-16--2-")
+# teeth from - to with any separator before them ("..._11-23_2"); only with the shape's say (model_type_of)
+_LOOSE_TEETH = re.compile(rf"(?:^|[-_ ]){_FDI}-{_FDI}(?=[-_. ]|$)")
 _RESTORATION_TEETH = re.compile(rf"-[PM]-{_FDI}(?=[-_.]|$)")
 
 
@@ -529,6 +531,12 @@ def model_type_of(name: str, mesh) -> str:
     any other part keeps the support settings as they are."""
     from .settings import KIND_MODEL_TYPE
     kind = detect_indication(name or "")       # the name only: a part that says nothing keeps the plate's supports
+    if (kind == "unknown" and mesh is not None and _LOOSE_TEETH.search(os.path.basename(name or ""))
+            and _memo(mesh, "_kind", lambda: indication_from_shape(mesh)) == "crown"):
+        # teeth written with underscores ("SOD260052354_11-23_2", teeth 11 to 23): the name points to a
+        # restoration but a date or number ("_12-11") could read the same, so the shape decides - tooth-sized
+        # with thin walls over a hollow fitting side
+        kind = "crown"
     t = KIND_MODEL_TYPE.get(kind, "")
     if t == "model" and kind == "model" and mesh is not None and _horseshoe(mesh):
         return "model_u"

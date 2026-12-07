@@ -14836,3 +14836,17 @@ def test_a_computer_can_be_linked_from_unislicer_go_signed_in_with_the_username(
     assert "'google.com'" in claim and "'password'" in claim and "@" + remote.PASSWORD_DOMAIN in claim
     assert remote.shown_account("lab@" + remote.PASSWORD_DOMAIN) == "lab"
     assert remote.shown_account("someone@gmail.com") == "someone@gmail.com"
+
+
+def test_teeth_written_with_underscores_give_crown_bridge_supports_when_the_shape_agrees():
+    # "SOD260052354_11-23_2" (a 4-unit bridge, teeth 11 to 23) got the plate's supports, not crown / bridge
+    from unislicer import dental_cad
+    outer, inner = primitives.box(10, 30, 8), primitives.box(8, 28, 7).translated([0, 0, -0.6])
+    bridge = Mesh(np.vstack([outer.vertices, inner.vertices]),
+                  np.vstack([outer.faces, inner.faces[:, ::-1] + len(outer.vertices)]))
+    assert dental_cad.model_type_of("SOD260052354_11-23_2_fixed.stl", bridge) == "cb"
+    assert dental_cad.model_type_of("SOD260052354_11-23_2", bridge) == "cb"
+    # the same name on a jaw-sized solid part, or with no shape to check: not turned into crown / bridge
+    assert dental_cad.model_type_of("SOD260052354_11-23_2", primitives.box(60, 45, 15)) == ""
+    assert dental_cad.model_type_of("SOD260052354_11-23_2", None) == ""
+    assert dental_cad.model_type_of("plate_2026_12-11", primitives.cylinder(4, 15)) == ""   # a date, a die shape
