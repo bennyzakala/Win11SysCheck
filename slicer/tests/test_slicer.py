@@ -13833,6 +13833,28 @@ def test_dashboard_formlabs_from_the_labs_real_preform_server_answer():
     assert fleet.formlabs_card(cure, fleet.Tracker(), now=0.0).kind == fleet.IDLE_K
 
 
+def test_dashboard_formlabs_bar_goes_by_time_left():
+    """The lab's PreForm Server (2026-12-07) gives a printing Form 4B / 4BL only its time left - no layer,
+    total or file - so the cards showed "ends at" and no bar. The bar now goes by time: the time left when first
+    seen is the print's length, kept across a restart; a new print starts again, and a finished one is forgotten."""
+    from unislicer import fleet, network
+    dev = {"connection_type": "ETHERNET", "id": "Form4L-MachoYak", "ip_address": "192.168.10.249",
+           "is_connected": True, "product_name": "Form 4BL", "status": "Printing",
+           "estimated_print_time_remaining_ms": 9608479.6}
+    c = fleet.formlabs_card(dev, fleet.Tracker(), now=1000.0)
+    assert c.percent == 0.0 and abs(c.remaining_s - 9608.48) < 0.01
+    dev["estimated_print_time_remaining_ms"] = 4804239.8                     # half way, 80 minutes later
+    network._STARTED = None                                                   # the dashboard started again
+    c = fleet.formlabs_card(dev, fleet.Tracker(), now=1000.0 + 4804.2)
+    assert abs(c.percent - 50.0) < 0.1
+    dev["estimated_print_time_remaining_ms"] = 20000000.0                    # a new, longer print
+    c = fleet.formlabs_card(dev, fleet.Tracker(), now=7000.0)
+    assert c.percent == 0.0
+    dev["status"], dev["estimated_print_time_remaining_ms"] = "Idle", 0
+    fleet.formlabs_card(dev, fleet.Tracker(), now=9000.0)
+    assert "formlabs:Form4L-MachoYak" not in network.started_prints()
+
+
 def test_dashboard_shows_only_the_labs_own_formlabs_machines():
     """PreForm Server also lists every machine type it can prepare for (Form 2, Fuse 1, Form Cell... - the lab
     saw them all as "Printing" cards): only machines with their own name or address are shown, and a

@@ -328,6 +328,7 @@ def formlabs_card(dev: dict, tracker: Tracker, now: float | None = None) -> Card
     card.kind = kind_of(card.state)
     if dev.get("is_connected") is False or str(dev.get("connection_type", "")).upper() == "DISCONNECTED":
         card.kind, card.error = OFF, "not connected"
+    _formlabs_time_percent(card, now)
     tank = dev.get("tank_status") if isinstance(dev.get("tank_status"), dict) else {}
     cart = dev.get("cartridge_status")
     cart = cart[0] if isinstance(cart, list) and cart else (cart if isinstance(cart, dict) else {})
@@ -351,6 +352,36 @@ def formlabs_card(dev: dict, tracker: Tracker, now: float | None = None) -> Card
         card.warnings.append(("low_resin", card.resin_left_ml))
     tracker.note(card, now)
     return card
+
+
+def _formlabs_time_percent(card: Card, now: float) -> None:
+    """The lab's PreForm Server (2026-12-07) gives a printing Form 4B / 4BL only its time left: no layer, no
+    total, no file name. The bar then goes by time: the print's whole length is its time left when first seen
+    printing, kept in ~/.unislicer/started_prints.json so a restart of the dashboard does not lose it. A print
+    first seen half way shows from that point on (its earlier half is unknown)."""
+    key = card.key
+    rec = network.started_prints().get(key)
+    if card.kind != PRINTING_K or card.remaining_s is None:
+        if card.kind in (IDLE_K, DONE, OFF) and rec is not None and card.kind != OFF:
+            network.forget_started(key)
+        return
+    if card.percent is not None:
+        return
+    rem = float(card.remaining_s)
+    if rec is not None:
+        at, total = float(rec.get("at", 0) or 0), float(rec.get("time_s", 0) or 0)
+        predicted = at + total - now
+        if total <= 0 or rem > predicted + max(1800.0, 0.25 * total):    # a new, longer print
+            rec = None
+    if rec is None:
+        rec = {"file": card.file, "at": now, "time_s": rem}
+        network.started_prints()[key] = rec
+        network._save_started()
+    total = float(rec["time_s"])
+    if rem > total:                          # the printer's estimate grew a little: the print is longer
+        total = rem + (now - float(rec["at"]))
+    if total > 0:
+        card.percent = max(0.0, min(100.0, 100.0 * (1.0 - rem / total)))
 
 
 FORMLABS_CODES = {"FLGPGR05": "Grey V5", "FLGPBK05": "Black V5", "FLGPWH05": "White V5", "FLGPCL05": "Clear V5",
