@@ -13140,7 +13140,7 @@ def test_asiga_resins_show_asiga_bottles():
     listed = [k for k, v in profiles.load("materials").items() if k.startswith("asigabuild_")]
     assert listed and all(pi.photo_path(k, "materials") for k in listed
                           if "supercast" not in k and "superwax" not in k           # those two: drawn
-                          and "bjm" not in k)                     # BJM Uni-P: drawn until the lab's photo comes
+                          )
 
 
 def test_only_the_labs_max2_is_offered():
@@ -13343,17 +13343,17 @@ def test_asiga_dentamodel_on_the_max2_as_composer_prints_it():
 
 def test_asiga_3delta_materials_from_the_lab():
     """The lab's DeltaMed 3Delta files (Tray Rose, Gingiva Mask) for the Ultra and MAX 2, kept byte for byte:
-    worked out like the others, under DeltaMed in the list; Tray Rose caps its burn-in light at 2 mW/cm2 in its
-    file ("Burn-In Light Intensity/Maximum=2 ;dont touch this") - on the MAX 2 too, where a file without a
-    burn-in light burns in at its normal one (the Gingiva Mask: 8)."""
+    worked out like the others, under DeltaMed in the list; on the MAX 2 a file without a burn-in light burns in
+    at its normal one (the Gingiva Mask: 8; Tray Rose: 9.3 - its "Burn-In Light Intensity/Maximum=2" only tops
+    Composer's setting, as Composer's summary of BJM Uni-P Crown, with the same line, shows)."""
     from unislicer import asiga_build as ab, profiles
     files = ab.material_files()
     assert "3Delta Tray Rose" in files and "3Delta Gingiva Mask" in files
     tray = ab.load_template("Max 2", "3Delta Tray Rose")
-    assert ab.burn_in_light(tray["material"], "Max 2") == (2.0, 2.0)
+    assert ab.burn_in_light(tray["material"], "Max 2") == (9.3, 9.3)
     assert ab.burn_in_light(ab.load_template("Max 2", "3Delta Gingiva Mask")["material"], "Max 2") == (8.0, 8.0)
     b, n = ab._mode_exposures(tray, "fast_sep")
-    assert abs(b - ab.burn_in_energy(tray["material"], 2.0) / 2.0) < 1e-9
+    assert abs(b - ab.burn_in_energy(tray["material"], 9.3) / 9.3) < 1e-9
     assert abs(n - ab.layer_energy(tray["material"], 0.05, 9.3) / 9.3) < 1e-9
     mats = profiles.load("materials")
     for pid, kind in (("asigabuild_ultra_3delta_gingiva_mask", "gingiva"), ("asigabuild_max_2_3delta_tray_rose", "other")):
@@ -14894,17 +14894,31 @@ def test_3delta_gingiva_max2_matches_composer():
 
 def test_bjm_uni_p_crown_on_asiga():
     """The lab's BJM Uni-P Crown file (2026-12-07): a crown resin of BJM LAB on the MAX 2 and the Ultra, worked out
-    from the file (light 6 mW/cm2, burn-in light capped at 2), sharing one bottle with the Phrozen profile."""
+    from the file (light 6 mW/cm2; burn-in at 6 on the MAX 2 as Composer's summary, 2 on the Ultra), sharing one
+    bottle with the Phrozen profile."""
     from unislicer import asiga_build as a, profiles
     from unislicer.gui import printer_images
     for model in ("Max 2", "Ultra"):
         assert "BJM Uni-P Crown_003" in a.calculated_materials(model)
         t = a.load_template(model, "BJM Uni-P Crown_003")
         assert float(t["normal"]["Curing"]["Light Intensity"]) == 6.0
-        assert a.burn_in_light(t["material"], model) == (2.0, 2.0)
+        assert a.burn_in_light(t["material"], model) == ((6.0, 6.0) if model == "Max 2" else (2.0, 2.0))
     mats = {k: v for k, v in profiles._asiga_materials().items() if "bjm" in k}
     assert set(mats) == {"asigabuild_max_2_bjm_uni_p_crown_003", "asigabuild_ultra_bjm_uni_p_crown_003"}
     for v in mats.values():
         assert v["vendor"] == "BJM LAB" and v["resin_type"] == "crown" and v["name_en"] == "BJM Uni-P Crown (calculated)"
     assert "phrozen_ds_bjm_lab_uni_p_crown" in printer_images._shipped_ids("asigabuild_max_2_bjm_uni_p_crown_003",
                                                                           "materials")
+
+
+def test_bjm_uni_p_crown_max2_against_composer():
+    """Composer's three Build Summaries of BJM Uni-P Crown on prodentix2 (2026-12-07): 3.327 / 1.880 s at 6 mW/cm2
+    in every mode. UniSlicer's dose for the part is the file's curve: exactly 1/1.2 of those - the file's
+    "Support Exposure=120", which Composer folds into the time (its supports get 120 %); until a Composer build
+    shows how it keeps the part at 100 %, UniSlicer gives the part its own dose and stays "calculated"."""
+    from unislicer import asiga_build as a
+    t = a.load_template("Max 2", "BJM Uni-P Crown_003")
+    for mode in a.MODES:
+        b, n = a._mode_exposures(t, mode)
+        assert round(b * 1.2, 3) == 3.327 and round(n * 1.2, 3) == 1.880
+    assert "BJM Uni-P Crown_003" not in a.VERIFIED["Max 2"]

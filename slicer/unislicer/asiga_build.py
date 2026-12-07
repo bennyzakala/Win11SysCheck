@@ -194,10 +194,9 @@ def burn_in_light(mat: dict, printer_class: str) -> tuple[float, float]:
         fast, regular = base, base
     else:
         fast, regular = max(own, printer or own), own
-    # a file may cap it instead (3Delta Tray Rose: "Burn-In Light Intensity/Maximum=2 ;dont touch this")
-    cap = _num(mat["Curing"].get("Burn-In Light Intensity/Maximum"))
-    if cap:
-        fast, regular = min(fast, cap), min(regular, cap)
+    # "Burn-In Light Intensity/Maximum=2 ;dont touch this" (3Delta Tray Rose, BJM Uni-P Crown) is only the top of
+    # Composer's setting, not the light: its Build Summary of BJM Uni-P Crown on the MAX 2 burns in at 6 mW/cm2,
+    # the file's normal light (2026-12-07)
     return fast, regular
 
 
