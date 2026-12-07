@@ -14966,3 +14966,14 @@ def test_bjm_uni_p_crown_max2_against_composer(tmp_path):
         mid = [pic(k) for k in range(2, job.layer_count) if (pic(k) == 255).sum() > 0 and (pic(k) == 213).sum() == 0]
         assert mid                                                       # supports alone: white
         assert "Exposure Time=3.327" in zf.read("Build.ini").decode() and "Exposure Time=1.88" in zf.read("Build.ini").decode()
+
+
+def test_models_get_the_dies_wider_deeper_tip():
+    """The lab's XL plate of full-arch models (2026-12-07): with a 0.5 mm tip 0.2 mm into the model, heads
+    snapped and models came off them whole. Models get the die's tip: 0.65 mm wide, 0.35 mm deep; crowns stay fine."""
+    from unislicer.settings import Config, MODEL_TYPE_PRESETS
+    for t in ("model", "model_u", "die"):
+        assert MODEL_TYPE_PRESETS[t]["sla_tip_diameter"] == 0.65 and MODEL_TYPE_PRESETS[t]["sla_contact_depth"] == 0.35
+    assert MODEL_TYPE_PRESETS["cb"]["sla_tip_diameter"] == 0.35
+    c = Config().update({"sla_model_type": "model"})
+    assert c["sla_tip_diameter"] == 0.65 and c["sla_contact_depth"] == 0.35

@@ -533,10 +533,12 @@ MODEL_TYPE_PRESETS = {
            "sla_contact_depth": 0.15, "sla_avoid_fit": True, "sla_skip_ledges": False, "sla_support_base": 0.0},
     "guide": {"sla_tip_diameter": 0.4, "sla_pillar_diameter": 1.0, "sla_support_spacing": 2.5, "support_angle": 45.0,
               "sla_contact_depth": 0.2, "sla_avoid_fit": True, "sla_skip_ledges": False, "sla_support_base": 0.0},
-    "model": {"sla_tip_diameter": 0.5, "sla_pillar_diameter": 1.2, "sla_support_spacing": 5.5, "support_angle": 50.0,
-              "sla_contact_depth": 0.2, "sla_avoid_fit": False, "sla_skip_ledges": True, "sla_support_base": 0.0},
-    "model_u": {"sla_tip_diameter": 0.5, "sla_pillar_diameter": 1.2, "sla_support_spacing": 5.5, "support_angle": 50.0,
-                "sla_contact_depth": 0.2, "sla_avoid_fit": False, "sla_skip_ledges": True, "sla_support_base": 0.0},
+    # full-arch models: a 0.5 mm tip 0.2 mm deep (4 layers) both snapped and let go of the model on the lab's
+    # XL plates (2026-12-07, Washable Dental Model) - the die's wider, deeper tip, which fixed the same on dies
+    "model": {"sla_tip_diameter": 0.65, "sla_pillar_diameter": 1.2, "sla_support_spacing": 5.5, "support_angle": 50.0,
+              "sla_contact_depth": 0.35, "sla_avoid_fit": False, "sla_skip_ledges": True, "sla_support_base": 0.0},
+    "model_u": {"sla_tip_diameter": 0.65, "sla_pillar_diameter": 1.2, "sla_support_spacing": 5.5, "support_angle": 50.0,
+                "sla_contact_depth": 0.35, "sla_avoid_fit": False, "sla_skip_ledges": True, "sla_support_base": 0.0},
     # a die: supports only along its lower part, so they do not climb the die and are easy to pull off (the
     # lab: supports that ran up a die were hard to remove after printing). Points closer, too (5.5 mm apart
     # left a small die on one support).
