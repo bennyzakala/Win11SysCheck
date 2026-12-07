@@ -263,6 +263,9 @@ def network_card(p: network.NetPrinter, status: dict | None, err: str, tracker: 
             if got and (not card.file or card.file == got[0]):
                 card.file = card.file or got[0]
                 card.remaining_s = got[1]
+                total = float(network.started_prints()[p.id].get("time_s", 0) or 0)
+                if card.percent is None and total > 0:      # the bar of a print UniSlicer started (the XL)
+                    card.percent = max(0.0, min(100.0, 100.0 * (1.0 - got[1] / total)))
     elif (card.kind in (IDLE_K, DONE) and not err and network.started_prints().get(p.id)
           and now > float(network.started_prints()[p.id].get("at", 0) or 0) + 120.0):
         network.forget_started(p.id)           # that print is over: a later one started by hand is not it

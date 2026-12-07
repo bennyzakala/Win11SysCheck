@@ -14818,6 +14818,7 @@ def test_the_xl_shows_time_left_from_the_print_unislicer_started_there():
     network._STARTED = None                                   # read back from the file, as after a restart
     c = fleet.network_card(xl, {"state": "printing"}, "", fleet.Tracker(), None, now=1600.0)
     assert c.remaining_s == 3000.0 and c.file == "SOD_Tooth_13.prz"
+    assert abs(c.percent - 100.0 * 600 / 3600) < 1e-6         # its bar too (2026-12-07: bars on every XL)
     assert fleet.network_card(other, {"state": "printing"}, "", fleet.Tracker(), None, now=1600.0).remaining_s is None
     # long after it should have ended, the printer is busy with something else: no made-up time
     late = fleet.network_card(xl, {"state": "printing"}, "", fleet.Tracker(), None, now=1000.0 + 3600 + 2000)
