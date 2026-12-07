@@ -1668,5 +1668,7 @@
  "{}: {} added, {} removed – {} more parts until it starts": "{}: добавлено {}, убрано {} – ещё {} дет. до включения",
  "✓ From what I learned from your corrections: {} · Ctrl+Z undoes.": "✓ По вашим исправлениям: {} · Ctrl+Z отменяет.",
  "{} supports added (green)": "добавлено опор: {} (зелёные)",
- "{} removed": "убрано: {}"
+ "{} removed": "убрано: {}",
+ "ⓘ {0} has no cure program for the Flash.\nThe build shows on the Flash, but its cure must be chosen there by hand.": "ⓘ У материала {0} нет программы отверждения для Flash.\nЗадание появится на Flash, но отверждение нужно выбрать там вручную.",
+ "ⓘ {0} has no cure program for the Flash - choose the cure on the unit by hand.": "ⓘ У материала {0} нет программы отверждения для Flash - выберите отверждение на устройстве вручную."
 }

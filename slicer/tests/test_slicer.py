@@ -14977,3 +14977,43 @@ def test_models_get_the_dies_wider_deeper_tip():
     assert MODEL_TYPE_PRESETS["cb"]["sla_tip_diameter"] == 0.35
     c = Config().update({"sla_model_type": "model"})
     assert c["sla_tip_diameter"] == 0.65 and c["sla_contact_depth"] == 0.35
+
+
+def test_asiga_material_with_no_cure_program_gets_a_blue_note_for_the_flash():
+    """The Flash cures by the material file's [Cure] section, passed on unchanged (as Composer). BJM Uni-P
+    Crown's official file has none: the send window and the message after it say so in blue (the user picked
+    blue over yellow) - only for an Asiga printer with a Flash set up; materials with a program say nothing."""
+    from unislicer import asiga_build
+    assert not asiga_build.has_cure_program(b"[Curing]\nX=1\n[Cure]\n;Dose=5\n")
+    assert asiga_build.has_cure_program(b"[Cure]\nTemperature=80\nDose=5\n")
+    cfg = lambda m, fmt="asiga": {"sla_format": fmt, "asiga_model": "Max 2", "asiga_material": m}
+    assert asiga_build.material_without_cure(cfg("BJM Uni-P Crown_003")) == "BJM Uni-P Crown"
+    for m in ("Asiga DentaFORM Beige", "Asiga DentaMODEL", "Voxelprint Ceramic A1-LT_003", "3Delta Gingiva Mask V01"):
+        assert asiga_build.material_without_cure(cfg(m)) == "", m
+    assert asiga_build.material_without_cure(cfg("BJM Uni-P Crown_003", "prz")) == ""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer import network
+        from unislicer.gui import i18n, theme
+        i18n.set_language("he")
+        from unislicer.gui.network_dialog import SendDialog
+        mx = network.NetPrinter("MAX 2", "asiga", "192.168.10.243", printer_id="asiga_max2_53")
+        cs = network.NetPrinter("CS+", "sdcp", "192.168.10.40")
+        d = SendDialog([mx, cs], "asiga_max2_53", "a.zip", True, None, no_cure_material="BJM Uni-P Crown",
+                       has_cure_unit=True)
+        t = d.note.text()
+        assert "BJM Uni-P Crown" in t and "Flash" in t and t.startswith("\\u200f"), t
+        assert str(theme.ACCENT) in d.note.styleSheet()
+        d.target.setCurrentIndex(1)
+        assert d.note.text() == ""
+        assert SendDialog([mx], "", "a.zip", True, None, no_cure_material="BJM Uni-P Crown").note.text() == ""
+        assert SendDialog([mx], "", "a.zip", True, None, has_cure_unit=True).note.text() == ""
+        print("OK")
+    ''')
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120,
+                       cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    assert "OK" in r.stdout, r.stdout + r.stderr

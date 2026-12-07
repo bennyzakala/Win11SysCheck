@@ -344,9 +344,11 @@ def printer_icon(p, size: int = 40) -> QIcon:
 class SendDialog(QDialog):
     """Pick the network printer, the file name and whether to start printing."""
 
-    def __init__(self, items: list, current_printer: str, file_name: str, can_start_default: bool = True, parent=None):
+    def __init__(self, items: list, current_printer: str, file_name: str, can_start_default: bool = True, parent=None,
+                 no_cure_material: str = "", has_cure_unit: bool = False):
         super().__init__(parent)
         self.setWindowTitle(tr("net_send"))
+        self.no_cure_material, self.has_cure_unit = no_cure_material, has_cure_unit
         self.items = items
         lay = QVBoxLayout(self)
         form = QFormLayout()
@@ -370,6 +372,10 @@ class SendDialog(QDialog):
         self.warn.setWordWrap(True)
         self.warn.setStyleSheet(f"color:{theme.WARNING}")
         lay.addWidget(self.warn)
+        self.note = QLabel("")                         # blue: the Flash will get no cure program for this material
+        self.note.setWordWrap(True)
+        self.note.setStyleSheet(f"color:{theme.ACCENT}")
+        lay.addWidget(self.note)
         manage = QPushButton(theme.icon("settings", theme.TEXT, 16), tr("net_manage"))
         manage.clicked.connect(lambda: self.done(2))
         b = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
@@ -395,3 +401,7 @@ class SendDialog(QDialog):
             self.start.setChecked(False)
         mismatch = p.printer_id and self.current_printer and p.printer_id != self.current_printer
         self.warn.setText(tr("net_profile_mismatch") if mismatch else "")
+        self.warn.setVisible(bool(mismatch))
+        show = p.kind == "asiga" and self.has_cure_unit and bool(self.no_cure_material)
+        self.note.setText(tr("net_no_cure_note").format(self.no_cure_material) if show else "")
+        self.note.setVisible(show)

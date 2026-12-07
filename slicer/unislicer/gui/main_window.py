@@ -9039,7 +9039,12 @@ class MainWindow(QMainWindow):
             else:
                 ext = {"sl1": ".sl1", "ctb": ".ctb", "goo": ".goo", "prz": ".prz", "slc": ".slc", "cli": ".cli",
                        "3mf": ".3mf"}.get(res[2]["sla_format"], ".zip")
-            dlg = SendDialog(items, self.settings.printer_id, base + ext, True, self)
+            no_cure = ""
+            if res[0] != "fdm":
+                from .. import asiga_build
+                no_cure = asiga_build.material_without_cure(res[2])
+            dlg = SendDialog(items, self.settings.printer_id, base + ext, True, self, no_cure_material=no_cure,
+                             has_cure_unit=any(p.kind == "asiga_cure" for p in network.load_printers()))
             r = dlg.exec()
             if r == 2:                                   # "Manage printers…"
                 NetworkDialog(self.settings.printer_id, self).exec()
@@ -9081,8 +9086,11 @@ class MainWindow(QMainWindow):
                 sp = r[3] if len(r) > 3 else {}
                 if sp.get("mb_per_s"):                       # how long the upload took (to find slow links)
                     msg += "\n" + tr("net_send_speed").format(sp["size_mb"], sp["upload_s"], sp["mb_per_s"])
-                for unit, err in (r[2] if len(r) > 2 else []):     # Asiga: the curing unit's copy too
+                cured = r[2] if len(r) > 2 else []
+                for unit, err in cured:                          # Asiga: the curing unit's copy too
                     msg += "\n" + (tr("net_cure_failed").format(unit, err) if err else tr("net_cure_sent").format(unit))
+                if no_cure and any(not err for _u, err in cured):    # the Flash got it, with no cure program
+                    msg += "\n\n" + tr("net_no_cure_after").format(no_cure)
                 self.status.setText(msg)
                 QMessageBox.information(self, tr("net_send"), msg)
                 self._ask_print_feedback()

@@ -1668,5 +1668,7 @@
  "{}: {} added, {} removed – {} more parts until it starts": "{}: أضيف {}، أزيل {} – {} قطع أخرى حتى يبدأ",
  "✓ From what I learned from your corrections: {} · Ctrl+Z undoes.": "✓ مما تعلمته من تصحيحاتك: {} · Ctrl+Z للتراجع.",
  "{} supports added (green)": "أضيفت {} دعامات (بالأخضر)",
- "{} removed": "أزيلت {}"
+ "{} removed": "أزيلت {}",
+ "ⓘ {0} has no cure program for the Flash.\nThe build shows on the Flash, but its cure must be chosen there by hand.": "‏ⓘ المادة {0} ليس لها برنامج معالجة لجهاز Flash.\n‏سيظهر البناء على جهاز Flash، لكن يجب اختيار المعالجة هناك يدويًا.",
+ "ⓘ {0} has no cure program for the Flash - choose the cure on the unit by hand.": "‏ⓘ المادة {0} ليس لها برنامج معالجة لجهاز Flash - اختر المعالجة على الجهاز يدويًا."
 }

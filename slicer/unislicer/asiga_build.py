@@ -855,6 +855,30 @@ def write(job, cfg, path: str, name: str, progress=None, cancelled=None) -> str:
 CURE_FILES = ("BuildInfo.json", "Build.ini", "Material.ini", "Sprite.png")
 
 
+def has_cure_program(material_raw: bytes) -> bool:
+    """Whether the material file carries a curing program for the Flash (a [Cure] section with settings).
+    Composer and UniSlicer pass the file on unchanged, so without one the build shows on the Flash with no
+    cure set - the cure is chosen on the unit by hand (BJM Uni-P Crown's official file has none)."""
+    text = material_raw.decode("utf-8-sig", "replace")
+    return any(name.strip().lower() == "cure" and items for name, items in _sections(text))
+
+
+def material_without_cure(cfg) -> str:
+    """The material's name when the job's Asiga material has no cure program for the Flash, else "" (also
+    when it cannot be told)."""
+    try:
+        if cfg["sla_format"] != "asiga" or not cfg["asiga_model"]:
+            return ""
+        tpl = load_template(cfg["asiga_model"], cfg["asiga_material"] or None)
+        if has_cure_program(tpl["material_raw"]):
+            return ""
+        m = re.search(r'^\s*Name\s*=\s*"?([^"\r\n]+)"?', tpl["material_raw"].decode("utf-8-sig", "replace"), re.M)
+        name = (m.group(1).strip() if m else "") or (cfg["asiga_material"] or "")
+        return re.sub(r"_\d+$", "", name) or "?"
+    except Exception:
+        return ""
+
+
 def cure_copy(build_path: str, out_path: str) -> str:
     """What Composer sends the Asiga curing unit (Flash) with each build - the same build without its layer
     pictures: BuildInfo.json, Build.ini, Material.ini (with the material's [Cure] temperature, dose and
