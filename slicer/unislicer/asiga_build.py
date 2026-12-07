@@ -69,8 +69,9 @@ def _class_list(v: str) -> list[str]:
 # prodentix2 prints DentaMODEL at 11.82 mW/cm2, prodentix1 at 8.92 (see energy() for the curve).
 PRINTER_LIGHT = {"Max 2": 11.82, "Ultra": 8.92}
 # worked out from the material file and found equal to Composer's own Build Summary on the lab's printer, value
-# for value in all three modes: not "calculated" any more
-VERIFIED = {"Max 2": {"Asiga DentaMODEL", "Voxelprint Ceramic A1-LT_003"},
+# for value in all three modes (3Delta Gingiva Mask: on prodentix2
+# 2026-12-07): not "calculated" any more
+VERIFIED = {"Max 2": {"Asiga DentaMODEL", "Voxelprint Ceramic A1-LT_003", "3Delta Gingiva Mask"},
             "Ultra": {"Asiga DentaMODEL", "Voxelprint Ceramic A1-LT_003"}}
 
 

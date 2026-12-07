@@ -14850,3 +14850,42 @@ def test_teeth_written_with_underscores_give_crown_bridge_supports_when_the_shap
     assert dental_cad.model_type_of("SOD260052354_11-23_2", primitives.box(60, 45, 15)) == ""
     assert dental_cad.model_type_of("SOD260052354_11-23_2", None) == ""
     assert dental_cad.model_type_of("plate_2026_12-11", primitives.cylinder(4, 15)) == ""   # a date, a die shape
+
+
+def test_3delta_gingiva_max2_matches_composer():
+    """Composer's Build Summary on prodentix2 (FAST PRINT MODE + Separation Detect): 4.292 / 0.956 s at
+    8 mW/cm2, ramps 18, tare 0.3, detect 10 g / 0.4 s, waits 2 / 5 then 0.1 - and so no "(calculated)"."""
+    import re
+    from unislicer import asiga_build as a
+    if "3Delta Gingiva Mask" not in a.calculated_materials("Max 2"):
+        import pytest
+        pytest.skip("no 3Delta material file")
+    t = a.load_template("Max 2", "3Delta Gingiva Mask")
+    s = a.build_ini(t, "x", [0.05] * 288, 1.0, "fast_sep")
+    val = lambda k: re.findall(re.escape(k) + r"=([^\r\n]*)", s)
+    assert val("Exposure Time") == ["4.292", "0.956"]
+    assert val("Light Intensity") == ["8.0", "8.0"]
+    assert val("Slice Count") == ["1", "287"]
+    assert val("Separation Deceleration") == ["18.0", "18.0"]
+    assert val("Approach Acceleration") == ["18.0", "18.0"]
+    assert val("Tare Interval") == ["0.3", "0.3"]
+    assert val("Separation Detect Window") == ["10", "10"]
+    assert val("Separation Detect Window Time") == ["0.4", "0.4"]
+    assert val("Wait Time (After Exposure)") == ["2.0", "0.1"]
+    assert val("Wait Time (After Separation)") == ["5.0", "0.0"]
+    assert a.down_layers(t["material"], [0.05] * 5)[-1] == 2      # Z Compensation 0.100
+    # the regular-mode summary (GIVA_RE): same exposure, no ramps, tare 0.001, no detect window
+    r = a.build_ini(t, "x", [0.05] * 288, 1.0, "regular")
+    rv = lambda k: re.findall(re.escape(k) + r"=([^\r\n]*)", r)
+    assert rv("Exposure Time") == ["4.292", "0.956"]
+    assert rv("Separation Deceleration") == rv("Approach Acceleration") == ["0.0", "0.0"]
+    assert rv("Tare Interval") == ["0.001", "0.001"]
+    assert rv("Separation Detect Window") == ["0", "0"]
+    # FAST PRINT MODE alone (GIVA_FAST): the ramps and tare, no detect window
+    f = a.build_ini(t, "x", [0.05] * 288, 1.0, "fast")
+    fv = lambda k: re.findall(re.escape(k) + r"=([^\r\n]*)", f)
+    assert fv("Exposure Time") == ["4.292", "0.956"]
+    assert fv("Approach Deceleration") == fv("Separation Deceleration") == ["18.0", "18.0"]
+    assert fv("Tare Interval") == ["0.3", "0.3"]
+    assert fv("Separation Detect Window") == ["0", "0"]
+    assert "3Delta Gingiva Mask" in a.VERIFIED["Max 2"]
