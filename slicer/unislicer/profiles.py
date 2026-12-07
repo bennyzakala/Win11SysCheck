@@ -117,7 +117,7 @@ ASIGA_RESIN_TYPES = {
     "dentatooth": "crown", "dentaguide": "guide", "dentagum": "gingiva",
     "dentabase": "denture", "dentatry": "denture", "dentaibt": "splint",
     "dentacast": "castable", "supercast": "castable", "superwax": "castable",
-    "3delta gingiva": "gingiva", "3delta tray": "other",
+    "3delta gingiva": "gingiva", "3delta tray": "other", "bjm uni-p crown": "crown",
 }
 
 
@@ -125,6 +125,8 @@ def _asiga_vendor(name: str) -> str:
     low = name.lower()
     if low.startswith("3delta"):
         return "DeltaMed"
+    if low.startswith("bjm"):
+        return "BJM LAB"
     return "Pacdent" if low.startswith(("rodin", "pacdent")) else "FGM" if low.startswith("voxelprint") else "Asiga"
 
 

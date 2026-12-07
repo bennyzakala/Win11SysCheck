@@ -13015,7 +13015,7 @@ def test_asiga_materials_worked_out_from_their_files():
         c.read_string(text)
         return {s: dict(c.items(s)) for s in c.sections()}
     files = ab.material_files()
-    assert len(files) == 32                      # Asiga's 25 + the lab's 7 open-library files (Rodin, VoxelPrint, 3Delta)
+    assert len(files) == 33                      # Asiga's 25 + the lab's 8 open-library files (Rodin, VoxelPrint, 3Delta, BJM)
     with open(files["Asiga DentaFORM Beige"], "rb") as fh:
         raw = fh.read()
     for model, n in (("Ultra", 335), ("Max 2", 421)):
@@ -13026,7 +13026,7 @@ def test_asiga_materials_worked_out_from_their_files():
         assert "Asiga DentaGUIDE" in ok and "Asiga SuperCAST X" in ok   # 11 Asiga + 2 Rodin + Denture Base + 2 VoxelPrint
         # also the files that leave the light to the printer (DentaMODEL, at the light it reports) and those with
         # curves at other lights than theirs (DentaTRY: between them)
-        assert len(ok) == 24 and "Asiga DentaMODEL" in ok and "Asiga DentaTRY" in ok
+        assert len(ok) == 25 and "BJM Uni-P Crown_003" in ok and "Asiga DentaMODEL" in ok and "Asiga DentaTRY" in ok
         for left_out in ("Asiga SuperWAX v2", "Asiga SuperCAST HD"):
             assert left_out not in ok
     guide = ab.load_template("Ultra", "Asiga DentaGUIDE")
@@ -13139,7 +13139,8 @@ def test_asiga_resins_show_asiga_bottles():
     assert pi.photo_path("asigabuild_ultra_asiga_supercast_x", "materials") is None
     listed = [k for k, v in profiles.load("materials").items() if k.startswith("asigabuild_")]
     assert listed and all(pi.photo_path(k, "materials") for k in listed
-                          if "supercast" not in k and "superwax" not in k)          # those two: drawn
+                          if "supercast" not in k and "superwax" not in k           # those two: drawn
+                          and "bjm" not in k)                     # BJM Uni-P: drawn until the lab's photo comes
 
 
 def test_only_the_labs_max2_is_offered():
@@ -14889,3 +14890,21 @@ def test_3delta_gingiva_max2_matches_composer():
     assert fv("Tare Interval") == ["0.3", "0.3"]
     assert fv("Separation Detect Window") == ["0", "0"]
     assert "3Delta Gingiva Mask" in a.VERIFIED["Max 2"]
+
+
+def test_bjm_uni_p_crown_on_asiga():
+    """The lab's BJM Uni-P Crown file (2026-12-07): a crown resin of BJM LAB on the MAX 2 and the Ultra, worked out
+    from the file (light 6 mW/cm2, burn-in light capped at 2), sharing one bottle with the Phrozen profile."""
+    from unislicer import asiga_build as a, profiles
+    from unislicer.gui import printer_images
+    for model in ("Max 2", "Ultra"):
+        assert "BJM Uni-P Crown_003" in a.calculated_materials(model)
+        t = a.load_template(model, "BJM Uni-P Crown_003")
+        assert float(t["normal"]["Curing"]["Light Intensity"]) == 6.0
+        assert a.burn_in_light(t["material"], model) == (2.0, 2.0)
+    mats = {k: v for k, v in profiles._asiga_materials().items() if "bjm" in k}
+    assert set(mats) == {"asigabuild_max_2_bjm_uni_p_crown_003", "asigabuild_ultra_bjm_uni_p_crown_003"}
+    for v in mats.values():
+        assert v["vendor"] == "BJM LAB" and v["resin_type"] == "crown" and v["name_en"] == "BJM Uni-P Crown (calculated)"
+    assert "phrozen_ds_bjm_lab_uni_p_crown" in printer_images._shipped_ids("asigabuild_max_2_bjm_uni_p_crown_003",
+                                                                          "materials")
