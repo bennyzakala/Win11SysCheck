@@ -13032,7 +13032,10 @@ def test_asiga_materials_worked_out_from_their_files():
     guide = ab.load_template("Ultra", "Asiga DentaGUIDE")
     assert guide["calculated"] and guide["material"]["name"] == "Asiga DentaGUIDE"
     # 15 mW/cm2 at 0.05 + 0.1 mm offset on the Ultra's 92 % tray
-    assert abs(float(guide["normal"]["Curing"]["Exposure Time"]) - ab.layer_energy(guide["material"], 0.05) / 15 / 0.92) < 0.001
+    # its "Support Exposure=135": the layer 1.35 x longer, the parts drawn at 100 / 135 (as BJM Uni-P Crown's build)
+    assert ab.support_exposure(guide["material"])[0] == 1.35
+    assert abs(float(guide["normal"]["Curing"]["Exposure Time"])
+               - ab.layer_energy(guide["material"], 0.05) / 15 / 0.92 * 1.35) < 0.001
     mats = profiles.load("materials")
     g = mats["asigabuild_ultra_asiga_dentaguide"]
     assert g["calculated"] and "(calculated)" in g["name_en"] and g["printers"] == ["asiga_ultra_50"]
@@ -14905,20 +14908,38 @@ def test_bjm_uni_p_crown_on_asiga():
         assert a.burn_in_light(t["material"], model) == ((6.0, 6.0) if model == "Max 2" else (2.0, 2.0))
     mats = {k: v for k, v in profiles._asiga_materials().items() if "bjm" in k}
     assert set(mats) == {"asigabuild_max_2_bjm_uni_p_crown_003", "asigabuild_ultra_bjm_uni_p_crown_003"}
-    for v in mats.values():
-        assert v["vendor"] == "BJM LAB" and v["resin_type"] == "crown" and v["name_en"] == "BJM Uni-P Crown (calculated)"
+    for k, v in mats.items():
+        assert v["vendor"] == "BJM LAB" and v["resin_type"] == "crown" and v["name_en"] == ("BJM Uni-P Crown" if "max_2" in k else "BJM Uni-P Crown (calculated)")
     assert "phrozen_ds_bjm_lab_uni_p_crown" in printer_images._shipped_ids("asigabuild_max_2_bjm_uni_p_crown_003",
                                                                           "materials")
 
 
-def test_bjm_uni_p_crown_max2_against_composer():
-    """Composer's three Build Summaries of BJM Uni-P Crown on prodentix2 (2026-12-07): 3.327 / 1.880 s at 6 mW/cm2
-    in every mode. UniSlicer's dose for the part is the file's curve: exactly 1/1.2 of those - the file's
-    "Support Exposure=120", which Composer folds into the time (its supports get 120 %); until a Composer build
-    shows how it keeps the part at 100 %, UniSlicer gives the part its own dose and stays "calculated"."""
-    from unislicer import asiga_build as a
+def test_bjm_uni_p_crown_max2_against_composer(tmp_path):
+    """Composer's three Build Summaries and its build ZIP of BJM Uni-P Crown on prodentix2 (2026-12-07): 3.327 /
+    1.880 s at 6 mW/cm2 in every mode, with or without supports - the file's "Support Exposure=120" lengthens the
+    layer by 1.2 over its curve's dose and the parts are drawn at grey 213 (255 / 1.2), supports and raft at 255;
+    Viscosity Range kept to two places (0.5397 -> 0.54). Verified, so no longer "calculated"."""
+    import io, zipfile
+    import numpy as np
+    from PIL import Image
+    from unislicer import asiga_build as a, primitives, profiles, sla
     t = a.load_template("Max 2", "BJM Uni-P Crown_003")
     for mode in a.MODES:
-        b, n = a._mode_exposures(t, mode)
-        assert round(b * 1.2, 3) == 3.327 and round(n * 1.2, 3) == 1.880
-    assert "BJM Uni-P Crown_003" not in a.VERIFIED["Max 2"]
+        assert tuple(round(x, 3) for x in a._mode_exposures(t, mode)) == (3.327, 1.88)
+    assert a.support_exposure(t["material"]) == (1.2, 1 / 1.2)
+    assert t["normal"]["Mechanics"]["Viscosity Range"] == "0.54"
+    assert "BJM Uni-P Crown_003" in a.VERIFIED["Max 2"]
+    assert a.support_exposure(a.load_template("Max 2", "Asiga DentaMODEL")["material"]) == (1.0, 1.0)
+    cfg = profiles.build_config("asiga_max2_53", "asigabuild_max_2_bjm_uni_p_crown_003", None, {"support_enable": True})
+    job = sla.prepare([primitives.box(8, 6, 3).translated([20, 20, 0])], cfg)
+    assert len(job.model_layers) == job.layer_count
+    path = str(tmp_path / "bjm.zip")
+    sla.export(job, cfg, path, "bjm")
+    with zipfile.ZipFile(path) as zf:
+        pic = lambda k: np.asarray(Image.open(io.BytesIO(zf.read(f"slice{k:03d}.png"))))
+        assert pic(1).max() == 255                                       # the raft: white
+        top = pic(job.layer_count - 3)
+        assert top.max() == 213 and (top == 213).sum() > 1000            # the part: 213
+        mid = [pic(k) for k in range(2, job.layer_count) if (pic(k) == 255).sum() > 0 and (pic(k) == 213).sum() == 0]
+        assert mid                                                       # supports alone: white
+        assert "Exposure Time=3.327" in zf.read("Build.ini").decode() and "Exposure Time=1.88" in zf.read("Build.ini").decode()

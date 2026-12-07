@@ -71,7 +71,8 @@ PRINTER_LIGHT = {"Max 2": 11.82, "Ultra": 8.92}
 # worked out from the material file and found equal to Composer's own Build Summary on the lab's printer, value
 # for value in all three modes (3Delta Gingiva Mask: on prodentix2
 # 2026-12-07): not "calculated" any more
-VERIFIED = {"Max 2": {"Asiga DentaMODEL", "Voxelprint Ceramic A1-LT_003", "3Delta Gingiva Mask"},
+VERIFIED = {"Max 2": {"Asiga DentaMODEL", "Voxelprint Ceramic A1-LT_003", "3Delta Gingiva Mask",
+                      "BJM Uni-P Crown_003"},     # with its build ZIP: the parts at grey 213 (support_exposure)
             "Ultra": {"Asiga DentaMODEL", "Voxelprint Ceramic A1-LT_003"}}
 
 
@@ -206,6 +207,21 @@ def layer_energy(mat: dict, layer: float, intensity: float | None = None) -> flo
 
 def burn_in_energy(mat: dict, intensity: float | None = None) -> float:
     return energy(mat, _num(mat["Curing"].get("Burn-In Exposure"), 0.3), intensity)
+
+
+def support_exposure(mat: dict, burn: bool = False) -> tuple[float, float]:
+    """(time factor, the parts' grey level) for the file's Support / Fill Exposure: Composer lengthens the layer
+    by the larger of them and draws the parts darker so they keep their own dose - BJM Uni-P Crown ("Support
+    Exposure=120") on the MAX 2: 1.880 s for its 1.567 s at 0.05 mm, parts at grey 213 (255 / 1.2) and supports
+    and raft at 255 in its build (2026-12-07), with or without supports on the plate. The burn-in takes its own
+    Burn-In Support Exposure where the file has one (VoxelPrint: 100)."""
+    c = mat["Curing"]
+    fill = _num(c.get("Fill Exposure"), 100.0) or 100.0
+    sup = _num(c.get("Burn-In Support Exposure")) if burn else None
+    if sup is None:
+        sup = _num(c.get("Support Exposure"), 100.0) or 100.0
+    top = max(fill, sup)
+    return top / 100.0, fill / top
 
 
 def xy_scale(mat: dict) -> tuple[float, float]:
@@ -366,7 +382,7 @@ def computed_template(model: str, material_raw: bytes) -> dict:
     for sec, light, energy_mj in ((burn, li_burn, burn_in_energy(mat, li_burn * tray)),
                                   (normal, li, layer_energy(mat, 0.05, li * tray))):
         sec["Curing"]["Light Intensity"] = repr(float(light))
-        sec["Curing"]["Exposure Time"] = _f(energy_mj / light / tray)
+        sec["Curing"]["Exposure Time"] = _f(energy_mj / light / tray * support_exposure(mat, sec is burn)[0])
         # the printer runs at its own light where the file leaves it to the printer (not the Ultra's burn-in,
         # which keeps its own 2 mW/cm2 under control)
         if mat.get("light_from_printer") and (sec is normal or light == li):
@@ -386,6 +402,8 @@ def computed_template(model: str, material_raw: bytes) -> dict:
         for k, v in mat["Mechanics"].items():
             have = _canon(sec["Mechanics"], k)
             if have:
+                if have.lower() == "viscosity range" and _num(v) is not None:
+                    v = str(round(float(_num(v)), 2))     # Composer keeps two places: BJM's 0.5397 -> 0.54
                 sec["Mechanics"][have] = _fmt(v, sec["Mechanics"][have])
     return {"folder": None, "material_raw": material_raw, "material": mat, "build": build,
             "burn_in": burn if base["burn_in"] else None, "normal": normal, "printer_class": cls,
@@ -519,11 +537,22 @@ def _mode_exposures(tpl: dict, mode: str) -> tuple[float | None, float | None]:
     # Beige and DentaMODEL on the Ultra and the MAX 2 and VoxelPrint A1-LT on the MAX 2. (One regular summary of
     # VoxelPrint on the Ultra had them without the tray and at 1 mW/cm2 burn-in, as did the first of DentaFORM,
     # which a second one did not repeat - taken as made before Composer had the printer's tray.)
-    n = layer_energy(mat, t0, li * tray) / li / tray if li > 0 else _num(normal["Curing"].get("Exposure Time"))
+    if li > 0:
+        n = layer_energy(mat, t0, li * tray) / li / tray * support_exposure(mat)[0]
+    else:
+        n = _num(normal["Curing"].get("Exposure Time"))
     b = None
     if tpl["burn_in"]:
-        b = burn_in_energy(mat, li_b * tray) / (li_b * tray)
+        b = burn_in_energy(mat, li_b * tray) / (li_b * tray) * support_exposure(mat, True)[0]
     return b, n
+
+
+def burn_in_layers(tpl: dict) -> int:
+    """How many first layers burn in: as many as Composer gave them."""
+    if not tpl["burn_in"]:
+        return 0
+    return int(_num(tpl["burn_in"]["General"].get("Slice Count"),
+                    _num(tpl["material"]["Curing"].get("Burn-In Layers"), 2)) or 0)
 
 
 def build_ini(tpl: dict, name: str, thickness: list[float], volume_ml: float, mode: str | None = None) -> str:
@@ -534,10 +563,7 @@ def build_ini(tpl: dict, name: str, thickness: list[float], volume_ml: float, mo
     mode = mode if mode in MODES else template_mode(tpl)
     burn_exp, normal_exp = _mode_exposures(tpl, mode)
     motion = mode_mechanics(tpl["printer_class"], mat, mode)
-    burn = 0
-    if tpl["burn_in"]:                             # as many first layers as Composer gave them
-        burn = int(_num(tpl["burn_in"]["General"].get("Slice Count"),
-                        _num(mat["Curing"].get("Burn-In Layers"), 2)) or 0)
+    burn = burn_in_layers(tpl)                     # as many first layers as Composer gave them
     runs = height_ranges(thickness, burn)
     build = tpl["build"]
     general = dict(build.items("General")) if build.has_section("General") else {}
@@ -677,10 +703,14 @@ def exposure_times(tpl: dict, thickness: list[float], mode: str | None = None) -
 
 # ---------------------------------------------------------------- the build ZIP
 
-def _render_chunk(layers: list, before: int, downs: list, values: dict, scale: tuple, comp: float) -> list[bytes]:
+def _render_chunk(layers: list, before: int, downs: list, values: dict, scale: tuple, comp: float,
+                  parts: list | None = None, levels: list | None = None) -> list[bytes]:
     """PNG of each layer as the printer shows it (process-pool entry point): the material's XY scale about
     the plate's centre, its XY compensation, turned over both ways, and a down-facing surface held back
-    ``downs[i]`` layers (see ``down_layers``). ``layers`` starts with ``before`` layers under the chunk's."""
+    ``downs[i]`` layers (see ``down_layers``). ``layers`` starts with ``before`` layers under the chunk's.
+    ``levels``: per layer the parts' grey (1.0: white) where the file's Support Exposure lengthens the layer -
+    the parts (``parts``: the models' own section per layer; none: the whole layer) drawn that much darker, the
+    supports and raft white (see ``support_exposure``)."""
     import numpy as np
     import shapely.affinity
 
@@ -690,14 +720,31 @@ def _render_chunk(layers: list, before: int, downs: list, values: dict, scale: t
     from PIL import Image
     cfg = Config(dict(values))
     cx, cy = cfg["bed_x"] / 2, cfg["bed_y"] / 2
-    pics = []
-    for g in layers:
-        if not g.is_empty:
+    def placed(g):
+        if g is not None and not g.is_empty:
             if scale != (1.0, 1.0):
                 g = shapely.affinity.scale(g, scale[0], scale[1], 1.0, origin=(cx, cy))
             if comp:
                 g = as_multipolygon(g.buffer(comp, join_style="mitre"))
-        pics.append(render_layer_array(g, cfg))
+        return g
+
+    pics = []
+    for k, g in enumerate(layers):
+        level = levels[k] if levels else 1.0
+        g = placed(g)
+        if level >= 1.0 or g.is_empty:
+            pics.append(render_layer_array(g, cfg))
+            continue
+        part = placed(parts[k]) if parts else None
+        if part is None:
+            whole, rest = g, None
+        else:
+            whole = as_multipolygon(g.intersection(part))
+            rest = as_multipolygon(g.difference(part))
+        pic = np.floor(render_layer_array(whole, cfg).astype(np.float32) * level + 0.5).astype(np.uint8)
+        if rest is not None and not rest.is_empty:
+            pic = np.maximum(pic, render_layer_array(rest, cfg))
+        pics.append(pic)
     out = []
     for i in range(before, len(layers)):
         pic = pics[i]
@@ -762,7 +809,16 @@ def write(job, cfg, path: str, name: str, progress=None, cancelled=None) -> str:
     downs = down_layers(mat, thickness)
     pad = max(downs, default=0)
     ranges = parallel.chunk_ranges(n, 8, parallel.workers() * 4)
-    args = [(job.layers[max(0, a - pad):b], a - max(0, a - pad), downs[a:b], values, scale, comp) for a, b in ranges]
+    burn = burn_in_layers(tpl)
+    lv_burn, lv_normal = support_exposure(mat, True)[1], support_exposure(mat)[1]
+    levels = [lv_burn if i < burn else lv_normal for i in range(n)]
+    dim = any(v < 1.0 for v in levels)
+    parts = list(getattr(job, "model_layers", None) or []) if dim else []
+    if len(parts) != n:
+        parts = None
+    args = [(job.layers[max(0, a - pad):b], a - max(0, a - pad), downs[a:b], values, scale, comp,
+             parts[max(0, a - pad):b] if parts else None,
+             levels[max(0, a - pad):b] if dim else None) for a, b in ranges]
     with zipfile.ZipFile(path, "w") as zf:
         chunks = parallel.run_chunks(_render_chunk, args,
                                      (lambda f: progress(f * 0.92)) if progress else None, cancelled,

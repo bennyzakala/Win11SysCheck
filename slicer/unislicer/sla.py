@@ -48,6 +48,8 @@ class SlaJob:
     layer_thickness: list[float] = field(default_factory=list)
     exposures: list[float] = field(default_factory=list)
     support_layers: list = field(default_factory=list)          # PolyJet gel support per layer
+    model_layers: list = field(default_factory=list)            # the models' own section per layer, without the
+    #                                                             supports and raft (empty: no supports)
     support_ml: float = 0.0
     model_ml: float = 0.0               # resin of the models alone (the rest of volume_ml is supports and raft)
     raft_ml: float = 0.0                # resin of the raft (part of the supports)
@@ -1713,6 +1715,7 @@ def prepare(meshes: list[Mesh], cfg: Config, progress: Callable[[str, float], No
         supports, points = support_job.result()
         support_meshes = [supports] if supports is not None and len(supports.faces) else []
     model_areas = [g.area for g in layers]
+    model_only = list(layers) if support_meshes else []
     if support_meshes:
         sup_layers = _slice_supports(support_meshes[0] if len(support_meshes) == 1 else Mesh.merge(support_meshes),
                                      planes, cfg["resolution"],
@@ -1744,6 +1747,7 @@ def prepare(meshes: list[Mesh], cfg: Config, progress: Callable[[str, float], No
                                             or (direct and i < len(direct) and direct[i])])
     job = SlaJob(layers, lh, models, supports, points, warnings=warnings)
     job.part_materials = list(materials or [])
+    job.model_layers = model_only
     job.layer_z = [z for z, _ in stack]
     job.layer_thickness = [h for _, h in stack]
     # thicker layers need more light: scale exposure with thickness (linear approximation)
