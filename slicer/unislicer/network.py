@@ -2152,12 +2152,12 @@ def video_frames(url: str, stop=lambda: False, max_s: float = CAMERA_MAX_S, fps:
         try:
             st = c.streams.video[0]
             st.thread_type = "AUTO"
-            end, shown = time.time() + max_s, 0.0
+            end, shown = time.monotonic() + max_s, None
             for frame in c.decode(st):
-                if stop() or time.time() > end:
+                if stop() or time.monotonic() > end:
                     return
-                now = time.time()
-                if now - shown < 1.0 / fps:
+                now = time.perf_counter()            # fine-grained (Windows' time.time moves in ~15 ms steps)
+                if fps and shown is not None and now - shown < 1.0 / fps:
                     continue
                 shown = now
                 buf = io.BytesIO()

@@ -15235,7 +15235,7 @@ def test_rtsp_video_from_the_cs_plus_becomes_pictures(tmp_path):
     from unislicer import network
     clip = _h264_clip(str(tmp_path / "cam.mp4"))
     got = []
-    for jpg in network.video_frames(clip, lambda: len(got) >= 3, fps=1000):
+    for jpg in network.video_frames(clip, lambda: len(got) >= 3, fps=0):
         got.append(jpg)
     assert len(got) == 3 and all(j[:2] == b"\xff\xd8" for j in got)
     with pytest.raises(network.NetworkError):
