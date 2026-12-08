@@ -1670,5 +1670,17 @@
  "{} supports added (green)": "добавлено опор: {} (зелёные)",
  "{} removed": "убрано: {}",
  "ⓘ {0} has no cure program for the Flash.\nThe build shows on the Flash, but its cure must be chosen there by hand.": "ⓘ У материала {0} нет программы отверждения для Flash.\nЗадание появится на Flash, но отверждение нужно выбрать там вручную.",
- "ⓘ {0} has no cure program for the Flash - choose the cure on the unit by hand.": "ⓘ У материала {0} нет программы отверждения для Flash - выберите отверждение на устройстве вручную."
+ "ⓘ {0} has no cure program for the Flash - choose the cure on the unit by hand.": "ⓘ У материала {0} нет программы отверждения для Flash - выберите отверждение на устройстве вручную.",
+ "Camera": "Камера",
+ "Camera - {} ({})": "Камера - {} ({})",
+ "Turning the printer's camera on…": "Включаем камеру принтера…",
+ "Live · last picture {} · stops by itself after {} minutes": "В эфире · последний кадр {} · остановится сама через {} мин",
+ "The camera stopped. Close and open it again to watch.": "Камера остановлена. Закройте и откройте снова, чтобы смотреть.",
+ "Save picture": "Сохранить снимок",
+ "Open in a video player": "Открыть в видеоплеере",
+ "The printer says it has no camera.": "Принтер сообщает, что у него нет камеры.",
+ "The camera is already open for other viewers (the Phrozen app?). Close it there and try again.": "Камера уже открыта у других зрителей (приложение Phrozen?). Закройте её там и попробуйте снова.",
+ "The camera did not open: {}": "Камера не открылась: {}",
+ "The printer's answer is kept in {} - send it for a check.": "Ответ принтера сохранён в {} - отправьте его на проверку.",
+ "The printer sends RTSP video. In this version it opens in a video player on this computer (such as VLC).": "Принтер передаёт видео RTSP. В этой версии оно открывается в видеоплеере на этом компьютере (например, VLC)."
 }

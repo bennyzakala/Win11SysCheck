@@ -2055,6 +2055,76 @@ def maybe_clean_links(p: NetPrinter, links, now: float | None = None) -> bool:
     return True
 
 
+# ---------------------------------------------------------------- printer cameras (stage 1: the CS+, SDCP V3)
+CAMERA_MAX_S = 300          # a camera view stops by itself after 5 minutes
+
+
+def has_camera_link(p: NetPrinter) -> bool:
+    """Only the websocket (SDCP V3) Phrozen printers - the lab's CS+. Never the XL (SDCP V1/V2 over MQTT):
+    no new link of any kind is opened to it (it froze on 2026-12-03 while a link stayed open)."""
+    return (p.kind == "sdcp" and p.link not in ("v2", "udp") and p.host not in _MQTT_HOSTS
+            and p.host not in _UDP_HOSTS)
+
+
+def camera_url(p: NetPrinter) -> str:
+    """Turn the printer's video on (SDCP V3 command 386) and give its address (MJPEG over HTTP or RTSP).
+    The printer's own answer is kept in ~/.unislicer/sdcp_camera_<ip>.json."""
+    if not has_camera_link(p):
+        raise NetworkError("no camera link for this printer")
+    d = _Sdcp(p)._request(386, {"Enable": 1})
+    _keep_raw(f"sdcp_camera_{p.host}.json", d)
+    ack = d.get("Ack", 0)
+    if ack:
+        raise NetworkError({1: "camera busy: too many viewers", 2: "no camera"}.get(ack, f"camera refused: code {ack}"))
+    url = str(d.get("VideoUrl") or "").strip()
+    if not url:
+        raise NetworkError("the printer gave no video address")
+    return url if "://" in url else "http://" + url
+
+
+def camera_off(p: NetPrinter) -> None:
+    """Video off again (the printer serves only a few viewers at once)."""
+    if has_camera_link(p):
+        try:
+            _Sdcp(p)._request(386, {"Enable": 0}, timeout=4.0)
+        except (NetworkError, OSError):
+            pass
+
+
+def mjpeg_frames(url: str, stop=lambda: False, timeout: float = 8.0, max_s: float = CAMERA_MAX_S):
+    """The JPEG pictures of an MJPEG-over-HTTP stream, one by one, until ``stop()`` or ``max_s`` seconds.
+    Read on one short HTTP link, closed at the end."""
+    from urllib.parse import urlsplit
+    u = urlsplit(url)
+    if u.scheme != "http":
+        raise NetworkError("not an MJPEG address: " + url)
+    conn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=timeout)
+    try:
+        conn.request("GET", (u.path or "/") + (("?" + u.query) if u.query else ""))
+        r = conn.getresponse()
+        if r.status != 200:
+            raise NetworkError(f"camera answered HTTP {r.status}")
+        buf, end = b"", time.time() + max_s
+        while not stop() and time.time() < end:
+            chunk = r.read1(65536) if hasattr(r, "read1") else r.read(65536)
+            if not chunk:
+                break
+            buf += chunk
+            while True:
+                a = buf.find(b"\xff\xd8")
+                b = buf.find(b"\xff\xd9", a + 2) if a >= 0 else -1
+                if a < 0 or b < 0:
+                    break
+                yield buf[a:b + 2]
+                buf = buf[b + 2:]
+            if len(buf) > 4_000_000:        # no picture in 4 MB: not an MJPEG stream
+                raise NetworkError("no pictures in the camera stream")
+    except (OSError, http.client.HTTPException) as e:
+        raise NetworkError(f"camera: {e}") from e
+    finally:
+        conn.close()
+
+
 def clean_links(p: NetPrinter) -> bool:
     """Phrozen XL (SDCP V2): clear the network links the printer still keeps to this computer (see
     _SdcpMqtt.clean). Asked by the user from the dashboard, never by itself."""

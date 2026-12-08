@@ -54,6 +54,7 @@ class Card:
     can_control: bool = False
     sdcp_links: int | None = None    # Phrozen XL (SDCP V2): computers the printer keeps an MQTT link to
     sdcp_links_max: int | None = None
+    camera: bool = False             # a camera UniSlicer can show (the CS+, SDCP V3)
 
     @property
     def error_kind(self) -> str:
@@ -249,6 +250,7 @@ def network_card(p: network.NetPrinter, status: dict | None, err: str, tracker: 
         card.sdcp_links = st["sdcp_links"]
         card.sdcp_links_max = st.get("sdcp_links_max") if isinstance(st.get("sdcp_links_max"), int) else None
     card.kind = kind_of(card.state, err)
+    card.camera = not err and card.sdcp_links is None and network.has_camera_link(p)
     if card.percent is None and card.layer is not None and card.layers:
         card.percent = 100.0 * card.layer / card.layers
     if card.kind == PRINTING_K:

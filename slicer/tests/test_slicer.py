@@ -15028,3 +15028,161 @@ def test_unislicer_go_shows_one_page_of_every_printer_once():
     for key in ("live_many", "live_one", "live_off_n", "live_closed_n"):
         assert f"  {key}: [" in page and f't("{key}"' in body or f'"{key}"' in body, key
     assert "repeat(4, minmax(0, 1fr))" in page and ".top { display: flex" in page   # computer browser
+
+
+def _fake_cs_plus_camera(monkeypatch, video_url=None, ack=0):
+    """A stand-in CS+ (SDCP V3): its websocket answers command 386 with a video address, and an MJPEG stream."""
+    import base64, hashlib, http.server, json, socket, struct, threading
+    from unislicer import network
+    from PIL import Image
+    pics = []
+    for c in ((200, 30, 30), (30, 200, 30)):
+        b = io.BytesIO()
+        Image.new("RGB", (64, 48), c).save(b, "JPEG")
+        pics.append(b.getvalue())
+
+    class Mjpeg(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
+            self.end_headers()
+            try:
+                for i in range(400):
+                    jpg = pics[i % 2]
+                    self.wfile.write(b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(jpg) + jpg + b"\r\n")
+                    self.wfile.flush()
+                    time.sleep(0.02)
+            except OSError:
+                pass
+
+        def log_message(self, *a):
+            pass
+    import time
+    cam = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Mjpeg)
+    threading.Thread(target=cam.serve_forever, daemon=True).start()
+    url = video_url if video_url is not None else f"127.0.0.1:{cam.server_address[1]}/video"
+    ws_srv = socket.socket()
+    ws_srv.bind(("127.0.0.1", 0))
+    ws_srv.listen(5)
+    commands = []
+
+    def one(c):
+        req = b""
+        while b"\r\n\r\n" not in req:
+            req += c.recv(1024)
+        key = [l.split(b": ")[1] for l in req.split(b"\r\n") if l.lower().startswith(b"sec-websocket-key")][0]
+        acc = base64.b64encode(hashlib.sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest())
+        c.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                  b"Sec-WebSocket-Accept: " + acc + b"\r\n\r\n")
+        b0, b1 = c.recv(2)
+        n = b1 & 0x7F
+        if n == 126:
+            n = struct.unpack(">H", c.recv(2))[0]
+        mask = c.recv(4)
+        payload = b""
+        while len(payload) < n:
+            payload += c.recv(n - len(payload))
+        msg = json.loads(bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+        commands.append(msg["Data"])
+        data = {"Ack": ack}
+        if msg["Data"]["Cmd"] == 386 and msg["Data"]["Data"].get("Enable") and not ack:
+            data["VideoUrl"] = url
+        out = json.dumps({"Id": "x", "Data": {"Cmd": msg["Data"]["Cmd"], "Data": data,
+                          "RequestID": msg["Data"]["RequestID"], "MainboardID": "ABCD"},
+                          "Topic": "sdcp/response/ABCD"}).encode()
+        c.sendall(bytes([0x81, 126]) + struct.pack(">H", len(out)) + out)
+        c.close()
+
+    def serve():
+        while True:
+            try:
+                c, _ = ws_srv.accept()
+            except OSError:
+                return
+            threading.Thread(target=one, args=(c,), daemon=True).start()
+    threading.Thread(target=serve, daemon=True).start()
+    orig = network.WebSocket.__init__
+    monkeypatch.setattr(network.WebSocket, "__init__",
+                        lambda self, host, _port, path="/websocket", timeout=8.0: orig(self, host, ws_srv.getsockname()[1], path, timeout))
+    monkeypatch.setattr(network, "_keep_raw", lambda name, data: None)
+    p = network.NetPrinter("CS+/1", "sdcp", "127.0.0.1", 3030, mainboard_id="ABCD")
+    return p, commands, pics, cam
+
+
+def test_cs_plus_camera_shows_live_pictures_on_this_computer_and_turns_off_when_closed(monkeypatch):
+    import time
+    from unislicer import fleet, network
+    p, commands, pics, cam = _fake_cs_plus_camera(monkeypatch)
+    url = network.camera_url(p)
+    assert url.startswith("http://127.0.0.1:") and commands[-1]["Cmd"] == 386 and commands[-1]["Data"] == {"Enable": 1}
+    got = []
+    for jpg in network.mjpeg_frames(url, lambda: len(got) >= 3):
+        got.append(jpg)
+    assert got[:2] == pics
+    network.camera_off(p)
+    assert commands[-1]["Cmd"] == 386 and commands[-1]["Data"] == {"Enable": 0}
+    # the card: a camera button for the CS+, never for the XL (SDCP V1/V2: no new link of any kind)
+    card = fleet.network_card(p, {"state": "idle"}, "", fleet.Tracker(), now=1.0)
+    assert card.camera
+    xl = network.NetPrinter("XL/2", "sdcp", "192.168.10.28", 3030, link="v2")
+    assert not network.has_camera_link(xl)
+    assert not fleet.network_card(xl, {"state": "idle", "sdcp_links": 0}, "", fleet.Tracker(), now=1.0).camera
+    with pytest.raises(network.NetworkError):
+        network.camera_url(xl)
+    assert not fleet.network_card(p, None, "timed out", fleet.Tracker(), now=1.0).camera
+
+    # the window: live pictures, then video off when it closes
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    from unislicer.gui.camera_dialog import CameraDialog
+    from unislicer.gui import fleet_dialog
+    commands.clear()
+    dlg = CameraDialog(None, p)
+    dlg.show()
+    end = time.time() + 10
+    while time.time() < end and not dlg.save_btn.isEnabled():
+        app.processEvents()
+        time.sleep(0.02)
+    assert dlg.save_btn.isEnabled() and dlg.view.pixmap() is not None and not dlg.view.pixmap().isNull()
+    assert dlg._last in pics
+    dlg.close()
+    end = time.time() + 5
+    while time.time() < end and not any(c["Data"] == {"Enable": 0} for c in commands):
+        time.sleep(0.05)
+    assert commands[0]["Data"] == {"Enable": 1} and any(c["Data"] == {"Enable": 0} for c in commands)
+    w = fleet_dialog.CardWidget(card)
+    assert any("📷" in b.text() for b in w.findChildren(fleet_dialog.QPushButton))
+    cam.shutdown()
+
+
+def test_cs_plus_camera_says_plainly_when_busy_or_rtsp(monkeypatch):
+    import time
+    from unislicer import network
+    p, commands, pics, cam = _fake_cs_plus_camera(monkeypatch, ack=1)
+    with pytest.raises(network.NetworkError, match="busy"):
+        network.camera_url(p)
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    from unislicer.gui.camera_dialog import CameraDialog
+    from unislicer.gui.i18n import tr
+    dlg = CameraDialog(None, p)
+    end = time.time() + 10
+    while time.time() < end and dlg.view.text() == tr("cam_starting"):
+        app.processEvents()
+        time.sleep(0.02)
+    assert dlg.view.text() == tr("cam_busy")
+    dlg.close()
+    cam.shutdown()
+    monkeypatch.undo()
+    p, commands, pics, cam = _fake_cs_plus_camera(monkeypatch, video_url="rtsp://127.0.0.1:554/video")
+    assert network.camera_url(p) == "rtsp://127.0.0.1:554/video"
+    dlg = CameraDialog(None, p)
+    end = time.time() + 10
+    while time.time() < end and not dlg.player_btn.isVisibleTo(dlg):
+        app.processEvents()
+        time.sleep(0.02)
+    assert dlg.player_btn.isVisibleTo(dlg) and dlg.view.text() == tr("cam_rtsp")
+    dlg.close()
+    cam.shutdown()

@@ -32,6 +32,7 @@ def _clock(ts: float | None) -> str:
 class CardWidget(QFrame):
     clicked = Signal(object)
     menu_wanted = Signal(object, object)
+    camera_wanted = Signal(object)
 
     def __init__(self, card: fleet.Card):
         super().__init__()
@@ -126,6 +127,10 @@ class CardWidget(QFrame):
         if card.kind == fleet.DONE:
             self.emptied_btn = QPushButton(tr("fleet_emptied"))
             v.addWidget(self.emptied_btn)
+        if card.camera:                      # the CS+ (stage 1): its camera, live, on this computer
+            cam = QPushButton("📷  " + tr("fleet_camera"))
+            cam.clicked.connect(lambda _=False: self.camera_wanted.emit(self.card))
+            v.addWidget(cam)
 
     def mouseReleaseEvent(self, e):
         if e.button() == Qt.RightButton:
@@ -228,6 +233,7 @@ class FleetDialog(QDialog):
             w = CardWidget(c)
             w.clicked.connect(lambda card: self.main.queue_dialog())
             w.menu_wanted.connect(self._menu)
+            w.camera_wanted.connect(self._camera)
             if w.emptied_btn is not None:
                 w.emptied_btn.clicked.connect(lambda _=False, k=c.key: self._emptied(k))
             self.grid.addWidget(w, i // self._columns, i % self._columns)
@@ -276,10 +282,21 @@ class FleetDialog(QDialog):
             else:
                 m.addAction(tr("fleet_resume"), lambda: self._control(p, "resume"))
             m.addAction(tr("fleet_stop"), lambda: self._control(p, "stop"))
+        if p is not None and card.camera:
+            m.addAction("📷  " + tr("fleet_camera"), lambda: self._camera(card))
         if p is not None and card.sdcp_links:          # the XL keeps links: clear them (asked, never by itself)
             m.addSeparator()
             m.addAction(tr("fleet_clean_links"), lambda: self._clean_links(p))
         m.exec(pos)
+
+    def _camera(self, card: fleet.Card):
+        p = next((x for x in self.printers if x.id == card.key), None)
+        if p is None:
+            return
+        from .camera_dialog import CameraDialog
+        dlg = CameraDialog(self, p)
+        dlg.setAttribute(Qt.WA_DeleteOnClose)
+        dlg.show()
 
     def _clean_links(self, p):
         try:

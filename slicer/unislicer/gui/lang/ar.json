@@ -1670,5 +1670,17 @@
  "{} supports added (green)": "أضيفت {} دعامات (بالأخضر)",
  "{} removed": "أزيلت {}",
  "ⓘ {0} has no cure program for the Flash.\nThe build shows on the Flash, but its cure must be chosen there by hand.": "‏ⓘ المادة {0} ليس لها برنامج معالجة لجهاز Flash.\n‏سيظهر البناء على جهاز Flash، لكن يجب اختيار المعالجة هناك يدويًا.",
- "ⓘ {0} has no cure program for the Flash - choose the cure on the unit by hand.": "‏ⓘ المادة {0} ليس لها برنامج معالجة لجهاز Flash - اختر المعالجة على الجهاز يدويًا."
+ "ⓘ {0} has no cure program for the Flash - choose the cure on the unit by hand.": "‏ⓘ المادة {0} ليس لها برنامج معالجة لجهاز Flash - اختر المعالجة على الجهاز يدويًا.",
+ "Camera": "الكاميرا",
+ "Camera - {} ({})": "الكاميرا - {} ({})",
+ "Turning the printer's camera on…": "جارٍ تشغيل كاميرا الطابعة…",
+ "Live · last picture {} · stops by itself after {} minutes": "مباشر · آخر صورة {} · تتوقف تلقائيًا بعد {} دقائق",
+ "The camera stopped. Close and open it again to watch.": "توقفت الكاميرا. أغلقها وافتحها مجددًا للمشاهدة.",
+ "Save picture": "حفظ الصورة",
+ "Open in a video player": "فتح في مشغل فيديو",
+ "The printer says it has no camera.": "تقول الطابعة إنه لا توجد لديها كاميرا.",
+ "The camera is already open for other viewers (the Phrozen app?). Close it there and try again.": "الكاميرا مفتوحة بالفعل لدى مشاهدين آخرين (تطبيق Phrozen؟). أغلقها هناك وحاول مرة أخرى.",
+ "The camera did not open: {}": "لم تُفتح الكاميرا: {}",
+ "The printer's answer is kept in {} - send it for a check.": "تم حفظ رد الطابعة في {} - أرسله للفحص.",
+ "The printer sends RTSP video. In this version it opens in a video player on this computer (such as VLC).": "ترسل الطابعة فيديو RTSP. في هذا الإصدار يُفتح في مشغل فيديو على هذا الحاسوب (مثل VLC)."
 }
