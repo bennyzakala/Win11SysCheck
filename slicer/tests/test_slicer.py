@@ -15117,7 +15117,7 @@ def _camera_window_check(mode: str) -> None:
     from unislicer.gui import fleet_dialog
     from unislicer.gui.camera_dialog import CameraDialog
     from unislicer.gui.i18n import tr
-    from unislicer import fleet
+    from unislicer import fleet, network
     app = QApplication.instance() or QApplication([])
     mp = pytest.MonkeyPatch()
 
@@ -15146,14 +15146,41 @@ def _camera_window_check(mode: str) -> None:
         wait(lambda: dlg.view.text() != tr("cam_starting"))
         assert dlg.view.text() == tr("cam_busy")
         dlg.close()
+    elif mode == "video":
+        # the CS+ sends RTSP: decoded here (PyAV), a short H.264 clip stands in for the camera
+        clip = _h264_clip(os.path.join(os.path.expanduser("~"), "cam.mp4"))
+        p, commands, pics, cam = _fake_cs_plus_camera(mp)
+        mp.setattr(network, "camera_url", lambda pr: clip)          # what an rtsp:// address goes through
+        dlg = CameraDialog(None, p)
+        dlg.show()
+        wait(dlg.save_btn.isEnabled)
+        assert dlg.save_btn.isEnabled() and not dlg.view.pixmap().isNull() and dlg._last[:2] == b"\xff\xd8"
+        assert dlg.player_btn.isVisibleTo(dlg)
+        dlg.close()
     else:
         p, commands, pics, cam = _fake_cs_plus_camera(mp, video_url="rtsp://127.0.0.1:554/video")
+        mp.setattr(network, "can_decode_video", lambda: False)     # a build without the video decoder
         dlg = CameraDialog(None, p)
         wait(lambda: dlg.player_btn.isVisibleTo(dlg))
         assert dlg.player_btn.isVisibleTo(dlg) and dlg.view.text() == tr("cam_rtsp")
         dlg.close()
     cam.shutdown()
     mp.undo()
+
+
+def _h264_clip(path: str, n: int = 30) -> str:
+    import av
+    with av.open(path, "w") as out:
+        st = out.add_stream("libx264" if "libx264" in av.codecs_available else "mpeg4", rate=15)
+        st.width, st.height, st.pix_fmt = 160, 120, "yuv420p"
+        for i in range(n):
+            img = np.zeros((120, 160, 3), np.uint8)
+            img[:, : 5 * i + 5] = (220, 120, 40)
+            for pkt in st.encode(av.VideoFrame.from_ndarray(img, format="rgb24")):
+                out.mux(pkt)
+        for pkt in st.encode():
+            out.mux(pkt)
+    return path
 
 
 def _run_camera_window(mode: str, tmp_path) -> None:
@@ -15201,3 +15228,15 @@ def test_cs_plus_camera_says_plainly_when_busy_or_rtsp(monkeypatch, tmp_path):
     cam.shutdown()
     _run_camera_window("busy", tmp_path)
     _run_camera_window("rtsp", tmp_path)
+    _run_camera_window("video", tmp_path)
+
+
+def test_rtsp_video_from_the_cs_plus_becomes_pictures(tmp_path):
+    from unislicer import network
+    clip = _h264_clip(str(tmp_path / "cam.mp4"))
+    got = []
+    for jpg in network.video_frames(clip, lambda: len(got) >= 3, fps=1000):
+        got.append(jpg)
+    assert len(got) == 3 and all(j[:2] == b"\xff\xd8" for j in got)
+    with pytest.raises(network.NetworkError):
+        list(network.video_frames("rtsp://127.0.0.1:1/video"))

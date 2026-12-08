@@ -32,7 +32,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install numpy shapely Pillow PySide6-Essentials PyOpenGL pyinstaller pytest pytest-timeout
+          pip install numpy shapely Pillow PySide6-Essentials PyOpenGL av pyinstaller pytest pytest-timeout
 
       - name: Run tests
         timeout-minutes: 30
@@ -59,9 +59,14 @@ jobs:
             --add-data "unislicer/remote_config.json;unislicer" `
             --add-data "unislicer/manual_img;unislicer/manual_img" `
             --hidden-import PySide6.QtNetwork `
+            --collect-all av `
             --collect-submodules OpenGL @extra run_unislicer.py
           if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed' }
           Get-ChildItem -Recurse dist\UniSlicer -Filter opengl32sw.dll | ForEach-Object { "bundled: $($_.FullName)" }
+          # the printer cameras (the CS+ sends RTSP): FFmpeg's decoder must be in the build
+          $avc = Get-ChildItem -Recurse dist\UniSlicer -Filter "avcodec*.dll"
+          if (-not $avc) { throw 'PyAV (FFmpeg) is missing from the build: the camera video cannot be shown' }
+          $avc | ForEach-Object { "bundled: $($_.FullName)" }
 
       - name: Smoke test - slice from the built exe
         run: |

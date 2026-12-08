@@ -9,7 +9,7 @@ description = "Universal slicer for FDM and resin (SLA/MSLA) 3D printers"
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "GPL-3.0-or-later" }
-dependencies = ["numpy>=1.24", "shapely>=2.0", "Pillow>=10.0", "PySide6>=6.5", "PyOpenGL>=3.1.7"]
+dependencies = ["numpy>=1.24", "shapely>=2.0", "Pillow>=10.0", "PySide6>=6.5", "PyOpenGL>=3.1.7", "av>=12"]
 
 [project.scripts]
 unislicer = "unislicer.__main__:main"

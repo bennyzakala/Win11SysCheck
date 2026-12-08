@@ -28,10 +28,15 @@ def _run(p, feed: _Feed, stop: threading.Event):
     try:
         url = network.camera_url(p)
         feed.url.emit(url)
-        if not url.lower().startswith("http://"):
-            feed.rtsp.emit(url)
+        if url.lower().startswith("http://"):
+            frames = network.mjpeg_frames(url, stop.is_set)
+        elif network.can_decode_video():     # the CS+: RTSP, shown here through PyAV (FFmpeg)
+            feed.rtsp.emit(url)              # a video player stays offered as well
+            frames = network.video_frames(url, stop.is_set)
+        else:
+            feed.rtsp.emit("")
             return
-        for jpg in network.mjpeg_frames(url, stop.is_set):
+        for jpg in frames:
             feed.frame.emit(jpg)
         if not stop.is_set():                # 5 minutes are up: video off, the window says so
             network.camera_off(p)
@@ -103,9 +108,11 @@ class CameraDialog(QDialog):
         self.status.setText(tr("cam_kept").format(os.path.join("~", ".unislicer", f"sdcp_camera_{self.p.host}.json")))
 
     def _rtsp(self, url: str):
-        # this build shows MJPEG pictures itself; an RTSP stream opens in a video player (VLC) on this computer
-        self.view.setText(tr("cam_rtsp"))
-        self.status.setText(url)
+        # RTSP: shown here when this build can decode it, and a video player (VLC) is offered as well;
+        # "" = it cannot be decoded here: the player only
+        if not url:
+            self.view.setText(tr("cam_rtsp"))
+            self.status.setText(self.url)
         self.player_btn.setVisible(True)
 
     def _save(self):

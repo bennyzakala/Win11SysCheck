@@ -2125,6 +2125,50 @@ def mjpeg_frames(url: str, stop=lambda: False, timeout: float = 8.0, max_s: floa
         conn.close()
 
 
+def can_decode_video() -> bool:
+    """PyAV (FFmpeg) is in this build: RTSP video can be shown in UniSlicer itself."""
+    try:
+        import av  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def video_frames(url: str, stop=lambda: False, max_s: float = CAMERA_MAX_S, fps: float = 8.0):
+    """JPEG pictures from an RTSP (or any FFmpeg) video address, at most ``fps`` a second, until ``stop()`` or
+    ``max_s`` seconds. The lab's CS+ sends rtsp://<ip>:554/video (its own answer, 2026-12-08). RTSP over TCP
+    first, then UDP."""
+    import io
+    import av
+    rtsp = url.lower().startswith("rtsp://")
+    tries = [{"rtsp_transport": "tcp"}, {"rtsp_transport": "udp"}] if rtsp else [{}]
+    last_err = None
+    for opts in tries:
+        try:
+            c = av.open(url, options=opts, timeout=(8.0, 8.0))
+        except Exception as e:               # av.error.* : not reached this way
+            last_err = e
+            continue
+        try:
+            st = c.streams.video[0]
+            st.thread_type = "AUTO"
+            end, shown = time.time() + max_s, 0.0
+            for frame in c.decode(st):
+                if stop() or time.time() > end:
+                    return
+                now = time.time()
+                if now - shown < 1.0 / fps:
+                    continue
+                shown = now
+                buf = io.BytesIO()
+                frame.to_image().save(buf, "JPEG", quality=80)
+                yield buf.getvalue()
+            return
+        finally:
+            c.close()
+    raise NetworkError(f"camera video: {last_err}")
+
+
 def clean_links(p: NetPrinter) -> bool:
     """Phrozen XL (SDCP V2): clear the network links the printer still keeps to this computer (see
     _SdcpMqtt.clean). Asked by the user from the dashboard, never by itself."""
