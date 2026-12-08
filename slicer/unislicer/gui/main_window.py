@@ -8898,6 +8898,10 @@ class MainWindow(QMainWindow):
                                                    st.get("name") or socket.gethostname() or "UniSlicer",
                                                    self.remote.page_url())
         pub = self._go_pub
+        if getattr(self, "_go_camera", None) is None:   # the phone's camera screen (the CS+ / LS+)
+            from .. import remote_camera
+            self._go_camera = remote_camera.CameraRelay(lambda: self._go_pub._firebase())
+        self._go_camera.start()
         dlg = getattr(self, "_fleet_dialog", None)
         cards = None
         try:
@@ -9170,6 +9174,8 @@ class MainWindow(QMainWindow):
         go_task, go_pub = getattr(self, "_go_task", None), getattr(self, "_go_pub", None)
         if go_task is not None and go_task.isRunning():
             go_task.wait(3000)
+        if getattr(self, "_go_camera", None) is not None:   # a camera still open on a phone: turned off
+            self._go_camera.stop(2.0)
         if go_pub is not None:                       # the page says "UniSlicer closed", not "disconnected"
             import threading
             bye = threading.Thread(target=go_pub.goodbye, name="go-goodbye", daemon=True)

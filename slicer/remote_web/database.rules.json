@@ -24,6 +24,12 @@
             ".validate": "newData.hasChildren(['printer', 'action', 'at', 'by']) && newData.child('by').val() == auth.uid && newData.child('at').val() == now && newData.child('printer').isString() && newData.child('printer').val().matches(/^[A-Za-z0-9_-]{1,40}$/) && newData.child('action').isString() && newData.child('action').val().matches(/^(pause|resume|stop|refresh)$/)"
           }
         },
+        "camera": {
+          "$printer": {
+            ".write": "auth != null && root.child('agents').child($agent).child('owner').val() == auth.uid && $printer.matches(/^[A-Za-z0-9_-]{1,120}$/)",
+            ".validate": "!newData.exists() || (newData.hasChildren(['by', 'at']) && newData.child('by').val() == auth.uid && newData.child('at').val() == now)"
+          }
+        },
         "info": {
           ".read": "auth != null && root.child('dashboards').child(auth.uid).val() != null && root.child('dashboards').child(auth.uid).val() == data.parent().child('owner').val()"
         },

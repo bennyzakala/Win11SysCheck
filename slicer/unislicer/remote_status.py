@@ -52,7 +52,8 @@ def card_row(c: fleet.Card, now: float | None = None) -> dict:
            "percent": None if c.percent is None else round(float(c.percent), 1),
            "remaining_s": None if c.remaining_s is None else int(c.remaining_s),
            "ends_at": None if c.remaining_s is None else int((now + c.remaining_s) * 1000),
-           "resin": c.resin, "error": (c.error or "")[:160], "queue": c.queue or None}
+           "resin": c.resin, "error": (c.error or "")[:160], "queue": c.queue or None,
+           "camera": True if getattr(c, "camera", False) else None}     # the phone may ask for its camera
     return {k: v for k, v in row.items() if v not in (None, "")}
 
 

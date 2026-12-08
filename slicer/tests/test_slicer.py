@@ -15240,3 +15240,74 @@ def test_rtsp_video_from_the_cs_plus_becomes_pictures(tmp_path):
     assert len(got) == 3 and all(j[:2] == b"\xff\xd8" for j in got)
     with pytest.raises(network.NetworkError):
         list(network.video_frames("rtsp://127.0.0.1:1/video"))
+
+
+def test_go_camera_relay_sends_small_pictures_only_while_the_phone_watches(monkeypatch):
+    import base64, json, threading, time
+    from PIL import Image
+    from unislicer import fleet, network, remote, remote_camera, remote_status
+
+    class FakeDb:
+        uid = "AG"
+
+        def __init__(self):
+            self.data, self.puts, self.deleted = {}, [], []
+            self.lock = threading.Lock()
+
+        def get(self, path):
+            with self.lock:
+                return json.loads(json.dumps(self.data.get(path)))
+
+        def put(self, path, value):
+            with self.lock:
+                self.puts.append((path, value))
+
+        def delete(self, path):
+            with self.lock:
+                self.deleted.append(path)
+
+    big = io.BytesIO()
+    Image.new("RGB", (1920, 1080), (90, 60, 30)).save(big, "JPEG")
+    off = []
+    monkeypatch.setattr(network, "camera_url", lambda p: "rtsp://" + p.host + ":554/video")
+    monkeypatch.setattr(network, "camera_off", lambda p: off.append(p.host))
+
+    def frames(url, stop, fps=8.0, **k):
+        while not stop():
+            yield big.getvalue()
+            time.sleep(0.05)
+    monkeypatch.setattr(network, "video_frames", frames)
+    cs = network.NetPrinter("CS+/1", "sdcp", "192.168.10.40", 3030)
+    xl = network.NetPrinter("XL/2", "sdcp", "192.168.10.28", 3030, link="v2")
+    db = FakeDb()
+    relay = remote_camera.CameraRelay(lambda: db, lambda: [cs, xl], poll_s=0.05, alive_s=0.6, fps=20)
+    k_cs, k_xl = remote_status.safe_key(cs.id), remote_status.safe_key(xl.id)
+    db.data["agents/AG/camera"] = {k_cs: {"by": "U", "at": 1}, k_xl: {"by": "U", "at": 1}}
+    relay.start()
+    try:
+        end = time.time() + 5
+        while time.time() < end and relay.sent < 3:
+            db.data["agents/AG/camera"][k_cs]["at"] += 1        # the phone renews while the screen is open
+            time.sleep(0.1)
+        assert relay.sent >= 3
+        sent = [v for pth, v in db.puts if pth == f"agents/AG/camera_frames/{k_cs}"]
+        img = Image.open(io.BytesIO(base64.b64decode(sent[-1]["jpg"])))
+        assert img.width == remote_camera.WIDTH and sent[-1]["at"] == remote.SERVER_TIME     # small for the phone
+        assert not any(k_xl in pth for pth, _ in db.puts)       # never the XL
+        # the phone closes the screen (its request stops being renewed): video off, the picture removed
+        end = time.time() + 5
+        while time.time() < end and not off:
+            time.sleep(0.05)
+        assert off == ["192.168.10.40"] and f"agents/AG/camera_frames/{k_cs}" in db.deleted
+    finally:
+        relay.stop()
+    # the card tells the phone which printers have a camera
+    card = fleet.Card(key=cs.id, name="CS+/1", kind=fleet.IDLE_K, camera=True)
+    assert remote_status.card_row(card)["camera"] is True
+    assert "camera" not in remote_status.card_row(fleet.Card(key="x", name="XL/2", kind=fleet.IDLE_K))
+    rules = json.load(open(os.path.join(os.path.dirname(__file__), "..", "remote_web", "database.rules.json")))
+    cam_rule = rules["rules"]["agents"]["$agent"]["camera"]["$printer"]
+    assert "owner" in cam_rule[".write"] and "now" in cam_rule[".validate"]
+    page = open(os.path.join(os.path.dirname(__file__), "..", "remote_web", "index.html"), encoding="utf-8").read()
+    for want in ("function openCam", "camera_frames/${cam.key}", "camera/${cam.key}", "p.camera && p._agent", "stopCam()"):
+        assert want in page, want

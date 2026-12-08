@@ -90,6 +90,18 @@ a { color: var(--accent); }
 .bar > div { height: 100%; background: var(--accent); }
 .tm { display: flex; justify-content: space-between; font-size: 12px; }
 
+/* a printer's camera (the CS+ / LS+): live pictures from the lab computer */
+.cambtn { font: inherit; font-size: 13px; border: 1px solid var(--line); background: var(--chip); color: var(--text);
+  border-radius: 9px; padding: 4px 10px; margin-top: 6px; cursor: pointer; }
+.camview { margin: 14px 0 8px; border-radius: 14px; overflow: hidden; background: #0f1114; aspect-ratio: 4 / 3; display: flex;
+  align-items: center; justify-content: center; color: #c9cdd4; text-align: center; font-size: 14px; position: relative; padding: 0; }
+.camview img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.camview #cam_msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; }
+.livetag { position: absolute; top: 10px; inset-inline-end: 10px; background: #ff3b3b; color: #fff; font-size: 12px; font-weight: 700;
+  padding: 2px 9px; border-radius: 10px; }
+#camera { max-width: 760px; margin: 0 auto; }
+#camera .grid { grid-template-columns: 1fr; }
+
 /* notification settings */
 .sheet h2 { font-size: 14px; color: var(--faint); margin: 16px 2px 8px; font-weight: 600; }
 .opt { display: flex; align-items: center; gap: 12px; background: var(--card); border: 1px solid var(--line);
@@ -142,6 +154,14 @@ a { color: var(--accent); }
   <div id="app" class="hidden">
     <div id="agents"></div>
     <div id="empty" class="card faint hidden" data-t="no_agents"></div>
+  </div>
+
+  <div id="camera" class="hidden">
+    <div class="camview"><img id="cam_img" alt="" class="hidden"><span id="cam_live" class="livetag hidden" data-t="cam_live"></span><div id="cam_msg"></div></div>
+    <div id="cam_info" class="faint" style="text-align:center"></div>
+    <div style="text-align:center"><button id="cam_again" class="btn primary hidden" type="button" data-t="cam_again" style="margin-top:10px"></button></div>
+    <div id="cam_card" class="grid" style="margin-top:14px"></div>
+    <div class="note" data-t="cam_note"></div>
   </div>
 
   <div id="settings" class="sheet hidden">
@@ -256,6 +276,18 @@ const T = {
   hours: ["{}:{} ש'", "{}:{} h"], minutes: ["{} דק'", "{} min"],
   now: ["עכשיו", "just now"], ago_s: ["לפני {} שנ'", "{} s ago"], ago_m: ["לפני {} דק'", "{} min ago"],
   settings: ["הגדרות התראות", "Notification settings"],
+  c_camera: ["📷 מצלמה", "📷 Camera"],
+  cam_title: ["{} · מצלמה", "{} · Camera"],
+  cam_wait: ["מבקש מהמחשב במעבדה להפעיל את המצלמה…", "Asking the lab computer to turn the camera on…"],
+  cam_live: ["● חי", "● Live"],
+  cam_info: ["תמונה אחרונה {} · נעצר לבד בעוד {}", "Last picture {} · stops by itself in {}"],
+  cam_slow: ["⚠ לא הגיעה תמונה חדשה מאז {}. המחשב במעבדה מחובר?", "⚠ No new picture since {}. Is the lab computer online?"],
+  cam_none: ["לא הגיעה תמונה. צריך במחשב במעבדה את הגרסה האחרונה של UniSlicer, פתוחה ומחוברת.", "No picture arrived. The lab computer needs the latest UniSlicer, open and linked."],
+  cam_failed: ["המצלמה לא נפתחה: {}", "The camera did not open: {}"],
+  cam_busy: ["המצלמה כבר פתוחה אצל צופים אחרים (UniSlicer במחשב או האפליקציה של Phrozen). לסגור שם ולנסות שוב.", "The camera is open for other viewers (UniSlicer on the computer or the Phrozen app). Close it there and try again."],
+  cam_stopped: ["המצלמה נעצרה אחרי 5 דקות.", "The camera stopped after 5 minutes."],
+  cam_again: ["להמשיך לצפות", "Keep watching"],
+  cam_note: ["הווידאו עובר מ-UniSlicer במחשב שבמעבדה לטלפון רק בזמן שהמסך הזה פתוח. לא נשמר כלום בענן.", "The video goes from UniSlicer on the lab computer to the phone only while this screen is open. Nothing is kept in the cloud."],
   notify_when: ["התראה כש...", "Notify me when..."],
   o_done: ["מדפסת סיימה הדפסה", "A printer finished"], o_done_s: ["כל המדפסות", "All printers"],
   o_attention: ["מדפסת נעצרה / צריכה מישהו", "A printer stopped / needs someone"], o_attention_s: ["השהיה, שגיאה, חסר שרף, מכסה פתוח", "Paused, error, out of resin, lid open"],
@@ -385,19 +417,22 @@ $("signout").onclick = () => { A.signOut(auth); show("none"); };
 $("bell").onclick = () => show("settings");
 $("menu").onclick = () => show("settings");
 $("back").onclick = () => show("printers");
-window.addEventListener("popstate", () => { if (view === "settings") show("printers", true); });
+window.addEventListener("popstate", () => { if (view === "settings" || view === "camera") show("printers", true); });
 
 function show(v, fromHistory) {
-  if (v === "settings" && view !== "settings" && !fromHistory) history.pushState({ s: 1 }, "");
-  if (v === "printers" && view === "settings" && !fromHistory) { try { history.back(); } catch (e) {} }
+  const sub = x => x === "settings" || x === "camera";     // screens the phone's back button closes
+  if (sub(v) && !sub(view) && !fromHistory) history.pushState({ s: 1 }, "");
+  if (v === "printers" && sub(view) && !fromHistory) { try { history.back(); } catch (e) {} }
+  if (view === "camera" && v !== "camera") stopCam();
   view = v === "none" ? view : v;
-  const s = v === "settings";
+  const s = sub(v);
   $("app").classList.toggle("hidden", v !== "printers");
   pushCard();
-  $("settings").classList.toggle("hidden", !s);
+  $("settings").classList.toggle("hidden", v !== "settings");
+  $("camera").classList.toggle("hidden", v !== "camera");
   $("back").classList.toggle("hidden", !s);
   $("logo").classList.toggle("hidden", s);
-  $("htitle").textContent = s ? t("settings") : "UniSlicer Go";
+  $("htitle").textContent = v === "settings" ? t("settings") : v === "camera" && cam ? t("cam_title", cam.name) : "UniSlicer Go";
   window.scrollTo(0, 0);
   renderAll(); renderSettings();
 }
@@ -520,7 +555,8 @@ function printerCard(p) {
       el("div", { class: "st " + k }, state),
       sub.length ? el("div", { class: "f", dir: "auto" }, sub.join(" · ")) : null,
       k === "printing" && pct != null ? el("div", { class: "bar" }, el("div", { style: `width:${pct}%` })) : null,
-      ends ? el("div", { class: "tm" }, el("span", {}, t("left", dur(Math.max(0, left)))), el("span", {}, t("ends", clock(ends)))) : null));
+      ends ? el("div", { class: "tm" }, el("span", {}, t("left", dur(Math.max(0, left)))), el("span", {}, t("ends", clock(ends)))) : null,
+      p.camera && p._agent && view !== "camera" ? el("button", { class: "cambtn", type: "button", onclick: () => openCam(p) }, t("c_camera")) : null));
 }
 
 // one page of every printer: each linked computer reports what it sees, a printer two computers see shows once
@@ -529,8 +565,8 @@ function mergedPrinters(ids, freshOf) {
   const best = {};
   for (const id of ids) {
     const a = agents[id] || {}, seen = (a.info && a.info.seen) || 0;
-    for (const p of Object.values(a.printers || {})) {
-      const k = printerKey(p);
+    for (const [key, p0] of Object.entries(a.printers || {})) {
+      const p = { ...p0, _agent: id, _key: key }, k = printerKey(p);
       // a computer still updating wins, then one that can reach the printer, then the newest report
       const rank = [freshOf(id) ? 1 : 0, p.kind && p.kind !== "off" ? 1 : 0, seen];
       const o = best[k];
@@ -542,6 +578,10 @@ function mergedPrinters(ids, freshOf) {
 }
 
 function renderAll() {
+  if (view === "camera" && cam) {
+    const a = agents[cam.agent] || {}, p = (a.printers || {})[cam.key];
+    $("cam_card").replaceChildren(...(p ? [printerCard({ ...p, _agent: cam.agent, _key: cam.key })] : []));
+  }
   const box = $("agents"); if (!box) return;
   box.replaceChildren();
   const ids = Object.keys(agents);
@@ -580,6 +620,72 @@ function renderAll() {
                 : el("div", { class: "card faint" }, loaded ? t("no_printers") : t("waiting"))));
 }
 setInterval(renderAll, 15000);
+
+// ---------------------------------------------------------------- a printer's camera (the CS+ / LS+)
+// The phone asks (agents/<computer>/camera/<printer>, renewed every 15 s while this screen is open); UniSlicer in
+// the lab turns the printer's video on and puts the newest small picture in camera_frames/<printer>, replacing
+// the last one. Closing the screen, or 5 minutes, stops it: UniSlicer turns the video off and removes the picture.
+const CAM_MAX = 5 * 60 * 1000;
+let cam = null;
+function camMsg(text) { $("cam_msg").textContent = text || ""; $("cam_msg").classList.toggle("hidden", !text); }
+async function camAsk() {
+  if (!cam) return;
+  await D.set(D.ref(db, `agents/${cam.agent}/camera/${cam.key}`), { by: user.uid, at: D.serverTimestamp() });
+}
+function openCam(p) {
+  cam = { agent: p._agent, key: p._key, name: p.name || "" };
+  show("camera");
+  startCam();
+}
+function startCam() {
+  if (!cam) return;
+  Object.assign(cam, { started: Date.now(), last: 0, stopped: false });
+  $("cam_img").classList.add("hidden"); $("cam_live").classList.add("hidden"); $("cam_again").classList.add("hidden");
+  camMsg(t("cam_wait"));
+  camAsk().catch(e => camMsg(t("cam_failed", e.message || e)));
+  cam.renew = setInterval(() => camAsk().catch(() => {}), 15000);
+  cam.tick = setInterval(camTick, 1000);
+  cam.unsub = D.onValue(D.ref(db, `agents/${cam.agent}/camera_frames/${cam.key}`), s => {
+    const v = s.val();
+    if (!cam || !v) return;
+    if (v.error) { camMsg(/busy/i.test(v.error) ? t("cam_busy") : t("cam_failed", v.error)); return; }
+    if (!v.jpg) return;
+    $("cam_img").src = "data:image/jpeg;base64," + v.jpg;
+    $("cam_img").classList.remove("hidden"); $("cam_live").classList.remove("hidden");
+    camMsg("");
+    cam.last = Date.now();
+    camTick();
+  }, () => camMsg(t("denied")));
+  renderAll();
+}
+function camTick() {
+  if (!cam || cam.stopped) return;
+  const now = Date.now(), left = cam.started + CAM_MAX - now;
+  if (left <= 0) {                                            // 5 minutes: stop, "keep watching" starts again
+    endCam();
+    camMsg(t("cam_stopped")); $("cam_img").classList.add("hidden"); $("cam_live").classList.add("hidden");
+    $("cam_info").textContent = ""; $("cam_again").classList.remove("hidden");
+    return;
+  }
+  const mmss = `${Math.floor(left / 60000)}:${String(Math.floor(left / 1000) % 60).padStart(2, "0")}`;
+  if (cam.last) {
+    const stale = now - cam.last > 15000;
+    $("cam_live").classList.toggle("hidden", stale);
+    $("cam_info").textContent = stale ? t("cam_slow", ago(cam.last)) : t("cam_info", new Date(cam.last).toLocaleTimeString("he-IL"), mmss);
+  } else {
+    $("cam_info").textContent = "";
+    if (now - cam.started > 30000 && $("cam_msg").textContent === t("cam_wait")) camMsg(t("cam_none"));
+  }
+}
+function endCam() {
+  if (!cam) return;
+  cam.stopped = true;
+  clearInterval(cam.renew); clearInterval(cam.tick);
+  if (cam.unsub) cam.unsub();
+  D.remove(D.ref(db, `agents/${cam.agent}/camera/${cam.key}`)).catch(() => {});
+}
+function stopCam() { endCam(); cam = null; $("cam_img").removeAttribute("src"); }
+$("cam_again").onclick = () => startCam();
 
 // ---------------------------------------------------------------- notification settings
 const OPTS = ["done", "attention", "soon", "offline", "started"];
@@ -623,7 +729,7 @@ function pushState() {
   box.append(el("button", { class: "btn primary", type: "button", onclick: enablePush }, t("push_on")));
 }
 function pushCard() {
-  $("push_card").classList.toggle("hidden", !user || view === "settings" || !pushSupported() || (Notification.permission === "granted" && !!store("go_token")));
+  $("push_card").classList.toggle("hidden", !user || view !== "printers" || !pushSupported() || (Notification.permission === "granted" && !!store("go_token")));
 }
 async function enablePush() {
   const msg = $("push_msg"); msg.textContent = ""; msg.className = "msg";
