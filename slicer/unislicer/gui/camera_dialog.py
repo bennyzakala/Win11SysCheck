@@ -17,10 +17,31 @@ from .i18n import tr
 
 
 class _Feed(QObject):
+    url = Signal(str)
     frame = Signal(bytes)
     failed = Signal(str)
     rtsp = Signal(str)
     ended = Signal()
+
+
+def _run(p, feed: _Feed, stop: threading.Event):
+    try:
+        url = network.camera_url(p)
+        feed.url.emit(url)
+        if not url.lower().startswith("http://"):
+            feed.rtsp.emit(url)
+            return
+        for jpg in network.mjpeg_frames(url, stop.is_set):
+            feed.frame.emit(jpg)
+        if not stop.is_set():                # 5 minutes are up: video off, the window says so
+            network.camera_off(p)
+            feed.ended.emit()
+    except Exception as exc:                  # shown in the window: never a crash
+        if not stop.is_set():
+            try:
+                feed.failed.emit(str(exc))
+            except RuntimeError:              # the window is already gone
+                pass
 
 
 class CameraDialog(QDialog):
@@ -57,27 +78,14 @@ class CameraDialog(QDialog):
         row.addStretch(1)
         row.addWidget(close)
         v.addLayout(row)
-        self.feed = _Feed()
+        self.feed = _Feed(self)              # owned by the window: never freed from the camera thread
         self.feed.frame.connect(self._show)
         self.feed.failed.connect(self._failed)
         self.feed.rtsp.connect(self._rtsp)
         self.feed.ended.connect(lambda: self.status.setText(tr("cam_ended")))
-        threading.Thread(target=self._run, daemon=True).start()
-
-    def _run(self):
-        try:
-            self.url = network.camera_url(self.p)
-            if not self.url.lower().startswith("http://"):
-                self.feed.rtsp.emit(self.url)
-                return
-            for jpg in network.mjpeg_frames(self.url, self._stop.is_set):
-                self.feed.frame.emit(jpg)
-            if not self._stop.is_set():          # 5 minutes are up: video off, the window says so
-                network.camera_off(self.p)
-                self.feed.ended.emit()
-        except Exception as exc:              # shown in the window: never a crash
-            if not self._stop.is_set():
-                self.feed.failed.emit(str(exc))
+        self.feed.url.connect(lambda u: setattr(self, "url", u))
+        # the thread holds no reference to the window (a Qt window must never be freed outside the main thread)
+        threading.Thread(target=_run, args=(self.p, self.feed, self._stop), daemon=True).start()
 
     def _show(self, jpg: bytes):
         pm = QPixmap()

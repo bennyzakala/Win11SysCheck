@@ -15109,8 +15109,64 @@ def _fake_cs_plus_camera(monkeypatch, video_url=None, ack=0):
     return p, commands, pics, cam
 
 
-def test_cs_plus_camera_shows_live_pictures_on_this_computer_and_turns_off_when_closed(monkeypatch):
+def _camera_window_check(mode: str) -> None:
+    """The camera window, run in its own process (a real QApplication; the test run itself holds a
+    QGuiApplication, where a window cannot be made)."""
     import time
+    from PySide6.QtWidgets import QApplication
+    from unislicer.gui import fleet_dialog
+    from unislicer.gui.camera_dialog import CameraDialog
+    from unislicer.gui.i18n import tr
+    from unislicer import fleet
+    app = QApplication.instance() or QApplication([])
+    mp = pytest.MonkeyPatch()
+
+    def wait(cond, s=10):
+        end = time.time() + s
+        while time.time() < end and not cond():
+            app.processEvents()
+            time.sleep(0.02)
+
+    if mode == "live":
+        p, commands, pics, cam = _fake_cs_plus_camera(mp)
+        dlg = CameraDialog(None, p)
+        dlg.show()
+        wait(dlg.save_btn.isEnabled)
+        assert dlg.save_btn.isEnabled() and dlg.view.pixmap() is not None and not dlg.view.pixmap().isNull()
+        assert dlg._last in pics
+        dlg.close()
+        wait(lambda: any(c["Data"] == {"Enable": 0} for c in commands), 5)
+        assert commands[0]["Data"] == {"Enable": 1} and any(c["Data"] == {"Enable": 0} for c in commands)
+        card = fleet.network_card(p, {"state": "idle"}, "", fleet.Tracker(), now=1.0)
+        w = fleet_dialog.CardWidget(card)
+        assert any("📷" in b.text() for b in w.findChildren(fleet_dialog.QPushButton))
+    elif mode == "busy":
+        p, commands, pics, cam = _fake_cs_plus_camera(mp, ack=1)
+        dlg = CameraDialog(None, p)
+        wait(lambda: dlg.view.text() != tr("cam_starting"))
+        assert dlg.view.text() == tr("cam_busy")
+        dlg.close()
+    else:
+        p, commands, pics, cam = _fake_cs_plus_camera(mp, video_url="rtsp://127.0.0.1:554/video")
+        dlg = CameraDialog(None, p)
+        wait(lambda: dlg.player_btn.isVisibleTo(dlg))
+        assert dlg.player_btn.isVisibleTo(dlg) and dlg.view.text() == tr("cam_rtsp")
+        dlg.close()
+    cam.shutdown()
+    mp.undo()
+
+
+def _run_camera_window(mode: str, tmp_path) -> None:
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
+            f"import test_slicer; test_slicer._camera_window_check({mode!r}); print('ok')")
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=120, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def test_cs_plus_camera_shows_live_pictures_on_this_computer_and_turns_off_when_closed(monkeypatch, tmp_path):
     from unislicer import fleet, network
     p, commands, pics, cam = _fake_cs_plus_camera(monkeypatch)
     url = network.camera_url(p)
@@ -15121,68 +15177,27 @@ def test_cs_plus_camera_shows_live_pictures_on_this_computer_and_turns_off_when_
     assert got[:2] == pics
     network.camera_off(p)
     assert commands[-1]["Cmd"] == 386 and commands[-1]["Data"] == {"Enable": 0}
-    # the card: a camera button for the CS+, never for the XL (SDCP V1/V2: no new link of any kind)
-    card = fleet.network_card(p, {"state": "idle"}, "", fleet.Tracker(), now=1.0)
-    assert card.camera
+    # the card: a camera button for the CS+ / LS+, never for the XL (SDCP V1/V2: no new link of any kind)
+    assert fleet.network_card(p, {"state": "idle"}, "", fleet.Tracker(), now=1.0).camera
     xl = network.NetPrinter("XL/2", "sdcp", "192.168.10.28", 3030, link="v2")
     assert not network.has_camera_link(xl)
     assert not fleet.network_card(xl, {"state": "idle", "sdcp_links": 0}, "", fleet.Tracker(), now=1.0).camera
     with pytest.raises(network.NetworkError):
         network.camera_url(xl)
     assert not fleet.network_card(p, None, "timed out", fleet.Tracker(), now=1.0).camera
-
-    # the window: live pictures, then video off when it closes
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication
-    app = QApplication.instance() or QApplication([])
-    from unislicer.gui.camera_dialog import CameraDialog
-    from unislicer.gui import fleet_dialog
-    commands.clear()
-    dlg = CameraDialog(None, p)
-    dlg.show()
-    end = time.time() + 10
-    while time.time() < end and not dlg.save_btn.isEnabled():
-        app.processEvents()
-        time.sleep(0.02)
-    assert dlg.save_btn.isEnabled() and dlg.view.pixmap() is not None and not dlg.view.pixmap().isNull()
-    assert dlg._last in pics
-    dlg.close()
-    end = time.time() + 5
-    while time.time() < end and not any(c["Data"] == {"Enable": 0} for c in commands):
-        time.sleep(0.05)
-    assert commands[0]["Data"] == {"Enable": 1} and any(c["Data"] == {"Enable": 0} for c in commands)
-    w = fleet_dialog.CardWidget(card)
-    assert any("📷" in b.text() for b in w.findChildren(fleet_dialog.QPushButton))
     cam.shutdown()
+    _run_camera_window("live", tmp_path)       # live pictures in the window, video off when it closes
 
 
-def test_cs_plus_camera_says_plainly_when_busy_or_rtsp(monkeypatch):
-    import time
+def test_cs_plus_camera_says_plainly_when_busy_or_rtsp(monkeypatch, tmp_path):
     from unislicer import network
     p, commands, pics, cam = _fake_cs_plus_camera(monkeypatch, ack=1)
     with pytest.raises(network.NetworkError, match="busy"):
         network.camera_url(p)
-    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-    from PySide6.QtWidgets import QApplication
-    app = QApplication.instance() or QApplication([])
-    from unislicer.gui.camera_dialog import CameraDialog
-    from unislicer.gui.i18n import tr
-    dlg = CameraDialog(None, p)
-    end = time.time() + 10
-    while time.time() < end and dlg.view.text() == tr("cam_starting"):
-        app.processEvents()
-        time.sleep(0.02)
-    assert dlg.view.text() == tr("cam_busy")
-    dlg.close()
     cam.shutdown()
     monkeypatch.undo()
     p, commands, pics, cam = _fake_cs_plus_camera(monkeypatch, video_url="rtsp://127.0.0.1:554/video")
     assert network.camera_url(p) == "rtsp://127.0.0.1:554/video"
-    dlg = CameraDialog(None, p)
-    end = time.time() + 10
-    while time.time() < end and not dlg.player_btn.isVisibleTo(dlg):
-        app.processEvents()
-        time.sleep(0.02)
-    assert dlg.player_btn.isVisibleTo(dlg) and dlg.view.text() == tr("cam_rtsp")
-    dlg.close()
     cam.shutdown()
+    _run_camera_window("busy", tmp_path)
+    _run_camera_window("rtsp", tmp_path)
