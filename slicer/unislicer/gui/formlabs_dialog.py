@@ -115,6 +115,13 @@ class FormlabsDialog(QDialog):
         form.addRow(tr("fl_type"), self.ptype)
         form.addRow(tr("fl_material"), self.material)
         form.addRow(tr("fl_layer"), self.setting)
+        # the resin bottle's batch for the print log (optional, remembered per resin until it changes)
+        self.lot = QLineEdit()
+        self.lot.setPlaceholderText(tr("hist_lot_ph"))
+        form.addRow(tr("hist_lot"), self.lot)
+        self.material.currentIndexChanged.connect(
+            lambda _i: self.lot.setText(str(self.store.value("lot/fl/" + self.material.currentText(), "") or "")))
+        self.on_sent = None            # called (printer, info) after a plate reached a printer: the print log
         # how
         self.supports = QComboBox()
         self.supports.addItem(tr("fl_sup_auto"), "auto")
@@ -392,6 +399,15 @@ class FormlabsDialog(QDialog):
                                                             plate / 100.0 if plate else 0.0, self.ptype.currentText()))
                 return
             bad = formlabs.validation_problems(result.get("validation"))
+            if printer:
+                self.store.setValue("lot/fl/" + self.material.currentText(), self.lot.text().strip())
+                if self.on_sent is not None:
+                    try:
+                        self.on_sent(printer, {"material": self.material.currentText(), "lot": self.lot.text().strip(),
+                                               "setting": self.setting.currentText(),
+                                               "time_s": result.get("print_time_s"), "job": job_name})
+                    except Exception:
+                        pass                       # the log never stops a send
             lines = [tr("fl_sent").format(printer) if printer else tr("fl_saved").format(save_form)]
             if gap_full:
                 lines.append(tr("fl_gap_full").format(MIN_SEND_GAP))

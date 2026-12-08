@@ -229,6 +229,7 @@ class MainWindow(QMainWindow):
         self.assistant = Assistant()
         self._orient_gain: dict = {}          # uid -> (orientation key, gain)
         self._model_source: dict = {}         # uid -> "extension|exporting program" (for learned repairs)
+        self._model_path: dict = {}           # uid -> the file it came from (print log: the order file's doctor)
         self._repair_offers: dict = {}        # uid -> repair the user ran on models like this one
         self._orient_task: Task | None = None
         self._dismissed_session: set = set()
@@ -494,6 +495,7 @@ class MainWindow(QMainWindow):
         add(f, tr("net_title") + "…", self.network_printers, "", "wifi")
         add(f, tr("queue_title") + "…", self.queue_dialog, "", "layers")
         add(f, tr("fleet_title") + "…", self.fleet_dialog, "", "wifi")
+        add(f, tr("hist_menu") + "…", self.history_dialog, "Ctrl+H", "clock")
         f.addSeparator()
         add(f, tr("menu_exit"), self.close, "Alt+F4", "x")
 
@@ -647,6 +649,7 @@ class MainWindow(QMainWindow):
         mm.addSeparator()
         mm.addAction(theme.icon("download"), tr("export_stl"), self.export_stl)
         mm.addAction(theme.icon("coin"), tr("estimate_title") + "…", self.estimate_dialog)
+        mm.addAction(theme.icon("clock"), tr("hist_menu") + "…", self.history_dialog)
         mm.addAction(theme.icon("download"), tr("report_save") + "…", lambda: self.save_job_report())
         self.report_auto_act = mm.addAction(tr("report_auto"))
         self.report_auto_act.setCheckable(True)
@@ -1858,6 +1861,7 @@ class MainWindow(QMainWindow):
                 for _ in range(max(1, int(part.get("qty", 1)))):
                     o = self.add_mesh(m, rearrange=False)
                     self._model_source[o.uid] = source
+                    self._model_path[o.uid] = path
                     group.append(o)
             self._import_project_filaments(meshes)
             self._breathe()
@@ -1966,6 +1970,7 @@ class MainWindow(QMainWindow):
                 hit = m.__dict__.get("_repair_fp")
                 added = self.add_mesh(m, rearrange=False)
                 self._model_source[added.uid] = source
+                self._model_path[added.uid] = path
                 if hit is not None:
                     # what was wrong with the file itself: the automatic hole closing right after loading
                     # changes the mesh, and a repair run after it was learned as "clean" - never matched
@@ -8589,7 +8594,12 @@ class MainWindow(QMainWindow):
         mat = profiles.load("materials").get(self.settings.material_id or "", {})
         if mat.get("vendor") == "Formlabs":
             resin = mat.get("values", {}).get("material_name") or mat.get("name", "")
-        FormlabsDialog(self.store, meshes, name, self._formlabs, self, material=resin).exec()
+        dlg = FormlabsDialog(self.store, meshes, name, self._formlabs, self, material=resin)
+        sent = [o for o in (self.selected_objects() or self.objects) if o.role != "cutter"]
+        dlg.on_sent = lambda printer, info: self._log_plate(
+            "formlabs", printer, "", sent, material=info.get("material"), lot=info.get("lot"),
+            setting=info.get("setting"), est_s=info.get("time_s"))
+        dlg.exec()
 
     def export_stl(self, selection_only: bool = False):
         if not self.objects:
@@ -8863,7 +8873,11 @@ class MainWindow(QMainWindow):
                 made.update(pieces(p if isinstance(p, str) and p else path))
                 return p
 
+            sent = [o for o in self.objects if o.role != "cutter"]
+
             def done(p):
+                self._log_plate("file", "", "", sent, lot=self._lot(), job=job, cfg=cfg,
+                                file=os.path.basename(p if isinstance(p, str) and p else path))
                 self._report_with_export(p if isinstance(p, str) and p else path, made)
                 self.status.setText(tr("export_done").format(p))
                 self._reveal(p if isinstance(p, str) and p else path)
@@ -9017,6 +9031,51 @@ class MainWindow(QMainWindow):
         from .network_dialog import NetworkDialog
         NetworkDialog(self.settings.printer_id, self).exec()
 
+    # ================================================================ print log (history by case code)
+    def _lot(self) -> str:
+        """The resin bottle's batch last typed for the current resin (kept until the bottle changes)."""
+        return str(self.store.value("lot/" + (self.settings.material_id or ""), "") or "")
+
+    def _remember_lot(self, lot: str) -> None:
+        if self.settings.material_id:
+            self.store.setValue("lot/" + self.settings.material_id, lot)
+
+    def _log_plate(self, via: str, printer: str, ip: str, objs, lot: str = "", job=None, cfg=None, material=None,
+                   setting=None, est_s=None, file: str = "") -> None:
+        """One row per case of a plate that reached a printer (or a print file), in the print log. Never stops
+        or slows a send: any error here is swallowed."""
+        try:
+            from .. import __version__, history
+            from .history_dialog import folder_of
+            pcfg = cfg or self.settings.config()
+            prof = profiles.load("printers").get(self.settings.printer_id, {})
+            mat = profiles.load("materials").get(self.settings.material_id or "", {})
+            parts = []
+            for o in objs:
+                try:
+                    kind = o.effective_settings(pcfg).get("sla_model_type", pcfg.get("sla_model_type", "")) \
+                        if pcfg.get("technology") == "sla" else ""
+                except Exception:
+                    kind = ""
+                parts.append((o.name or "", "" if kind in ("auto", "plate") else kind,
+                              history.doctor_of(self._model_path.get(o.uid, ""))))
+            info = {"via": via, "printer": printer or prof.get("name", ""), "ip": ip, "profile": prof.get("name", ""),
+                    "material": material or mat.get("name", ""), "lot": lot, "version": __version__, "file": file}
+            if pcfg.get("technology") == "sla" and via != "formlabs":
+                info.update(layer_mm=pcfg.get("sla_layer_height"), exposure_s=pcfg.get("exposure_time"))
+            if setting:
+                info["mode"] = setting
+            t = est_s if est_s else getattr(job, "time_s", None)
+            if t:
+                info["est_min"] = round(float(t) / 60.0, 1)
+            history.record_plate(folder_of(self.store), parts, info)
+        except Exception:
+            pass
+
+    def history_dialog(self):
+        from .history_dialog import HistoryDialog
+        HistoryDialog(self.store, self).exec()
+
     def send_to_printer(self):
         """Export the sliced plate to a temporary file and send it to a printer on the network (Wi-Fi/LAN)."""
         import tempfile
@@ -9048,7 +9107,8 @@ class MainWindow(QMainWindow):
                 from .. import asiga_build
                 no_cure = asiga_build.material_without_cure(res[2])
             dlg = SendDialog(items, self.settings.printer_id, base + ext, True, self, no_cure_material=no_cure,
-                             has_cure_unit=any(p.kind == "asiga_cure" for p in network.load_printers()))
+                             has_cure_unit=any(p.kind == "asiga_cure" for p in network.load_printers()),
+                             lot=None if res[0] == "fdm" else self._lot())
             r = dlg.exec()
             if r == 2:                                   # "Manage printers…"
                 NetworkDialog(self.settings.printer_id, self).exec()
@@ -9057,6 +9117,9 @@ class MainWindow(QMainWindow):
                 return
             break
         target, start = dlg.selected(), dlg.start.isChecked()
+        lot = dlg.lot.text().strip()
+        self._remember_lot(lot)
+        sent = [o for o in self.objects if o.role != "cutter"]
         name = dlg.name.text().strip() or base + ext
         if not name.lower().endswith(ext):
             name += ext
@@ -9096,6 +9159,8 @@ class MainWindow(QMainWindow):
                 if no_cure and any(not err for _u, err in cured):    # the Flash got it, with no cure program
                     msg += "\n\n" + tr("net_no_cure_after").format(no_cure)
                 self.status.setText(msg)
+                self._log_plate("network", target.name, target.host, sent, lot=lot, job=result[1] if result[0] != "fdm" else None,
+                                cfg=None if result[0] == "fdm" else result[2], file=text)
                 QMessageBox.information(self, tr("net_send"), msg)
                 self._ask_print_feedback()
             else:

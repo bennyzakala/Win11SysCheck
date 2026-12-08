@@ -15311,3 +15311,144 @@ def test_go_camera_relay_sends_small_pictures_only_while_the_phone_watches(monke
     page = open(os.path.join(os.path.dirname(__file__), "..", "remote_web", "index.html"), encoding="utf-8").read()
     for want in ("function openCam", "camera_frames/${cam.key}", "camera/${cam.key}", "p.camera && p._agent", "stopCam()"):
         assert want in page, want
+
+
+def test_print_log_keeps_one_row_per_case_from_every_computer_and_waits_while_the_server_is_off(tmp_path, monkeypatch):
+    """Proposal 1 (history by case code): every plate sent adds a row per SOD case - a model and its
+    antagonist share one row, a part with no code gets its own - with the doctor from the order file (never
+    the patient). Each computer writes only its own monthly file; with the shared folder unreachable the
+    rows wait on this computer and move by themselves; results and the real time fold in when read."""
+    import datetime as dt
+    import json
+    from unislicer import history
+    monkeypatch.setattr(history, "QUEUE", str(tmp_path / "queue.jsonl"))
+    shared = tmp_path / "server" / "history"
+    case = tmp_path / "case"
+    case.mkdir()
+    (case / "order.xml").write_text('<Order><PatientName>John Smith</PatientName><DentistName>Dr. Cohen</DentistName>'
+                                    '<RestorationType>Crown</RestorationType></Order>')
+    crown = str(case / "DAA-SOD260046614-044-P-25-27-3-00-R003_2.stl")
+    assert history.doctor_of(crown) == "Dr. Cohen"
+    assert history.case_of(crown) == "SOD260046614" and history.teeth_of(crown) == "25-27"
+    assert history.teeth_of("SOD260052354_11-23_2.stl") == "11-23" and history.case_of("die.stl") == ""
+
+    monkeypatch.setenv("COMPUTERNAME", "LAB1")
+    parts = [(crown, "cb", history.doctor_of(crown)), ("SMG-SOD260045198-N183-E-16-16-1-A35.stl", "model", ""),
+             ("SMG-SOD260045198-N183-E-16-16-1-A35_Antag.stl", "model", ""), ("die_7.stl", "die", "")]
+    when = dt.datetime(2026, 12, 8, 10, 7)
+    # the server is off: nothing is lost, the send is not stopped
+    blocked = tmp_path / "server"
+    blocked.write_text("not a folder")                      # the folder cannot be made
+    rows = history.record_plate(str(shared), parts, {"printer": "Asiga MAX 2", "material": "BJM Uni-P Crown",
+                                                     "lot": "L2411-07", "est_min": 102}, now=when)
+    assert len(rows) == 3 and len({r["plate"] for r in rows}) == 1 and all(r["plate_cases"] == 3 for r in rows)
+    assert (tmp_path / "queue.jsonl").exists()
+    waiting = history.read_all(str(shared))
+    assert len(waiting) == 3 and all(j.get("waiting") for j in waiting)
+    blocked.unlink()                                         # the server is back
+    monkeypatch.setenv("COMPUTERNAME", "LAB2")
+    other = history.record_plate(str(shared), [("SOD260052354_11-23_2.stl", "cb", "")], {"printer": "Form 4B"},
+                                 now=when + dt.timedelta(hours=1))
+    assert not (tmp_path / "queue.jsonl").exists()
+    files = sorted(os.listdir(shared))
+    assert files == ["LAB1_2026-12.jsonl", "LAB2_2026-12.jsonl"]   # each computer only its own file
+    jobs = history.read_all(str(shared))
+    assert [j["case"] for j in jobs[:1]] == ["SOD260052354"] and len(jobs) == 4 and not any(j.get("waiting") for j in jobs)
+    crown_row = next(j for j in jobs if j.get("case") == "SOD260046614")
+    assert crown_row["doctor"] == "Dr. Cohen" and crown_row["teeth"] == "25-27" and crown_row["lot"] == "L2411-07"
+    model = next(j for j in jobs if j.get("case") == "SOD260045198")
+    assert len(model["parts"]) == 2 and model["short"] == "45198-N183"
+    die = next(j for j in jobs if not j.get("case"))
+    assert die["file"] == "die_7.stl"
+    raw = "".join(open(shared / f, encoding="utf-8").read() for f in files)
+    assert "Smith" not in raw and "Patient" not in raw        # no patient, ever
+    # results and the real time
+    history.mark(str(shared), [die["id"]], "failed", "support snapped")
+    history.mark(str(shared), [die["id"]], "failed", "support snapped at the base")   # the later mark wins
+    history.finished(str(shared), rows[0]["plate"], 107)
+    jobs = {j["id"]: j for j in history.read_all(str(shared))}
+    assert jobs[die["id"]]["result"] == "failed" and jobs[die["id"]]["note"] == "support snapped at the base"
+    assert jobs[die["id"]]["real_min"] == 107 and jobs[other[0]["id"]].get("real_min") is None
+    # a half-written line (power cut) costs only that line
+    with open(shared / "LAB2_2026-12.jsonl", "a", encoding="utf-8") as fh:
+        fh.write('{"t": "job", "id": "brok')
+    assert len(history.read_all(str(shared))) == 4
+    out = tmp_path / "log.csv"
+    history.to_csv(history.read_all(str(shared)), str(out))
+    text = out.read_text(encoding="utf-8-sig")
+    assert text.splitlines()[0].startswith("case,short,doctor") and "Dr. Cohen" in text and "L2411-07" in text
+    # logging never raises, whatever it is given
+    assert history.record_plate(str(shared), None, None) == [] or True
+    assert json.loads((shared / "LAB1_2026-12.jsonl").read_text().splitlines()[0])["user"] is not None
+
+
+def _history_window_check() -> None:
+    """The print log in the real program (own process): a send logs its cases, the window finds them by
+    case code and doctor, marks a failure and the rest of the plate as good, and the send window asks for
+    the bottle's LOT."""
+    from PySide6.QtWidgets import QApplication, QInputDialog
+    from unislicer import history, network, primitives
+    from unislicer.gui.history_dialog import HistoryDialog, folder_of
+    from unislicer.gui.main_window import MainWindow
+    from unislicer.gui.network_dialog import SendDialog
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow()
+    home = os.path.expanduser("~")
+    case = os.path.join(home, "case")
+    os.makedirs(case)
+    with open(os.path.join(case, "order.xml"), "w") as fh:
+        fh.write("<Order><PatientName>Jane Roe</PatientName><ClinicName>Sharon Clinic</ClinicName></Order>")
+    a = w.add_mesh(primitives.box(8, 8, 6))
+    a.name = "DAA-SOD260046614-044-P-25-27-3-00-R003_2.stl"
+    w._model_path[a.uid] = os.path.join(case, a.name)
+    b = w.add_mesh(primitives.box(20, 10, 5))
+    b.name = "SMG-SOD260045198-N183-E-16-16-1-A35.stl"
+    shared = os.path.join(home, "server")
+    w.store.setValue("history_dir", shared)
+    w._log_plate("network", "Asiga MAX 2", "192.168.10.243", w.objects, lot="L2411-07")
+    jobs = history.read_all(folder_of(w.store))
+    assert len(jobs) == 2 and {j["case"] for j in jobs} == {"SOD260046614", "SOD260045198"}
+    crown = next(j for j in jobs if j["case"] == "SOD260046614")
+    assert crown["doctor"] == "Sharon Clinic" and crown["printer"] == "Asiga MAX 2" and crown["lot"] == "L2411-07"
+    assert crown["version"] and crown["computer"] and crown["via"] == "network"
+    dlg = HistoryDialog(w.store, w)
+    dlg.show()
+    app.processEvents()
+    assert dlg.table.rowCount() == 2
+    dlg.search.setText("Sharon")
+    assert dlg.table.rowCount() == 1 and dlg.shown[0]["case"] == "SOD260046614"
+    from PySide6.QtCore import QItemSelectionModel as M
+    dlg.table.selectionModel().select(dlg.table.model().index(0, 0), M.ClearAndSelect | M.Rows)
+    app.processEvents()
+    assert "Sharon Clinic" in dlg.detail.text() and "L2411-07" in dlg.detail.text()
+    orig = QInputDialog.getText
+    QInputDialog.getText = staticmethod(lambda *a, **k: ("support snapped", True))
+    try:
+        dlg._mark("failed")
+    finally:
+        QInputDialog.getText = orig
+    dlg.search.setText("")
+    dlg.table.selectionModel().select(dlg.table.model().index(0, 0), M.ClearAndSelect | M.Rows)
+    dlg._plate_ok()                                   # the rest of the plate: good
+    res = {j["case"]: (j.get("result"), j.get("note")) for j in history.read_all(shared)}
+    assert res == {"SOD260046614": ("failed", "support snapped"), "SOD260045198": ("ok", "")}
+    dlg.failed_only.setChecked(True)
+    assert dlg.table.rowCount() == 1
+    dlg.close()
+    # the send window: the bottle's batch, only for resin prints
+    p = network.NetPrinter("MAX 2", "asiga", "192.168.10.243", 42512)
+    s = SendDialog([p], "", "x.zip", False, w, lot="L2411-07")
+    assert s.lot.text() == "L2411-07" and s.lot.isVisibleTo(s)
+    s2 = SendDialog([p], "", "x.gcode", False, w)
+    assert not s2.lot.isVisibleTo(s2)
+    w.close()
+
+
+def test_print_log_window_logs_a_send_by_case_and_marks_results(tmp_path):
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
+            "import test_slicer; test_slicer._history_window_check(); print('ok')")
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=240, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]

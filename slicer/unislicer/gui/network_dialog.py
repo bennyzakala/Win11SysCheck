@@ -345,7 +345,7 @@ class SendDialog(QDialog):
     """Pick the network printer, the file name and whether to start printing."""
 
     def __init__(self, items: list, current_printer: str, file_name: str, can_start_default: bool = True, parent=None,
-                 no_cure_material: str = "", has_cure_unit: bool = False):
+                 no_cure_material: str = "", has_cure_unit: bool = False, lot: str | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("net_send"))
         self.no_cure_material, self.has_cure_unit = no_cure_material, has_cure_unit
@@ -367,6 +367,11 @@ class SendDialog(QDialog):
         form.addRow(tr("net_printer"), self.target)
         form.addRow(tr("net_file_name"), self.name)
         form.addRow("", self.start)
+        # the resin bottle's batch for the print log (optional; None = a print with no resin, no field)
+        self.lot = QLineEdit(lot or "")
+        self.lot.setPlaceholderText(tr("hist_lot_ph"))
+        if lot is not None:
+            form.addRow(tr("hist_lot"), self.lot)
         lay.addLayout(form)
         self.warn = QLabel("")
         self.warn.setWordWrap(True)
