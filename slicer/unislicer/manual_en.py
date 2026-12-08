@@ -209,6 +209,11 @@ row.</li>
 it has and what waits for it in the queue. Those needing attention and those finished (empty the plate) come first, then the
 printing and free ones. Refreshes every 10 seconds; a click opens the queue, the right button pauses, resumes or stops a
 print. Formlabs printers appear while PreForm Server runs, with their cartridge and the resin left in it.</li>
+<li>{t:hist_menu} (Ctrl+H) - the print log: every send is logged by itself, one row per case (SOD) on the plate -
+printer, resin, batch (LOT, an optional field in the send window), settings, date, who sent it from which computer, and
+the doctor when the order file names one (no patient names). Search by case code, doctor or LOT, mark good / failed with a
+note, export to CSV. Choose the log folder once on each computer - a shared folder on the lab's server, so every computer
+sees one log; while the server is off the rows wait on the computer and move by themselves.</li>
 <li>{t:fl_menu} - through PreForm Server: open PreForm → File → Start PreForm Server, click Connect, choose the
 printer and the resin (picked for you from the resin chosen in UniSlicer) and send.</li>
 <li>{t:remote_title} - all the printers (as in the "All printers" window) on your phone from anywhere, with a
