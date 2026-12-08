@@ -15017,3 +15017,14 @@ def test_asiga_material_with_no_cure_program_gets_a_blue_note_for_the_flash():
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120,
                        cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     assert "OK" in r.stdout, r.stdout + r.stderr
+
+
+def test_unislicer_go_shows_one_page_of_every_printer_once():
+    # two lab computers that see the same printer: one card, the computer still updating wins
+    page = open(os.path.join(os.path.dirname(__file__), "..", "remote_web", "index.html"), encoding="utf-8").read()
+    body = page[page.index("function renderAll()"):page.index("setInterval(renderAll")]
+    assert "mergedPrinters(ids, fresh)" in body and "for (const id of ids) {" not in body   # no group per computer
+    assert 'p.where' in page[page.index("const printerKey"):page.index("function mergedPrinters")]
+    for key in ("live_many", "live_one", "live_off_n", "live_closed_n"):
+        assert f"  {key}: [" in page and f't("{key}"' in body or f'"{key}"' in body, key
+    assert "repeat(4, minmax(0, 1fr))" in page and ".top { display: flex" in page   # computer browser

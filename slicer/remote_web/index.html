@@ -66,6 +66,10 @@ a { color: var(--accent); }
 .grid { display: grid; grid-template-columns: 1fr; gap: 10px; }
 @media (min-width: 600px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; } }
 @media (min-width: 1100px) { .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (min-width: 1500px) { .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } main { max-width: 1680px; } }
+/* computer browser: the status line and the counts share one row above the printers */
+@media (min-width: 900px) { .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 6px 0 8px; }
+  .top .chips { padding: 0; } .top .live { padding: 2px; } }
 .pc { display: flex; gap: 12px; background: var(--card); border: 1px solid var(--line); border-radius: 14px;
   padding: 10px; align-items: center; min-height: 82px; }
 .pc.done { border-color: var(--ok); }
@@ -237,6 +241,10 @@ const T = {
   live_on: ["מחשב המעבדה מחובר · עודכן {}", "Lab computer online · updated {}"],
   live_off: ["⚠ מחשב המעבדה לא מעדכן מאז {}", "⚠ No update from the lab computer since {}"],
   live_closed: ["UniSlicer סגור במחשב המעבדה מאז {}", "UniSlicer is closed on the lab computer since {}"],
+  live_many: ["{} מחשבים מחוברים · עודכן {}", "{} computers online · updated {}"],
+  live_one: ["{} מחובר · עודכן {}", "{} online · updated {}"],
+  live_off_n: ["⚠ {} לא מעדכן · עדכון אחרון {}", "⚠ {} is not updating · last update {}"],
+  live_closed_n: ["{}: UniSlicer סגור · עדכון אחרון {}", "{}: UniSlicer closed · last update {}"],
   waiting: ["מחכה לנתונים מהמחשב…", "Waiting for data from the computer…"],
   no_printers: ["אין עדיין מדפסות. פתח ב-UniSlicer את \"כל המדפסות\".", "No printers yet. Open \"All printers\" in UniSlicer."],
   c_printing: ["מדפיסות", "Printing"], c_done: ["סיימו", "Done"], c_attention: ["צריכה מישהו", "Needs someone"],
@@ -515,33 +523,61 @@ function printerCard(p) {
       ends ? el("div", { class: "tm" }, el("span", {}, t("left", dur(Math.max(0, left)))), el("span", {}, t("ends", clock(ends)))) : null));
 }
 
+// one page of every printer: each linked computer reports what it sees, a printer two computers see shows once
+const printerKey = p => /^\.\d/.test(p.where || "") ? "ip" + p.where : "n" + String(p.name || "").toLowerCase() + "|" + (p.vendor || "");
+function mergedPrinters(ids, freshOf) {
+  const best = {};
+  for (const id of ids) {
+    const a = agents[id] || {}, seen = (a.info && a.info.seen) || 0;
+    for (const p of Object.values(a.printers || {})) {
+      const k = printerKey(p);
+      // a computer still updating wins, then one that can reach the printer, then the newest report
+      const rank = [freshOf(id) ? 1 : 0, p.kind && p.kind !== "off" ? 1 : 0, seen];
+      const o = best[k];
+      const better = !o || (rank.map((v, i) => v - o.rank[i]).find(d => d !== 0) || 0) > 0;
+      if (better) best[k] = { p, rank };
+    }
+  }
+  return Object.values(best).map(x => x.p);
+}
+
 function renderAll() {
   const box = $("agents"); if (!box) return;
   box.replaceChildren();
   const ids = Object.keys(agents);
   $("empty").classList.toggle("hidden", !user || ids.length > 0);
-  for (const id of ids) {
-    const a = agents[id] || {}, info = a.info || {};
-    const fresh = info.seen && Date.now() - info.seen < 3 * 60 * 1000;
-    const closed = info.closed && !fresh;
-    const live = el("div", { class: "live" },
-      el("span", { class: "dot " + (fresh ? "on" : closed ? "closed" : "off") }),
-      ids.length > 1 ? el("b", {}, (info.name || a.name || id) + " · ") : null,
-      info.seen ? (fresh ? t("live_on", ago(info.seen)) : closed ? t("live_closed", ago(info.seen)) : t("live_off", ago(info.seen)))
-                : t("waiting"));
-    const list = Object.values(a.printers || {}).sort((x, y) =>
-      (KIND_ORDER[x.kind] ?? 9) - (KIND_ORDER[y.kind] ?? 9) || String(x.name).localeCompare(String(y.name)));
-    const n = k => list.filter(p => (Array.isArray(k) ? k : [k]).includes(p.kind)).length;
-    const chips = el("div", { class: "chips" },
-      el("span", { class: "chip" }, "🖨 " + t("c_printing"), el("b", {}, n("printing"))),
-      n("done") ? el("span", { class: "chip ok" }, "✓ " + t("c_done"), el("b", {}, n("done"))) : null,
-      n(["attention", "paused"]) ? el("span", { class: "chip warn" }, "⚠ " + t("c_attention"), el("b", {}, n(["attention", "paused"]))) : null,
-      el("span", { class: "chip" }, t("c_idle"), el("b", {}, n(["idle", "queue"]))),
-      n("off") ? el("span", { class: "chip" }, t("c_off"), el("b", {}, n("off"))) : null);
-    const grid = el("div", { class: "grid" }, list.map(printerCard));
-    box.append(el("div", { class: "agent" }, live, list.length ? chips : null,
-      list.length ? grid : el("div", { class: "card faint" }, a.loaded ? t("no_printers") : t("waiting"))));
+  if (!ids.length) return;
+  const info = id => (agents[id] && agents[id].info) || {};
+  const name = id => info(id).name || agents[id].name || id;
+  const fresh = id => !!info(id).seen && Date.now() - info(id).seen < 3 * 60 * 1000;
+  const on = ids.filter(fresh), stale = ids.filter(id => !fresh(id) && info(id).seen);
+  // one small status line; a line of its own only for a computer that stopped updating
+  const lines = [];
+  if (on.length) {
+    const last = Math.max(...on.map(id => info(id).seen));
+    lines.push(el("div", { class: "live" }, el("span", { class: "dot on" }),
+      on.length > 1 ? t("live_many", on.length, ago(last)) : ids.length > 1 ? t("live_one", name(on[0]), ago(last)) : t("live_on", ago(last))));
   }
+  for (const id of stale) {
+    const closed = info(id).closed;
+    lines.push(el("div", { class: "live" }, el("span", { class: "dot " + (closed ? "closed" : "off") }),
+      ids.length > 1 ? t(closed ? "live_closed_n" : "live_off_n", name(id), ago(info(id).seen))
+                     : t(closed ? "live_closed" : "live_off", ago(info(id).seen))));
+  }
+  if (!lines.length) lines.push(el("div", { class: "live" }, el("span", { class: "dot" }), t("waiting")));
+  const list = mergedPrinters(ids, fresh).sort((x, y) =>
+    (KIND_ORDER[x.kind] ?? 9) - (KIND_ORDER[y.kind] ?? 9) || String(x.name).localeCompare(String(y.name), undefined, { numeric: true }));
+  const n = k => list.filter(p => (Array.isArray(k) ? k : [k]).includes(p.kind)).length;
+  const chips = el("div", { class: "chips" },
+    el("span", { class: "chip" }, "🖨 " + t("c_printing"), el("b", {}, n("printing"))),
+    n("done") ? el("span", { class: "chip ok" }, "✓ " + t("c_done"), el("b", {}, n("done"))) : null,
+    n(["attention", "paused"]) ? el("span", { class: "chip warn" }, "⚠ " + t("c_attention"), el("b", {}, n(["attention", "paused"]))) : null,
+    el("span", { class: "chip" }, t("c_idle"), el("b", {}, n(["idle", "queue"]))),
+    n("off") ? el("span", { class: "chip" }, t("c_off"), el("b", {}, n("off"))) : null);
+  const loaded = ids.some(id => agents[id].loaded);
+  box.append(el("div", { class: "agent" }, el("div", { class: "top" }, el("div", { class: "lines" }, lines), list.length ? chips : null),
+    list.length ? el("div", { class: "grid" }, list.map(printerCard))
+                : el("div", { class: "card faint" }, loaded ? t("no_printers") : t("waiting"))));
 }
 setInterval(renderAll, 15000);
 
