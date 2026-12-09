@@ -105,12 +105,14 @@ def doctor_of(path: str) -> str:
 def cases(parts) -> list:
     """Group a plate's parts into one row per case: ``parts`` = [(file name, model type)]. Parts of the same
     SOD (a model and its antagonist) share one row with all their names; a part without a code gets a row
-    of its own under its file name. A part may also be (file name, model type, doctor)."""
+    of its own under its file name. A part may also be (file name, model type, doctor[, case[, teeth]]): a
+    case and teeth given (from ZOE's list) win over what the file name says."""
     rows, by_case = [], {}
     for part in parts:
         name, kind = part[0], part[1]
         doctor = part[2] if len(part) > 2 else ""
-        code = case_of(name)
+        code = (part[3] if len(part) > 3 else "") or case_of(name)
+        given_teeth = part[4] if len(part) > 4 else ""
         key = code or ("file:" + (name or ""))
         row = by_case.get(key)
         if row is None:
@@ -121,7 +123,7 @@ def cases(parts) -> list:
         row["parts"].append(os.path.basename(name or ""))
         if kind and kind not in row["kinds"]:
             row["kinds"].append(kind)
-        row["teeth"] = row["teeth"] or teeth_of(name)
+        row["teeth"] = row["teeth"] or given_teeth or teeth_of(name)
         if doctor and not row.get("doctor"):
             row["doctor"] = doctor
     return rows

@@ -496,6 +496,7 @@ class MainWindow(QMainWindow):
         add(f, tr("queue_title") + "…", self.queue_dialog, "", "layers")
         add(f, tr("fleet_title") + "…", self.fleet_dialog, "", "wifi")
         add(f, tr("hist_menu") + "…", self.history_dialog, "Ctrl+H", "clock")
+        add(f, tr("zoe_menu") + "…", self.zoe_dialog, "Ctrl+J", "download")
         f.addSeparator()
         add(f, tr("menu_exit"), self.close, "Alt+F4", "x")
 
@@ -650,6 +651,7 @@ class MainWindow(QMainWindow):
         mm.addAction(theme.icon("download"), tr("export_stl"), self.export_stl)
         mm.addAction(theme.icon("coin"), tr("estimate_title") + "…", self.estimate_dialog)
         mm.addAction(theme.icon("clock"), tr("hist_menu") + "…", self.history_dialog)
+        mm.addAction(theme.icon("download"), tr("zoe_menu") + "…", self.zoe_dialog)
         mm.addAction(theme.icon("download"), tr("report_save") + "…", lambda: self.save_job_report())
         self.report_auto_act = mm.addAction(tr("report_auto"))
         self.report_auto_act.setCheckable(True)
@@ -9057,8 +9059,9 @@ class MainWindow(QMainWindow):
                         if pcfg.get("technology") == "sla" else ""
                 except Exception:
                     kind = ""
+                case, teeth = self.__dict__.get("_zoe_case", {}).get(o.uid, ("", ""))
                 parts.append((o.name or "", "" if kind in ("auto", "plate") else kind,
-                              history.doctor_of(self._model_path.get(o.uid, ""))))
+                              history.doctor_of(self._model_path.get(o.uid, "")), case, teeth))
             info = {"via": via, "printer": printer or prof.get("name", ""), "ip": ip, "profile": prof.get("name", ""),
                     "material": material or mat.get("name", ""), "lot": lot, "version": __version__, "file": file}
             if pcfg.get("technology") == "sla" and via != "formlabs":
@@ -9068,9 +9071,60 @@ class MainWindow(QMainWindow):
             t = est_s if est_s else getattr(job, "time_s", None)
             if t:
                 info["est_min"] = round(float(t) / 60.0, 1)
-            history.record_plate(folder_of(self.store), parts, info)
+            rows = history.record_plate(folder_of(self.store), parts, info)
+            self._zoe_sent(objs, rows, via, info["printer"])
         except Exception:
             pass
+
+    def _zoe_sent(self, objs, rows, via: str, printer: str) -> None:
+        """Cases that came from ZOE's list and just reached a printer (or a print file): "sent" in this
+        computer's status file, with the print log's plate number, for ZOE to show."""
+        from .. import zoe
+        from .zoe_dialog import roots
+        cases = self.__dict__.get("_zoe_case", {})
+        days = {}
+        for o in objs:
+            if o.uid in cases:
+                case, _ = cases[o.uid]
+                days.setdefault(self.__dict__.get("_zoe_day", {}).get(o.uid), set()).add(case)
+        plate = rows[0].get("plate", "") if rows else ""
+        status = "exported" if via == "file" else "sent"
+        for day, sods in days.items():
+            if day is not None:
+                zoe.write_status(roots(self.store)[1], day, [{"sod": c, "status": status, "plate": plate,
+                                                             "printer": printer, "via": via} for c in sorted(sods)])
+
+    def zoe_dialog(self):
+        """File › Jobs from ZOE: the day's cases from ZOE's list, loaded straight from the server."""
+        from .zoe_dialog import ZoeDialog
+        ZoeDialog(self).exec()
+
+    def load_from_zoe(self, paths: list, info: dict, day, label: str, printer: str) -> None:
+        """Load ZOE's files (``info`` = {path: (case, teeth)}) onto the plate as any opened file, remember
+        which case each part belongs to (for the print log and ZOE's status), and tell what did not fit."""
+        from .. import zoe
+        from .zoe_dialog import roots
+        before = {o.uid for o in self.objects}
+        self.load_files(paths)
+        new = [o for o in self.objects if o.uid not in before]
+        cases = self.__dict__.setdefault("_zoe_case", {})
+        days = self.__dict__.setdefault("_zoe_day", {})
+        for o in new:
+            path = self._model_path.get(o.uid, "")
+            if path in info:
+                cases[o.uid] = info[path]
+                days[o.uid] = day
+        cfg = self.settings.config()
+        off = out_of_bounds(new, cfg["bed_x"], cfg["bed_y"], cfg.get("max_z", 1e9), rect=plate_rect(cfg),
+                            region=plate_region(cfg))
+        loaded = sorted({c for c, _ in info.values()})
+        zoe.write_status(roots(self.store)[1], day, [{"sod": c, "status": "loaded", "plate": label,
+                                                      "printer": printer} for c in loaded])
+        if off:
+            outside = sorted({cases[o.uid][0] for o in off if o.uid in cases})
+            self.status.setText(tr("zoe_loaded_off").format(len(loaded), len(off), ", ".join(outside)))
+        else:
+            self.status.setText(tr("zoe_loaded").format(len(loaded), len(new)))
 
     def history_dialog(self):
         from .history_dialog import HistoryDialog

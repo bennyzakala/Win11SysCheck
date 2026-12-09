@@ -15452,3 +15452,172 @@ def test_print_log_window_logs_a_send_by_case_and_marks_results(tmp_path):
     env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=240, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def _zoe_day(root, day, extra_jobs=()):
+    """A day folder like the lab's (\\\\mainserver\\K\\...\\Design Finish\\09122026) with ZOE's manifest: three
+    MODEL cases (one named without "SOD" - its code comes from ZOE), a crown, files ZOE marks not to print."""
+    import hashlib
+    import json
+    from unislicer import primitives, zoe
+    from unislicer.mesh import save_stl
+    folder = os.path.join(root, zoe.day_name(day), "MODEL")
+    os.makedirs(folder)
+
+    def part(name, kind, size, fixed=True, **more):
+        path = os.path.join(folder, name)
+        if size is None:
+            open(path, "wb").close()
+        else:
+            save_stl(primitives.box(*size), path)
+        data = open(path, "rb").read()
+        return {"path": path, "kind": kind, "fixed": fixed, "size": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(), **more}
+    jobs = [
+        {"sod": "SOD260050564", "department": "MODEL", "teeth": [27], "size_class": "units_or_bridge_up_to_4",
+         "status": "ready", "parts": [
+             part("IVG-SOD260050564-B190-E-27-27-1-A2_UnsectionedModel_UpperJaw_fixed.stl", "model", (60, 50, 15), jaw="upper"),
+             part("IVG-SOD260050564-B190-E-27-27-1-A2_UnsectionedModel_UpperJaw.stl", "model", (60, 50, 15), fixed=False),
+             part("IVG-SOD260050564-B190-E-27-27-1-A2_Antag_fixed.stl", "antag", (60, 50, 12)),
+             part("IVG-SOD260050564-B190-E-27-27-1-A2_Tooth_27.stl", "die", (9, 11, 14), fixed=False, tooth=27)]},
+        {"sod": "SOD260050975", "department": "MODEL", "teeth": [], "size_class": "full_jaw", "status": "ready",
+         "parts": [part("50975-R717-G_UnsectionedModel_UpperJaw_fixed.stl", "model", (62, 52, 15)),
+                   part("50975-R717-G_Antag_fixed.stl", "antag", (62, 52, 12)),
+                   {"path": os.path.join(folder, "SOD260050975_UpperJaw.dcm"), "kind": "other", "printable": False}]},
+        {"sod": "SOD260052673", "department": "MODEL", "teeth": [47], "status": "ready", "parts": [
+            part("ZF-SOD260052673-R625-M-47-47-1-0_Tooth_47.stl", "die", (9, 11, 14), fixed=False, ambiguous=True),
+            part("ZF-SOD260052673-R625-M-47-47-1-0_Tooth_47-2.stl", "die", (9, 11, 14), fixed=False, ambiguous=True)]},
+        {"sod": "SOD260051231", "department": "MODEL", "teeth": [], "status": "ready", "parts": [
+            part("ABX-SOD260051231-R047-P-12-22-4-D4-_Antag.stl", "antag", None, fixed=False, broken=True)]},
+        {"sod": "SOD260053131", "department": "E", "teeth": [16], "status": "ready",
+         "parts": [part("KVZ-SOD260053131-044-E-16-16-1-A35-B274_3.stl", "crown", (10, 10, 8))]},
+        {"sod": "SOD260042872", "department": "EOS", "teeth": [16], "status": "ready",
+         "parts": [part("AAA-SOD260042872-004-X-16-26-12-B1.stl", "other", (10, 10, 8))]},
+    ] + list(extra_jobs)
+    manifest = {"version": 1, "day": day.isoformat(), "written_at": day.isoformat() + "T13:55:04",
+                "departments": [{"name": "MODEL", "printable_on_resin": True}, {"name": "E", "printable_on_resin": True},
+                                {"name": "PROTEZ 09.12", "printable_on_resin": True},
+                                {"name": "EOS", "printable_on_resin": False}], "jobs": jobs}
+    with open(os.path.join(root, zoe.day_name(day), "manifest.json"), "w", encoding="utf-8") as fh:
+        json.dump(manifest, fh)
+    return manifest
+
+
+def test_zoe_list_gives_what_to_print_checks_the_files_and_shares_cases_over_plates(tmp_path):
+    import datetime as dt
+    from unislicer import layout, primitives, zoe
+    from unislicer.scene import SceneObject
+    day = dt.date(2026, 12, 9)
+    root, status = str(tmp_path / "Design Finish"), str(tmp_path / "_unislicer" / "status")
+    with pytest.raises(zoe.ZoeError, match="missing"):
+        zoe.read_manifest(root, day)
+    m = _zoe_day(root, day)
+    assert zoe.resin_departments(m) == ["MODEL", "E", "PROTEZ"]          # "PROTEZ 09.12" known by its start
+    assert zoe.department_key("SAD 09.12") == "SAD"
+    rows = {r["sod"]: r for r in zoe.job_rows(zoe.read_manifest(root, day))}
+    first = rows["SOD260050564"]
+    names = [os.path.basename(p["path"]) for p in first["parts"]]
+    assert len(names) == 3 and all("UpperJaw.stl" not in n for n in names)      # the Design Gate copy, not the original
+    assert any("_Tooth_27" in n for n in names) and not first["warnings"]       # a die has no _fixed and needs none
+    assert rows["SOD260050975"]["skipped"] and len(rows["SOD260050975"]["parts"]) == 2   # the .dcm is not printed
+    assert "ambiguous" in rows["SOD260052673"]["warnings"]
+    assert rows["SOD260051231"]["warnings"] == ["broken", "none"]
+    assert rows["SOD260053131"]["resin"] and not rows["SOD260042872"]["resin"]       # EOS is metal
+    assert zoe.parts_summary(first["parts"]) == {"model": 1, "antag": 1, "die": 1}
+    die = first["parts"][-1]
+    assert zoe.check_part(die) == ""
+    with open(die["path"], "ab") as fh:
+        fh.write(b"x")
+    assert zoe.check_part(die) == "size"
+    assert zoe.check_part({**die, "size": None}) == "sha256"
+    assert zoe.check_part({"path": str(tmp_path / "gone.stl")}) == "missing"
+    # what UniSlicer writes back: its own file per computer and day, a later entry of a case wins
+    assert zoe.write_status(status, day, [{"sod": "SOD260050564", "status": "loaded", "plate": "1/2"}])
+    assert zoe.write_status(status, day, [{"sod": "SOD260050564", "status": "sent", "plate": "P-261209-101500-PC"},
+                                          {"sod": "SOD260050975", "status": "loaded"}])
+    got = zoe.read_status(status, day)
+    assert got["SOD260050564"]["status"] == "sent" and got["SOD260050975"]["status"] == "loaded"
+    files = os.listdir(os.path.join(status, "09122026"))
+    assert len(files) == 1 and files[0].endswith(".json")                          # no temporary file left
+    assert not zoe.write_status("\0bad", day, [{"sod": "X"}])                    # never raises
+    # plates: a case stays whole; with the dies allowed apart, they wait for the next plate
+    def case(n, jaw=(60, 50, 15), dies=1):
+        return (n, [(SceneObject.from_mesh(primitives.box(*jaw)), "model"),
+                    (SceneObject.from_mesh(primitives.box(*jaw)), "antag")]
+                   + [(SceneObject.from_mesh(primitives.box(12, 12, 14)), "die") for _ in range(dies)])
+    opts = layout.LayoutOptions(spacing=2.0, margin=2.0)
+    plate = (0.0, 0.0, 130.0, 110.0)              # room for 2 x 2 arches, not for three dies more
+    plates = zoe.plan_plates([case("A", dies=0), case("B", dies=3)], plate, opts)
+    assert [p["cases"] for p in plates] == [["A"], ["B"]]
+    split = zoe.plan_plates([case("A", dies=0), case("B", (60, 52, 15), dies=3)], (0.0, 0.0, 130.0, 160.0), opts,
+                            allow_split=True)
+    assert split[0]["cases"][0] == "A"
+    big = zoe.plan_plates([("huge", [(SceneObject.from_mesh(primitives.box(300, 300, 5)), "model")])], plate, opts)
+    assert big[0].get("too_big")
+    one = zoe.plan_plates([case("A", dies=0), case("B", dies=0), case("C", dies=0)], plate, opts, max_plates=1)
+    assert one[0]["cases"] == ["A", "B"] and one[-1].get("later") and one[-1]["cases"] == ["C"]   # 2 x 2 arches fit
+
+
+def _zoe_window_check() -> None:
+    """Jobs from ZOE in the real program (own process): MODEL only when it opens, the amber cases not picked,
+    loading straight from the server folder, "loaded" then "sent" for ZOE, and the print log gets ZOE's case
+    code even for a file named without "SOD"."""
+    import datetime as dt
+    from PySide6.QtWidgets import QApplication
+    from unislicer import history, zoe
+    from unislicer.gui.history_dialog import folder_of
+    from unislicer.gui.main_window import MainWindow
+    from unislicer.gui.zoe_dialog import ZoeDialog
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow()
+    home = os.path.expanduser("~")
+    day = dt.date.today()
+    root, status = os.path.join(home, "Design Finish"), os.path.join(home, "_unislicer", "status")
+    _zoe_day(root, day)
+    w.store.setValue("zoe_root", root)
+    w.store.setValue("zoe_status", status)
+    w.store.setValue("history_dir", os.path.join(home, "_unislicer", "history"))
+    w.settings.select_printer("phrozen_sonic_ls_plus")
+    dlg = ZoeDialog(w)
+    dlg.show()
+    app.processEvents()
+    assert set(dlg.dept_checks) == {"MODEL", "E", "PROTEZ"} and dlg.dept_checks["MODEL"].isChecked()
+    assert not dlg.dept_checks["E"].isChecked()
+    shown = {dlg.table.item(i, 1).text() for i in range(dlg.table.rowCount())}
+    assert shown == {"SOD260050564", "SOD260050975", "SOD260052673", "SOD260051231"}     # MODEL only
+    assert {r["sod"] for r in dlg.chosen()} == {"SOD260050564", "SOD260050975"}         # amber ones not ticked
+    dlg.dept_checks["E"].setChecked(True)
+    assert dlg.table.rowCount() == 5
+    dlg.dept_checks["E"].setChecked(False)
+    assert "SOD260050975" in dlg.source.text() or "09" in dlg.source.text()
+    dlg.plan(max_plates=0)
+    assert dlg.plates and sum(len(p["cases"]) for p in dlg.plates) == 2
+    assert "LS+" in dlg.printer.currentText() or dlg.printer.currentData() == "phrozen_sonic_ls_plus"
+    dlg.load()
+    app.processEvents()
+    loaded = [o for o in w.objects if o.uid in w._zoe_case]
+    assert len(loaded) == 5                                     # 3 + 2 parts, the .dcm and the original left out
+    assert {w._zoe_case[o.uid][0] for o in loaded} == {"SOD260050564", "SOD260050975"}
+    st = zoe.read_status(status, day)
+    assert st["SOD260050564"]["status"] == "loaded" and "LS+" in st["SOD260050564"]["printer"]
+    assert dlg.load_btn.isEnabled() is False                    # both cases are on the plate now
+    w._log_plate("network", "Phrozen Sonic LS+", "192.168.10.93", w.objects)
+    st = zoe.read_status(status, day)
+    assert st["SOD260050975"]["status"] == "sent" and st["SOD260050975"]["plate"].startswith("P-")
+    jobs = history.read_all(folder_of(w.store))
+    assert {j["case"] for j in jobs} == {"SOD260050564", "SOD260050975"}     # "50975-R717-G" logged by ZOE's code
+    assert next(j for j in jobs if j["case"] == "SOD260050564")["teeth"] == "27"
+    dlg.reload()
+    assert {r["sod"] for r in dlg.visible()} == {"SOD260052673", "SOD260051231"}   # sent cases leave "ready"
+    dlg.close()
+    w.close()
+
+
+def test_zoe_window_loads_the_days_cases_from_the_server_and_tells_zoe(tmp_path):
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
+            "import test_slicer; test_slicer._zoe_window_check(); print('ok')")
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]

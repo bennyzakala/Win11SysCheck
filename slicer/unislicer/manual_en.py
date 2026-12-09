@@ -214,6 +214,12 @@ printer, resin, batch (LOT, an optional field in the send window), settings, dat
 the doctor when the order file names one (no patient names). Search by case code, doctor or LOT, mark good / failed with a
 note, export to CSV. Choose the log folder once on each computer - a shared folder on the lab's server, so every computer
 sees one log; while the server is off the rows wait on the computer and move by themselves.</li>
+<li>{t:zoe_menu} (Ctrl+J) - the day's jobs from the list ZOE writes in the production folder: pick a department (only
+MODEL when it opens), tick cases, choose the printer and resin and click "Check what fits" or "Split over plates". "Load
+onto the plate" loads the files straight from the server (no download), after checking they are the files ZOE listed. A
+case does not split over plates; dies may be allowed to go to another plate. A case with two versions of a part, a damaged
+file or no _fixed is marked amber and not picked by itself. UniSlicer writes "loaded" / "sent" only to its own folder
+(K:\\_unislicer\\status), and ZOE shows it next to the job.</li>
 <li>{t:fl_menu} - through PreForm Server: open PreForm → File → Start PreForm Server, click Connect, choose the
 printer and the resin (picked for you from the resin chosen in UniSlicer) and send.</li>
 <li>{t:remote_title} - all the printers (as in the "All printers" window) on your phone from anywhere, with a
