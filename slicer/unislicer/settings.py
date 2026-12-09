@@ -561,6 +561,8 @@ MODEL_SPACING_TYPES = ("model", "model_u")          # the types sla_model_spacin
 # the raft a type gets while the plate's raft type is not chosen (the lab: Solid lite for gingiva, models and
 # dies); kept apart from the presets: a raft change on the plate is not a change of the type's supports
 TYPE_RAFT = {"model": "solid_lite", "model_u": "solid_lite", "die": "solid_lite", "gingiva": "solid_lite"}
+# the raft thickness a type gets unless set by hand (the lab: 2 mm under models and dies)
+TYPE_RAFT_THICKNESS = {"model": 2.0, "model_u": 2.0, "die": 2.0}
 # the dental indication found from a file's name / shape -> its model type
 KIND_MODEL_TYPE = {"crown": "cb", "gingiva": "gingiva", "guide": "guide", "model": "model", "die": "die",
                    "splint": "splint_h", "denture": "denture"}
@@ -710,6 +712,9 @@ class Config:
             raft = TYPE_RAFT.get(self.values.get("sla_model_type"))
             if raft and "sla_raft_type" not in overrides and not self.values.get("_raft_chosen"):
                 self.values["sla_raft_type"] = raft
+            thick = TYPE_RAFT_THICKNESS.get(self.values.get("sla_model_type"))
+            if thick and "sla_raft_thickness" not in overrides and "sla_raft_thickness" not in user:
+                self.values["sla_raft_thickness"] = thick
             own = float(self.values.get("sla_model_spacing") or 0.0)
             own = max(own, SCHEMA_BY_KEY["sla_support_spacing"].minimum) if own > 0 else 0.0   # 0.01 mm: not a spacing
             if own > 0 and self.values.get("sla_model_type") in MODEL_SPACING_TYPES \
