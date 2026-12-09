@@ -1815,5 +1815,5 @@
  "A click selects all of the case's parts": "Щелчок выделяет все детали заказа",
  "Models may go to another plate": "Модели можно перенести на другую платформу",
  "Some models of {} go to the next plate.": "Часть моделей {} уходит на следующую платформу.",
- "part of the case: {} parts on this plate": "часть заказа: деталей на этой платформе - {}"
+ "partial: {} here": "частично: {} здесь"
 }

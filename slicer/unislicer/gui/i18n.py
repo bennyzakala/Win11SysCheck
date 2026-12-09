@@ -290,7 +290,7 @@ STRINGS = {
     "zoe_board_unplaced": ("לא משובצים", "Not placed"),
     "zoe_board_place": ("שבץ", "Place"),
     "zoe_board_dies": ("הדאים של {}", "Dies of {}"),
-    "zoe_board_some": ("חלק מהתיק: {} חלקים בפלטה הזו", "part of the case: {} parts on this plate"),
+    "zoe_board_some": ("חלקי: {} כאן", "partial: {} here"),
     "zoe_board_main_note": ("הדאים בפלטה אחרת", "dies on another plate"),
     "zoe_board_no_fit": ("{} לא נכנס לפלטה {} – נשאר במקום.", "{} does not fit on plate {} - left where it was."),
     "zoe_board_moved": ("{} עבר לפלטה {}.", "{} moved to plate {}."),

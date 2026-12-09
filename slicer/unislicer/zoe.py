@@ -329,7 +329,14 @@ def plan_plates(groups: list, plate, options, allow_split: bool = False, max_pla
                 misses = 0
                 add(cur, case, part, items)
                 continue
-            if allow_split and len(items) > 1:
+            misses += 1
+            rest.append((case, part, items))
+        if allow_split and cur["cases"]:
+            # the plate has its whole cases; the room left takes part of ONE more case (models first), the
+            # rest of it goes on the next plate - never a plate of scraps of many cases
+            for k, (case, part, items) in enumerate(rest[:2]):
+                if len(items) < 2:
+                    continue
                 take, leave = [], []
                 for it in sorted(items, key=lambda it: (it[1] in DIE_KINDS, -_size(it[0]))):
                     if fit(cur["objects"] + [o for o, _ in take] + [it[0]], False):
@@ -339,11 +346,8 @@ def plan_plates(groups: list, plate, options, allow_split: bool = False, max_pla
                 if take and leave:
                     add(cur, case, "some", take)
                     cur["split"].append(case)
-                    rest.append((case, "some", leave))
-                    misses = 0
-                    continue
-            misses += 1
-            rest.append((case, part, items))
+                    rest[k] = (case, "some", leave)
+                    break
         if not cur["cases"]:                  # the first case left does not fit even on an empty plate
             case, part, items = rest.pop(0)
             cur = new()
