@@ -178,7 +178,7 @@ class ZoeBoard(QDialog):
         return self._colours[case]
 
     # ---- drawing ---------------------------------------------------------------------------------------
-    def _chip(self, lst: QListWidget, row: int, case: str, part: str, plate: dict | None):
+    def _chip(self, lst: QListWidget, row: int, case: str, part: str, plate: dict | None, items=None):
         r = self.dlg.row_of(case) or {}
         size = tr(_size_key(r.get("size_class", "")))
         text = case + "  ·  " + size
@@ -186,6 +186,8 @@ class ZoeBoard(QDialog):
             text += "  ·  " + tr("zoe_board_main_note")
         elif part == "dies":
             text = tr("zoe_board_dies").format(case)
+        elif part != "all" and items is not None:
+            text += "  ·  " + tr("zoe_board_some").format(len(items))
         if plate is not None and case in plate.get("too_tall", []):
             text += "  ·  ⚠ " + tr("zoe_board_tall")
         it = QListWidgetItem(theme.icon("cube", self.colour(case), 16), text)
@@ -214,8 +216,8 @@ class ZoeBoard(QDialog):
             cl.addWidget(head)
             cl.addWidget(PlateThumb(self, i), 0, Qt.AlignHCenter)
             lst = CaseList(self, i)
-            for k, (case, part, _items) in enumerate(plate["entries"]):
-                self._chip(lst, k, case, part, plate)
+            for k, (case, part, items) in enumerate(plate["entries"]):
+                self._chip(lst, k, case, part, plate, items)
             cl.addWidget(lst, 1)
             self.lists.append(lst)
             acts = QHBoxLayout()
@@ -238,8 +240,8 @@ class ZoeBoard(QDialog):
             cl.addWidget(QLabel(tr("zoe_board_unplaced") + f" ({len(self.unplaced)})"))
             lst = CaseList(self, -1)
             lst.setAcceptDrops(False)
-            for k, (case, part, _items) in enumerate(self.unplaced):
-                self._chip(lst, k, case, part, None)
+            for k, (case, part, items) in enumerate(self.unplaced):
+                self._chip(lst, k, case, part, None, items)
             cl.addWidget(lst, 1)
             self.lists.append(lst)
             place = QPushButton(theme.icon("arrange", theme.TEXT, 16), tr("zoe_board_place"))
@@ -310,7 +312,7 @@ class ZoeBoard(QDialog):
     def load(self, i: int):
         plate = self.plates[i]
         label = f"{i + 1}/{len(self.plates)}"
-        if self.dlg.load_entries([(c, part) for c, part, _ in plate["entries"]], label):
+        if self.dlg.load_entries([(e[0], zoe.entry_key(e)) for e in plate["entries"]], label):
             plate["loaded"] = _dt.datetime.now().strftime("%H:%M")
             self.dlg.lock_sent(self.plates)
             self.save()

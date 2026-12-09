@@ -1735,7 +1735,6 @@
  "Parts to print": "Детали для печати",
  "Note": "Примечание",
  "Check what fits": "Проверить, что поместится",
- "Dies may go to another plate": "Штампики можно на другую платформу",
  "Pick cases and a printer, then \"Check what fits\".": "Выберите заказы и принтер, затем «Проверить, что поместится».",
  "Load onto the plate": "Загрузить на платформу",
  "Load onto the plate ({} cases)": "Загрузить на платформу ({} заказов)",
@@ -1756,7 +1755,6 @@
  "There are two versions of the same part. Tick the one to print:": "Есть две версии одной детали. Отметьте ту, что печатать:",
  "Reading the files from the server and checking…": "Чтение файлов с сервера и проверка…",
  "<b>{} does not fit even alone on an empty plate</b> of this printer.": "<b>{} не помещается даже один на пустой платформе</b> этого принтера.",
- "The dies of {} go to the next plate.": "Штампики {} уходят на следующую платформу.",
  "All chosen cases: <b>{} plates</b>. Pick a plate next to \"Load onto the plate\".": "Все выбранные заказы: <b>{} платформ</b>. Выберите платформу рядом с «Загрузить на платформу».",
  "<b>For the next plate:</b> {} cases - {}.": "<b>На следующую платформу:</b> заказов {} - {}.",
  "Plate {} of {} ({} cases)": "Платформа {} из {} ({} заказов)",
@@ -1814,5 +1812,8 @@
  "ZOE's suggested printer was picked: {}": "Выбран принтер, предложенный ZOE: {}",
  "Cases from ZOE on the plate ({})": "Заказы из ZOE на платформе ({})",
  "Colour by case": "Цвет по заказу",
- "A click selects all of the case's parts": "Щелчок выделяет все детали заказа"
+ "A click selects all of the case's parts": "Щелчок выделяет все детали заказа",
+ "Models may go to another plate": "Модели можно перенести на другую платформу",
+ "Some models of {} go to the next plate.": "Часть моделей {} уходит на следующую платформу.",
+ "part of the case: {} parts on this plate": "часть заказа: деталей на этой платформе - {}"
 }

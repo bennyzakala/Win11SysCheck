@@ -15610,6 +15610,25 @@ def test_zoe_board_moves_cases_between_plates_only_when_they_fit_and_leaves_room
     assert plates[0]["split"] == ["S"]
     assert zoe.move_entry(plates, 1, 0, 0, plate, opts)
     assert len(plates) == 1 and plates[0]["entries"][0][1] == "all" and len(plates[0]["objects"]) == 3
+    # models may go to another plate: a case that does not fit whole leaves the parts that do not fit for later
+    full = [case(n) for n in "ABC"]                                  # 3 x 1 arch take 3 of the 4 places
+    pair = ("P", [(SceneObject.from_mesh(primitives.box(60, 50, 15)), "model"),
+                  (SceneObject.from_mesh(primitives.box(60, 50, 12)), "antag")])
+    for k, (o, _k) in enumerate(pair[1]):
+        o.__dict__["zoe_path"], o.__dict__["zoe_total"] = f"P{k}.stl", 2
+    kept = zoe.plan_plates(full + [pair], plate, opts)
+    assert kept[0]["cases"] == ["A", "B", "C"] and kept[1]["cases"] == ["P"]          # whole by default
+    apart = zoe.plan_plates([case(n) for n in "ABC"] + [pair], plate, opts, allow_split=True)
+    assert apart[0]["cases"] == ["A", "B", "C", "P"] and apart[0]["split"] == ["P"]
+    assert apart[1]["cases"] == ["P"] and len(apart[1]["objects"]) == 1
+    assert zoe.plan_to_json(apart)[1] == [["P", ["P1.stl"]]] or zoe.plan_to_json(apart)[1] == [["P", ["P0.stl"]]]
+    assert zoe.move_entry(apart, 1, 0, 0, plate, opts) is False      # the plate is full
+    apart[0]["entries"] = [e for e in apart[0]["entries"] if e[0] != "A"]
+    zoe.refresh_plate(apart[0])
+    assert zoe.move_entry(apart, 1, 0, 0, plate, opts)               # room again: the case is whole again
+    assert len(apart) == 1 and [e[1] for e in apart[0]["entries"] if e[0] == "P"] == ["all"]
+    back, _used = zoe.plan_from_json([[["P", ["P1.stl"]]]], dict([pair]))
+    assert len(back[0]["objects"]) == 1 and back[0]["split"] == ["P"]
     # kept for the day and rebuilt from the day's parts; a case no longer listed is left out
     saved = zoe.plan_to_json([{"entries": [("A", "all", []), ("X", "all", [])]}, {"entries": [("B", "all", [])]}])
     got, used = zoe.plan_from_json(saved, dict([case("A"), case("B")]))

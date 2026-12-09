@@ -222,7 +222,7 @@ plate (or right-click) and it moves only when it fits; "Load plate" in each colu
 plate whose cases were all sent is locked. On the main plate each case has its own colour, with a legend above the model
 list: a click on a case selects all its parts ("Colour by case" brings back the resin colour). "Load
 onto the plate" loads the files straight from the server (no download), after checking they are the files ZOE listed. A
-case does not split over plates; dies may be allowed to go to another plate. A case with two versions of a part, a damaged
+case does not split over plates; its models (and dies) may be allowed to go to another plate. A case with two versions of a part, a damaged
 file or no _fixed is marked amber and not picked by itself. UniSlicer writes "loaded" / "sent" only to its own folder
 (K:\\_unislicer\\status), and ZOE shows it next to the job.</li>
 <li>{t:fl_menu} - through PreForm Server: open PreForm → File → Start PreForm Server, click Connect, choose the

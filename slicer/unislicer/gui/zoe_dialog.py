@@ -401,9 +401,13 @@ class ZoeDialog(QDialog):
                         continue
                     try:
                         for m in load_mesh(p["path"]):
-                            items.append((SceneObject.from_mesh(m), p.get("kind", "")))
+                            o = SceneObject.from_mesh(m)
+                            o.__dict__["zoe_path"] = p["path"]      # which file, when a case is split
+                            items.append((o, p.get("kind", "")))
                     except Exception:
                         bad.append((r["sod"], p["path"], "read"))
+                for o, _k in items:
+                    o.__dict__["zoe_total"] = len(items)
                 groups.append((r["sod"], items))
             return groups, bad
         return self.mw._in_background(work)
@@ -491,8 +495,7 @@ class ZoeDialog(QDialog):
             return
         if self.plates and self.planned_for == tuple(r["sod"] for r in rows):
             i = max(0, self.plate_pick.currentIndex())
-            entries = [(c, part) for c, part, _ in self.plates[i].get("entries", [])] or \
-                [(c, "main" if c in self.plates[i].get("split", []) else "all") for c in self.plates[i]["cases"]]
+            entries = [(e[0], zoe.entry_key(e)) for e in self.plates[i].get("entries", [])]
             label = f"{i + 1}/{len(self.plates)}"
         else:
             if not self._ambiguous_choice(rows):
@@ -501,8 +504,9 @@ class ZoeDialog(QDialog):
         self.load_entries(entries, label)
 
     def load_entries(self, entries: list, label: str) -> bool:
-        """Load these cases ([(case, part)], part "all" / "main" = without its dies / "dies") onto the main
-        window's plate straight from the server. False when nothing could be loaded."""
+        """Load these cases ([(case, part)], part "all", a list of the case's files to load, or the older
+        "main" = without its dies / "dies") onto the main window's plate straight from the server. False when
+        nothing could be loaded."""
         paths, info, bad = [], {}, []
         for case, part in entries:
             r = self.row_of(case)
@@ -511,7 +515,8 @@ class ZoeDialog(QDialog):
             parts = r["parts"] or (self.pristine.get(case) or {}).get("parts", [])
             for p in parts:
                 die = p.get("kind") in zoe.DIE_KINDS
-                if (part == "main" and die) or (part == "dies" and not die):
+                if (part == "main" and die) or (part == "dies" and not die) or \
+                        (isinstance(part, list) and p["path"] not in part):
                     continue                      # the rest of the case goes with another plate
                 if p["path"] in info:
                     continue

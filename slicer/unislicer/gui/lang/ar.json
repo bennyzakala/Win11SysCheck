@@ -1735,7 +1735,6 @@
  "Parts to print": "الأجزاء للطباعة",
  "Note": "ملاحظة",
  "Check what fits": "تحقق مما يتسع",
- "Dies may go to another plate": "يمكن نقل القوالب إلى صفيحة أخرى",
  "Pick cases and a printer, then \"Check what fits\".": "اختر الحالات والطابعة، ثم «تحقق مما يتسع».",
  "Load onto the plate": "تحميل على الصفيحة",
  "Load onto the plate ({} cases)": "تحميل على الصفيحة ({} حالات)",
@@ -1756,7 +1755,6 @@
  "There are two versions of the same part. Tick the one to print:": "يوجد نسختان من الجزء نفسه. حدّد النسخة للطباعة:",
  "Reading the files from the server and checking…": "قراءة الملفات من الخادم والتحقق…",
  "<b>{} does not fit even alone on an empty plate</b> of this printer.": "<b>{} لا يتسع حتى وحده على صفيحة فارغة</b> لهذه الطابعة.",
- "The dies of {} go to the next plate.": "قوالب {} تنتقل إلى الصفيحة التالية.",
  "All chosen cases: <b>{} plates</b>. Pick a plate next to \"Load onto the plate\".": "كل الحالات المختارة: <b>{} صفائح</b>. اختر صفيحة بجانب «تحميل على الصفيحة».",
  "<b>For the next plate:</b> {} cases - {}.": "<b>للصفيحة التالية:</b> {} حالات - {}.",
  "Plate {} of {} ({} cases)": "الصفيحة {} من {} ({} حالات)",
@@ -1814,5 +1812,8 @@
  "ZOE's suggested printer was picked: {}": "تم اختيار الطابعة التي اقترحها ZOE: {}",
  "Cases from ZOE on the plate ({})": "حالات من ZOE على الصفيحة ({})",
  "Colour by case": "لون حسب الحالة",
- "A click selects all of the case's parts": "النقر يحدد كل أجزاء الحالة"
+ "A click selects all of the case's parts": "النقر يحدد كل أجزاء الحالة",
+ "Models may go to another plate": "يمكن نقل النماذج إلى صفيحة أخرى",
+ "Some models of {} go to the next plate.": "بعض نماذج {} تنتقل إلى الصفيحة التالية.",
+ "part of the case: {} parts on this plate": "جزء من الحالة: {} أجزاء على هذه الصفيحة"
 }

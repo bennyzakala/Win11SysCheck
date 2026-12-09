@@ -294,9 +294,10 @@ def fits(objs: list, plate, options, thorough: bool = True) -> bool:
 def plan_plates(groups: list, plate, options, allow_split: bool = False, max_plates: int = 0,
                 lift: float = 0.0, max_z: float = 0.0) -> list[dict]:
     """Share the chosen cases out over plates. ``groups`` = [(case, [(SceneObject, kind), ...])], biggest
-    first is best. A case stays on one plate; with ``allow_split`` its dies may go to a later plate when the
-    case does not fit whole. Returns [{"cases": [case...], "objects": [...], "split": [case...],
-    "entries": [(case, part, items)], "too_tall": [case...]}] (part = "all", "main" or "dies"); a case too
+    first is best. A case stays on one plate; with ``allow_split`` any of its parts (models, antagonists,
+    dies) may go to a later plate when the case does not fit whole - the models first, as many as fit.
+    Returns [{"cases": [case...], "objects": [...], "split": [case...], "entries": [(case, part, items)],
+    "too_tall": [case...]}] (part = "all" or "some" = only these parts of the case); a case too
     big for an empty plate gets a plate of its own with "too_big". ``options`` may already leave room for
     rafts (with_allowance); a part higher than ``max_z`` once raised by ``lift`` is named in "too_tall"."""
     def fit(objs, thorough=True) -> bool:
@@ -328,13 +329,17 @@ def plan_plates(groups: list, plate, options, allow_split: bool = False, max_pla
                 misses = 0
                 add(cur, case, part, items)
                 continue
-            if allow_split and part == "all":
-                main = [(o, k) for o, k in items if k not in DIE_KINDS]
-                dies = [(o, k) for o, k in items if k in DIE_KINDS]
-                if main and dies and fit(cur["objects"] + [o for o, _ in main], False):
-                    add(cur, case, "main", main)
+            if allow_split and len(items) > 1:
+                take, leave = [], []
+                for it in sorted(items, key=lambda it: (it[1] in DIE_KINDS, -_size(it[0]))):
+                    if fit(cur["objects"] + [o for o, _ in take] + [it[0]], False):
+                        take.append(it)
+                    else:
+                        leave.append(it)
+                if take and leave:
+                    add(cur, case, "some", take)
                     cur["split"].append(case)
-                    rest.append((case, "dies", dies))
+                    rest.append((case, "some", leave))
                     misses = 0
                     continue
             misses += 1
@@ -356,6 +361,24 @@ def plan_plates(groups: list, plate, options, allow_split: bool = False, max_pla
 
 # ---- the day's plates on the board (drag a case between plates) ------------------------------------------
 
+def _size(o) -> float:
+    s = o.world_size()
+    return float(s[0] * s[1])
+
+
+def part_paths(items) -> list:
+    """The files a part of a case is made of (the window marks each read part with its file)."""
+    return sorted({str(o.__dict__.get("zoe_path", "")) for o, _ in items} - {""})
+
+
+def entry_key(entry):
+    """What a board entry holds, as saved and loaded: "all", or the list of its files."""
+    case, part, items = entry
+    if part == "all":
+        return "all"
+    paths = part_paths(items)
+    return paths if paths else part
+
 def plate_objects(plate: dict) -> list:
     return [o for _, _, items in plate["entries"] for o, _ in items]
 
@@ -364,7 +387,7 @@ def refresh_plate(plate: dict, lift: float = 0.0, max_z: float = 0.0) -> dict:
     """Recompute a board plate's summary fields from its entries."""
     plate["cases"] = list(dict.fromkeys(c for c, _, _ in plate["entries"]))
     plate["objects"] = plate_objects(plate)
-    plate["split"] = [c for c, part, _ in plate["entries"] if part == "main"]
+    plate["split"] = list(dict.fromkeys(c for c, part, _ in plate["entries"] if part != "all"))
     plate["too_tall"] = [c for c, _, items in plate["entries"] if too_tall(items, lift, max_z)]
     return plate
 
@@ -389,10 +412,13 @@ def move_entry(plates: list, src: int, row: int, dst: int, plate, options, lift:
         plates.append({"entries": []})
     plates[src]["entries"].pop(row)
     twin = next((k for k, (c, part, _) in enumerate(plates[dst]["entries"])
-                 if c == entry[0] and {part, entry[1]} == {"main", "dies"}), None)
-    if twin is not None:                      # a split case whole again: its dies back with the models
+                 if c == entry[0] and part != "all" and entry[1] != "all"), None)
+    if twin is not None:                      # parts of a split case together again on one plate
         c, part, items = plates[dst]["entries"][twin]
-        plates[dst]["entries"][twin] = (c, "all", items + entry[2])
+        both = items + entry[2]
+        total = max((int(o.__dict__.get("zoe_total", 0) or 0) for o, _ in both), default=0)
+        whole = (total and len(both) >= total) or {part, entry[1]} == {"main", "dies"}
+        plates[dst]["entries"][twin] = (c, "all" if whole else "some", both)
     else:
         plates[dst]["entries"].append(entry)
     for i in (src, dst):
@@ -440,7 +466,7 @@ def fill_ratio(plate: dict, area: float, border: float = 0.0) -> float:
 
 
 def plan_to_json(plates: list) -> list:
-    return [[[c, part] for c, part, _ in p["entries"]] for p in plates]
+    return [[[e[0], entry_key(e)] for e in p["entries"]] for p in plates]
 
 
 def plan_from_json(data, groups: dict) -> tuple[list, set]:
@@ -452,15 +478,21 @@ def plan_from_json(data, groups: dict) -> tuple[list, set]:
         for item in saved if isinstance(saved, list) else []:
             if not (isinstance(item, list) and len(item) == 2) or item[0] not in groups:
                 continue
-            case, part = str(item[0]), str(item[1])
+            case, part = str(item[0]), item[1]
             items = groups[case]
-            if part == "main":
+            if isinstance(part, list):              # these files of the case only
+                items = [(o, k) for o, k in items if str(o.__dict__.get("zoe_path", "")) in set(part)]
+                part = "some"
+            elif part == "main":
                 items = [(o, k) for o, k in items if k not in DIE_KINDS]
             elif part == "dies":
                 items = [(o, k) for o, k in items if k in DIE_KINDS]
-            if items and (case, part) not in used:
+            elif part != "all":
+                continue
+            key = (case, json.dumps(item[1]))
+            if items and key not in used:
                 entries.append((case, part, items))
-                used.add((case, part))
+                used.add(key)
         if entries:
             plates.append(refresh_plate({"entries": entries}))
     return plates, {c for c, _ in used}
