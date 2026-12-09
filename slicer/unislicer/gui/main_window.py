@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QCheckBox, QDoubleSpinBox,
                                QPushButton, QSizePolicy, QSlider, QToolButton, QVBoxLayout, QWidget)
 
 from .. import __version__, dental_shades, fdm, gcode, orient, primitives, profiles, project, sla, sla_supports
+from ..zoe import rgb as zoe_rgb
 from ..assistant import Assistant, hollow_saving_ml
 from ..mesh import SUPPORTED_EXTENSIONS, Mesh, load_mesh, save_stl
 from ..scene import SceneObject, out_of_bounds, plate_area, plate_rect, plate_region
@@ -792,6 +793,12 @@ class MainWindow(QMainWindow):
         ol = QVBoxLayout(objects)
         ol.setContentsMargins(12, 12, 12, 10)
         ol.addWidget(_title(tr("objects")))
+        self.zoe_legend = QFrame()                 # ZOE's cases on the plate, each in its colour (stage 2)
+        self.zoe_legend.setVisible(False)
+        self.zoe_legend_lay = QVBoxLayout(self.zoe_legend)
+        self.zoe_legend_lay.setContentsMargins(0, 0, 0, 4)
+        self.zoe_legend_lay.setSpacing(2)
+        ol.addWidget(self.zoe_legend)
         self.object_list = QListWidget()
         self.object_list.setMinimumHeight(110)
         self.object_list.setSelectionMode(QListWidget.ExtendedSelection)
@@ -3849,9 +3856,72 @@ class MainWindow(QMainWindow):
             if uid in items:
                 items[uid].setSelected(True)
         self._syncing = False
+        self._fill_zoe_legend()
         self._objects_changed(refresh_list=False)
         self._sync_transform()
         self.settings.show_scope()
+
+    # ---------------------------------------------------------- ZOE's cases in colour
+    def zoe_colour_on(self) -> bool:
+        return str(self.store.value("zoe_colour_by_case", "true")) != "false"
+
+    def _zoe_case_colour(self, o) -> str:
+        """The screen colour of a part loaded from ZOE (its case's), or "" (its resin's own colour)."""
+        case = (self.__dict__.get("_zoe_case") or {}).get(o.uid)
+        if not case or not self.zoe_colour_on():
+            return ""
+        return (self.__dict__.get("_zoe_colour") or {}).get(case[0], "")
+
+    def zoe_cases_on_plate(self) -> list:
+        """[(case, teeth, [uids])] of the parts from ZOE now on the plate, in plate order."""
+        known = self.__dict__.get("_zoe_case") or {}
+        out: dict = {}
+        for o in self.objects:
+            if o.uid in known:
+                case, teeth = known[o.uid]
+                out.setdefault(case, [teeth, []])[1].append(o.uid)
+        return [(c, t, u) for c, (t, u) in out.items()]
+
+    def _fill_zoe_legend(self):
+        lay = self.zoe_legend_lay
+        while lay.count():
+            w = lay.takeAt(0).widget()
+            if w is not None:
+                w.deleteLater()
+        cases = self.zoe_cases_on_plate()
+        self.zoe_legend.setVisible(bool(cases))
+        if not cases:
+            return
+        head = QLabel(tr("zoe_cases_on_plate").format(len(cases)))
+        head.setObjectName("Faint")
+        lay.addWidget(head)
+        colours = self.__dict__.get("_zoe_colour") or {}
+        for case, teeth, uids in cases:
+            b = QToolButton()
+            b.setAutoRaise(True)
+            b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+            b.setIcon(theme.icon("cube", colours.get(case) or theme.TEXT_DIM, 14))
+            b.setText(case + (f"  ·  {teeth}" if teeth else "") + f"  ({len(uids)})")
+            b.setToolTip(tr("zoe_legend_tip"))
+            b.clicked.connect(lambda _=False, uids=uids: self.select_zoe_case(uids))
+            lay.addWidget(b)
+        tick = QCheckBox(tr("zoe_colour_by_case"))
+        tick.setChecked(self.zoe_colour_on())
+        tick.toggled.connect(self._zoe_colour_toggled)
+        lay.addWidget(tick)
+
+    def select_zoe_case(self, uids: list):
+        from .viewer import SEL_ADD
+        uids = [u for u in uids if self._item(u) is not None]
+        if not uids:
+            return
+        self._select_uid(uids[0])
+        for u in uids[1:]:
+            self._select_uid(u, SEL_ADD)
+
+    def _zoe_colour_toggled(self, on: bool):
+        self.store.setValue("zoe_colour_by_case", "true" if on else "false")
+        self._objects_changed(refresh_list=False)
 
     # ================================================================ one-click plate
     def one_click_plate(self):
@@ -4241,7 +4311,8 @@ class MainWindow(QMainWindow):
                 self.viewer.set_object_regions(o.uid, [(p["faces"], self.filament_colour_rgb(p["filament"], cfg))
                                                        for p in o.filament_parts] or None)
             else:
-                self.viewer.set_object_color(o.uid, dental_shades.display_rgb(o.material))
+                own = self._zoe_case_colour(o)
+                self.viewer.set_object_color(o.uid, zoe_rgb(own) if own else dental_shades.display_rgb(o.material))
                 self.viewer.set_object_regions(o.uid, [(r["faces"], dental_shades.display_rgb(r["shade"]))
                                                        for r in o.regions] or None)
             self.viewer.set_object_supports(o.uid, self._support_preview_async(o, cfg))
@@ -9099,7 +9170,8 @@ class MainWindow(QMainWindow):
         from .zoe_dialog import ZoeDialog
         ZoeDialog(self).exec()
 
-    def load_from_zoe(self, paths: list, info: dict, day, label: str, printer: str) -> None:
+    def load_from_zoe(self, paths: list, info: dict, day, label: str, printer: str, colours: dict | None = None,
+                      arrange: tuple | None = None) -> None:
         """Load ZOE's files (``info`` = {path: (case, teeth)}) onto the plate as any opened file, remember
         which case each part belongs to (for the print log and ZOE's status), and tell what did not fit."""
         from .. import zoe
@@ -9109,11 +9181,17 @@ class MainWindow(QMainWindow):
         new = [o for o in self.objects if o.uid not in before]
         cases = self.__dict__.setdefault("_zoe_case", {})
         days = self.__dict__.setdefault("_zoe_day", {})
+        self.__dict__.setdefault("_zoe_colour", {}).update(colours or {})
         for o in new:
             path = self._model_path.get(o.uid, "")
             if path in info:
                 cases[o.uid] = info[path]
                 days[o.uid] = day
+        if arrange is not None and new and not [o for o in self.objects if o.uid in before and o.role != "cutter"]:
+            # an empty plate gets the planned plate: laid out the way the fit check placed it
+            plate, options = arrange
+            if self._in_background(lambda: zoe.fits([o for o in new if o.role != "cutter"], plate, options, False)):
+                self._refresh_objects()
         cfg = self.settings.config()
         off = out_of_bounds(new, cfg["bed_x"], cfg["bed_y"], cfg.get("max_z", 1e9), rect=plate_rect(cfg),
                             region=plate_region(cfg))
@@ -9125,6 +9203,8 @@ class MainWindow(QMainWindow):
             self.status.setText(tr("zoe_loaded_off").format(len(loaded), len(off), ", ".join(outside)))
         else:
             self.status.setText(tr("zoe_loaded").format(len(loaded), len(new)))
+        self._fill_zoe_legend()
+        self._objects_changed(refresh_list=False)
 
     def history_dialog(self):
         from .history_dialog import HistoryDialog

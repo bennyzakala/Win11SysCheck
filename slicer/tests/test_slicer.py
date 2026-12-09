@@ -15558,6 +15558,66 @@ def test_zoe_list_gives_what_to_print_checks_the_files_and_shares_cases_over_pla
     assert one[0]["cases"] == ["A", "B"] and one[-1].get("later") and one[-1]["cases"] == ["C"]   # 2 x 2 arches fit
 
 
+def test_zoe_board_moves_cases_between_plates_only_when_they_fit_and_leaves_room_for_rafts():
+    """Stage 2: the raft's margin and the lift count in the fit; a case dragged to another plate moves only
+    when it fits there; split dies join their case again; the board is saved and rebuilt for the day."""
+    from unislicer import layout, primitives, zoe
+    from unislicer.scene import SceneObject
+
+    def case(n, jaw=(60, 50, 15), dies=0):
+        return (n, [(SceneObject.from_mesh(primitives.box(*jaw)), "model")]
+                + [(SceneObject.from_mesh(primitives.box(12, 12, 14)), "die") for _ in range(dies)])
+    cfg = {"technology": "sla", "support_enable": True, "sla_raft_type": "solid", "sla_raft_margin": 2.0,
+           "sla_elevation": 5.0, "sla_raft_thickness": 1.0}
+    assert zoe.raft_allowance(cfg) == (2.0, 6.0)
+    assert zoe.raft_allowance({**cfg, "sla_raft_type": "mini"}) == (1.0, 6.0)
+    assert zoe.raft_allowance({**cfg, "sla_raft_type": "none"}) == (0.0, 5.0)
+    assert zoe.raft_allowance({**cfg, "support_enable": False}) == (0.0, 0.0)
+    opts = layout.LayoutOptions(spacing=2.0, margin=2.0)
+    plate = (0.0, 0.0, 130.0, 110.0)
+    snug = (0.0, 0.0, 136.0, 112.0)
+    four = [case(n) for n in "ABCD"]
+    assert len(zoe.plan_plates(four, snug, opts)) == 1                                        # 2 x 2 fit bare
+    roomy = zoe.with_allowance(opts, 2.0)
+    assert (roomy.spacing, roomy.margin) == (6.0, 4.0)
+    four = [case(n) for n in "ABCD"]
+    with_rafts = zoe.plan_plates(four, snug, roomy)
+    assert len(with_rafts) == 2                                     # the rafts take the room of the fourth
+    tall = zoe.plan_plates([case("T", (40, 30, 172))], plate, opts, lift=6.0, max_z=175.0)
+    assert tall[0]["too_tall"] == ["T"]
+    # the board: move a case to a full plate - refused, nothing changes; to a plate with room - moved
+    plates = zoe.plan_plates([case(n) for n in "ABCDE"], plate, opts)
+    assert [p["cases"] for p in plates] == [["A", "B", "C", "D"], ["E"]]
+    assert not zoe.move_entry(plates, 1, 0, 0, plate, opts)
+    assert [p["cases"] for p in plates] == [["A", "B", "C", "D"], ["E"]]
+    assert zoe.move_entry(plates, 0, 0, 1, plate, opts)
+    assert [p["cases"] for p in plates] == [["B", "C", "D"], ["E", "A"]]
+    assert zoe.move_entry(plates, 1, 0, 2, plate, opts)              # to a new plate
+    assert [p["cases"] for p in plates] == [["B", "C", "D"], ["A"], ["E"]]
+    assert zoe.move_entry(plates, 2, 0, 1, plate, opts)              # the plate left empty goes away
+    assert len(plates) == 2
+    for p in plates:                                               # each plate laid out on its own
+        assert not layout.auto_layout(zoe.plate_objects(p), plate, opts)
+    assert 0.3 < zoe.fill_ratio(plates[0], 130 * 110) < 1.0
+    plates[0]["locked"] = True
+    assert not zoe.move_entry(plates, 0, 0, 1, plate, opts)          # a sent plate stays as it is
+    # split dies join their case again when moved back to it
+    groups = [case("S", (60, 50, 15), dies=2)]
+    plates = [{"entries": [("S", "main", [x for x in groups[0][1] if x[1] == "model"])]},
+              {"entries": [("S", "dies", [x for x in groups[0][1] if x[1] == "die"])]}]
+    for p in plates:
+        zoe.refresh_plate(p)
+    assert plates[0]["split"] == ["S"]
+    assert zoe.move_entry(plates, 1, 0, 0, plate, opts)
+    assert len(plates) == 1 and plates[0]["entries"][0][1] == "all" and len(plates[0]["objects"]) == 3
+    # kept for the day and rebuilt from the day's parts; a case no longer listed is left out
+    saved = zoe.plan_to_json([{"entries": [("A", "all", []), ("X", "all", [])]}, {"entries": [("B", "all", [])]}])
+    got, used = zoe.plan_from_json(saved, dict([case("A"), case("B")]))
+    assert [p["cases"] for p in got] == [["A"], ["B"]] and used == {"A", "B"}
+    left = zoe.place_rest(got, [case("C")[0:1] + ("all", case("C")[1])], plate, opts)
+    assert not left and got[0]["cases"] == ["A", "C"]
+
+
 def _zoe_window_check() -> None:
     """Jobs from ZOE in the real program (own process): MODEL only when it opens, the amber cases not picked,
     loading straight from the server folder, "loaded" then "sent" for ZOE, and the print log gets ZOE's case
@@ -15611,6 +15671,81 @@ def _zoe_window_check() -> None:
     assert {r["sod"] for r in dlg.visible()} == {"SOD260052673", "SOD260051231"}   # sent cases leave "ready"
     dlg.close()
     w.close()
+
+
+def _zoe_board_check() -> None:
+    """Stage 2 in the real program: ZOE's suggested printer picked, the day's board with a case dragged to a
+    new plate, plate 2 loaded from the board, the board kept for the day, and the cases in colour on the
+    plate with a legend that selects a case's parts."""
+    import datetime as dt
+    import json
+    from PySide6.QtWidgets import QApplication
+    from unislicer import zoe
+    from unislicer.gui.main_window import MainWindow
+    from unislicer.gui.zoe_dialog import ZoeDialog
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow()
+    home = os.path.expanduser("~")
+    day = dt.date.today()
+    root, status = os.path.join(home, "Design Finish"), os.path.join(home, "_unislicer", "status")
+    m = _zoe_day(root, day)
+    for job in m["jobs"]:
+        if job["sod"] in ("SOD260050564", "SOD260050975"):
+            job["printer_hint"] = "Sonic LS+"
+    with open(os.path.join(root, zoe.day_name(day), "manifest.json"), "w", encoding="utf-8") as fh:
+        json.dump(m, fh)
+    w.store.setValue("zoe_root", root)
+    w.store.setValue("zoe_status", status)
+    w.settings.select_printer("phrozen_sonic_cs_plus")
+    dlg = ZoeDialog(w)
+    dlg.show()
+    app.processEvents()
+    assert dlg.printer.currentData() == "phrozen_sonic_ls_plus"          # ZOE's hint picked the printer
+    assert dlg.table.item(0, 7).text().strip("\u2066\u2069") == "Sonic LS+"
+    board = dlg.open_board(show=False)
+    assert board is not None and sum(len(p["cases"]) for p in board.plates) == 2
+    first = len(board.plates)
+    case = board.plates[0]["entries"][0][0]
+    assert board.move(0, 0, len(board.plates))                         # dragged onto a new plate
+    assert len(board.plates) == first + 1 and board.plates[-1]["cases"] == [case]
+    assert len(board.lists) == len(board.plates) and board.lists[-1].count() == 1
+    assert len(dlg.saved_plan()["plates"]) == first + 1                 # kept for the day
+    board.load(len(board.plates) - 1)
+    app.processEvents()
+    on_plate = w.zoe_cases_on_plate()
+    assert [c for c, _, _ in on_plate] == [case]
+    assert board.plates[-1].get("loaded") and "loaded" not in board.plates[0]
+    # the case's colour on the plate, a legend line that selects its parts, and the switch back
+    uids = on_plate[0][2]
+    colour = w._zoe_colour[case]
+    assert w.zoe_legend.isVisible() or not w.isVisible()
+    assert all(w.viewer.objects[u]["color"] == zoe.rgb(colour) for u in uids)
+    w.select_zoe_case(uids)
+    assert {o.uid for o in w.selected_objects()} == set(uids)
+    w._zoe_colour_toggled(False)
+    assert all(w.viewer.objects[u]["color"] != zoe.rgb(colour) for u in uids)
+    w._zoe_colour_toggled(True)
+    board.close()
+    # opened again later the same day: the same plates, the loaded one marked
+    again = dlg.open_board(show=False)
+    assert [p["cases"] for p in again.plates] == [p["cases"] for p in board.plates]
+    assert again.plates[-1].get("loaded")
+    w._log_plate("network", "Phrozen Sonic LS+", "192.168.10.93", w.objects)
+    dlg.lock_sent(again.plates)
+    assert again.plates[-1].get("locked") and not again.move(len(again.plates) - 1, 0, 0)
+    again.close()
+    dlg.close()
+    w.close()
+
+
+def test_zoe_board_in_the_window_plans_the_day_drags_and_colours_the_cases(tmp_path):
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
+            "import test_slicer; test_slicer._zoe_board_check(); print('ok')")
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
 
 
 def test_zoe_window_loads_the_days_cases_from_the_server_and_tells_zoe(tmp_path):

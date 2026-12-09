@@ -213,42 +213,254 @@ def read_status(status_root: str, day: _dt.date) -> dict:
 
 # ---- how many fit ----------------------------------------------------------------------------------------
 
-def plan_plates(groups: list, plate, options, allow_split: bool = False, max_plates: int = 0) -> list[dict]:
+CASE_COLOURS = ("#4F8CFF", "#F5B14C", "#5FD39A", "#E0679C", "#A27CF0", "#4FD0D9", "#E8805A", "#C9D36B",
+                "#8FB3FF", "#F0D27A", "#9BE3C0", "#F2A3C4")
+
+
+def case_colour(i: int) -> str:
+    """The plate colour of the i-th case (screen only, never printed)."""
+    return CASE_COLOURS[i % len(CASE_COLOURS)]
+
+
+def rgb(hex_colour: str) -> tuple:
+    h = hex_colour.lstrip("#")
+    return tuple(int(h[k:k + 2], 16) / 255.0 for k in (0, 2, 4))
+
+
+def raft_allowance(cfg: dict) -> tuple[float, float]:
+    """(border, lift) in mm that supports add to a part: the raft's margin around its outline and how far it
+    is raised (support height + raft). Nothing when the plate prints without supports."""
+    if cfg.get("technology", "sla") != "sla" or not cfg.get("support_enable"):
+        return 0.0, 0.0
+    kind = str(cfg.get("sla_raft_type", "solid") or "solid")
+    margin = max(0.0, float(cfg.get("sla_raft_margin", 0.0) or 0.0))
+    lift = max(0.0, float(cfg.get("sla_elevation", 0.0) or 0.0))
+    if kind != "none":
+        lift += max(0.0, float(cfg.get("sla_raft_thickness", 0.0) or 0.0))
+    border = 0.0 if kind in ("none", "tiny") else margin * 0.5 if kind == "mini" else margin
+    return border, lift
+
+
+def with_allowance(options, border: float):
+    """Layout options that leave room for each part's raft: every part grows by ``border`` on all sides."""
+    import dataclasses
+    if border <= 0:
+        return options
+    return dataclasses.replace(options, spacing=options.spacing + 2 * border, margin=options.margin + border)
+
+
+def too_tall(items, lift: float, max_z: float) -> bool:
+    return bool(max_z) and any(float(o.world_size()[2]) + lift > max_z + 1e-6 for o, _ in items)
+
+
+def _usable_area(plate, options) -> float:
+    if isinstance(plate, (tuple, list)):
+        x0, y0, x1, y1 = (float(v) for v in plate[:4])
+        m = options.margin if (x1 - x0) > 2 * options.margin and (y1 - y0) > 2 * options.margin else 0.0
+        return max(0.0, (x1 - x0 - 2 * m) * (y1 - y0 - 2 * m))
+    inner = plate.buffer(-options.margin) if options.margin > 0 else plate
+    return float((inner if not inner.is_empty else plate).area)
+
+
+def fits(objs: list, plate, options, thorough: bool = True) -> bool:
+    """Do these parts fit on one plate? A quick sum of their outlines first (too much is "no" at once), then
+    rows, then true outlines turned in quarter turns, then the user's own layout (free turning takes ~10 s
+    for a full plate, so it is tried only when ``thorough`` and the quarter turns left one part over). What
+    one of them places is a plate the window can lay out too; the parts are left where it put them."""
+    import dataclasses
+
+    from . import layout
+    if not objs:
+        return True
+    need = sum(layout.footprint(o).buffer(options.spacing / 2.0).area for o in objs)
+    if need > _usable_area(plate, options) * 1.02:
+        return False
+    if not layout.auto_layout(objs, plate, dataclasses.replace(options, strategy="box")):
+        return True
+    left = None
+    if options.strategy != "box" and (options.strategy, options.rotation) != ("contour", "90"):
+        quarter = dataclasses.replace(options, strategy="contour", rotation="90" if options.rotation == "free"
+                                      else options.rotation)
+        left = layout.auto_layout(objs, plate, quarter)
+        if not left:
+            return True
+        if quarter == options or not thorough or len(left) > 1:
+            return False
+    elif options.strategy == "box":
+        return False
+    return not layout.auto_layout(objs, plate, options)
+
+
+def plan_plates(groups: list, plate, options, allow_split: bool = False, max_plates: int = 0,
+                lift: float = 0.0, max_z: float = 0.0) -> list[dict]:
     """Share the chosen cases out over plates. ``groups`` = [(case, [(SceneObject, kind), ...])], biggest
     first is best. A case stays on one plate; with ``allow_split`` its dies may go to a later plate when the
-    case does not fit whole. Returns [{"cases": [case...], "objects": [...], "split": [case...]}]; a case too
-    big for an empty plate gets a plate of its own with "too_big"."""
-    from . import layout
+    case does not fit whole. Returns [{"cases": [case...], "objects": [...], "split": [case...],
+    "entries": [(case, part, items)], "too_tall": [case...]}] (part = "all", "main" or "dies"); a case too
+    big for an empty plate gets a plate of its own with "too_big". ``options`` may already leave room for
+    rafts (with_allowance); a part higher than ``max_z`` once raised by ``lift`` is named in "too_tall"."""
+    def fit(objs, thorough=True) -> bool:
+        return fits(objs, plate, options, thorough)
 
-    def fits(objs) -> bool:
-        return not layout.auto_layout(objs, plate, options)
+    def new():
+        return {"cases": [], "objects": [], "split": [], "entries": [], "too_tall": []}
 
-    pending = [(c, list(items)) for c, items in groups if items]
+    def add(cur, case, part, items):
+        if case not in cur["cases"]:
+            cur["cases"].append(case)
+        cur["objects"] += [o for o, _ in items]
+        cur["entries"].append((case, part, list(items)))
+        if too_tall(items, lift, max_z) and case not in cur["too_tall"]:
+            cur["too_tall"].append(case)
+
+    pending = [(c, "all", list(items)) for c, items in groups if items]
     plates = []
     while pending and (not max_plates or len(plates) < max_plates):
-        cur = {"cases": [], "objects": [], "split": []}
+        cur = new()
         rest = []
-        for case, items in pending:
+        misses = 0
+        for case, part, items in pending:
             objs = [o for o, _ in items]
-            if fits(cur["objects"] + objs):
-                cur["cases"].append(case)
-                cur["objects"] += objs
+            if misses >= 3 and cur["cases"]:  # this plate is full: three cases in a row did not fit
+                rest.append((case, part, items))
                 continue
-            if allow_split:
+            if fit(cur["objects"] + objs, False):      # quick tries only: a day of 27 cases in about a minute
+                misses = 0
+                add(cur, case, part, items)
+                continue
+            if allow_split and part == "all":
                 main = [(o, k) for o, k in items if k not in DIE_KINDS]
                 dies = [(o, k) for o, k in items if k in DIE_KINDS]
-                if main and dies and fits(cur["objects"] + [o for o, _ in main]):
-                    cur["cases"].append(case)
-                    cur["objects"] += [o for o, _ in main]
+                if main and dies and fit(cur["objects"] + [o for o, _ in main], False):
+                    add(cur, case, "main", main)
                     cur["split"].append(case)
-                    rest.append((case, dies))
+                    rest.append((case, "dies", dies))
+                    misses = 0
                     continue
-            rest.append((case, items))
+            misses += 1
+            rest.append((case, part, items))
         if not cur["cases"]:                  # the first case left does not fit even on an empty plate
-            case, items = rest.pop(0)
-            cur = {"cases": [case], "objects": [o for o, _ in items], "split": [], "too_big": True}
+            case, part, items = rest.pop(0)
+            cur = new()
+            add(cur, case, part, items)
+            cur["too_big"] = True
+        else:
+            fit(cur["objects"], False)        # laid out again as a plate of their own (a miss moved them)
         plates.append(cur)
         pending = rest
     if pending:
-        plates.append({"cases": [c for c, _ in pending], "objects": [], "split": [], "later": True})
+        plates.append({"cases": list(dict.fromkeys(c for c, _, _ in pending)), "objects": [], "split": [],
+                       "entries": [], "too_tall": [], "later": True})
     return plates
+
+
+# ---- the day's plates on the board (drag a case between plates) ------------------------------------------
+
+def plate_objects(plate: dict) -> list:
+    return [o for _, _, items in plate["entries"] for o, _ in items]
+
+
+def refresh_plate(plate: dict, lift: float = 0.0, max_z: float = 0.0) -> dict:
+    """Recompute a board plate's summary fields from its entries."""
+    plate["cases"] = list(dict.fromkeys(c for c, _, _ in plate["entries"]))
+    plate["objects"] = plate_objects(plate)
+    plate["split"] = [c for c, part, _ in plate["entries"] if part == "main"]
+    plate["too_tall"] = [c for c, _, items in plate["entries"] if too_tall(items, lift, max_z)]
+    return plate
+
+
+def move_entry(plates: list, src: int, row: int, dst: int, plate, options, lift: float = 0.0,
+               max_z: float = 0.0) -> bool:
+    """Move one case (entry ``row`` of plate ``src``) to plate ``dst`` (``dst == len(plates)`` = a new
+    plate). True when it fits there and was moved; False leaves everything as it was. An empty plate left
+    behind is removed."""
+    if not (0 <= src < len(plates)) or not (0 <= row < len(plates[src]["entries"])) or src == dst:
+        return False
+    if not (0 <= dst <= len(plates)) or plates[src].get("locked") or (dst < len(plates) and plates[dst].get("locked")):
+        return False
+    entry = plates[src]["entries"][row]
+    target = plate_objects(plates[dst]) if dst < len(plates) else []
+    if not fits(target + [o for o, _ in entry[2]], plate, options, False):
+        for i in {src, dst}:                                   # put both plates back as they were
+            if i < len(plates) and plates[i]["entries"]:
+                fits(plate_objects(plates[i]), plate, options, False)
+        return False
+    if dst == len(plates):
+        plates.append({"entries": []})
+    plates[src]["entries"].pop(row)
+    twin = next((k for k, (c, part, _) in enumerate(plates[dst]["entries"])
+                 if c == entry[0] and {part, entry[1]} == {"main", "dies"}), None)
+    if twin is not None:                      # a split case whole again: its dies back with the models
+        c, part, items = plates[dst]["entries"][twin]
+        plates[dst]["entries"][twin] = (c, "all", items + entry[2])
+    else:
+        plates[dst]["entries"].append(entry)
+    for i in (src, dst):
+        refresh_plate(plates[i], lift, max_z)
+        plates[i].pop("too_big", None)
+    if not plates[src]["entries"]:
+        plates.pop(src)
+    else:
+        fits(plate_objects(plates[src]), plate, options, False)
+    return True
+
+
+def place_rest(plates: list, entries: list, plate, options, lift: float = 0.0, max_z: float = 0.0) -> list:
+    """Put cases not on any plate yet ([(case, part, items)]) on the first open plate they fit, else on new
+    plates. Returns the entries that fit nowhere (too big even for an empty plate)."""
+    left = []
+    for entry in entries:
+        objs = [o for o, _ in entry[2]]
+        for p in plates:
+            if not p.get("locked") and fits(plate_objects(p) + objs, plate, options, False):
+                p["entries"].append(entry)
+                refresh_plate(p, lift, max_z)
+                break
+        else:
+            if not fits(list(objs), plate, options, False):
+                left.append(entry)
+                continue
+            plates.append(refresh_plate({"entries": [entry]}, lift, max_z))
+    for p in plates:
+        if not p.get("locked") and p["entries"]:
+            fits(plate_objects(p), plate, options, False)
+    return left
+
+
+def fill_ratio(plate: dict, area: float, border: float = 0.0) -> float:
+    """How much of the plate the parts (with their rafts) cover, 0..1."""
+    from . import layout
+    if area <= 0:
+        return 0.0
+    total = 0.0
+    for o in plate_objects(plate):
+        shape = layout.footprint(o)
+        total += (shape.buffer(border).area if border > 0 else shape.area)
+    return min(1.0, total / area)
+
+
+def plan_to_json(plates: list) -> list:
+    return [[[c, part] for c, part, _ in p["entries"]] for p in plates]
+
+
+def plan_from_json(data, groups: dict) -> tuple[list, set]:
+    """A saved board ([[ [case, part], ...], ...]) rebuilt on today's parts ``groups`` = {case: [(obj, kind)]}.
+    Returns (plates, cases used); cases no longer there are left out."""
+    plates, used = [], set()
+    for saved in data if isinstance(data, list) else []:
+        entries = []
+        for item in saved if isinstance(saved, list) else []:
+            if not (isinstance(item, list) and len(item) == 2) or item[0] not in groups:
+                continue
+            case, part = str(item[0]), str(item[1])
+            items = groups[case]
+            if part == "main":
+                items = [(o, k) for o, k in items if k not in DIE_KINDS]
+            elif part == "dies":
+                items = [(o, k) for o, k in items if k in DIE_KINDS]
+            if items and (case, part) not in used:
+                entries.append((case, part, items))
+                used.add((case, part))
+        if entries:
+            plates.append(refresh_plate({"entries": entries}))
+    return plates, {c for c, _ in used}

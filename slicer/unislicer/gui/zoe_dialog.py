@@ -3,7 +3,9 @@ before loading, planned over plates for the chosen printer, and loaded straight 
 What was loaded or sent is written to UniSlicer's own status folder for ZOE to show (unislicer.zoe)."""
 from __future__ import annotations
 
+import copy
 import datetime as _dt
+import json
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor
@@ -39,6 +41,20 @@ def parts_text(parts: list) -> str:
     return " · ".join(bits)
 
 
+def _ltr(text: str) -> str:
+    """A Latin name such as "LS+" kept in its own order inside a right-to-left table."""
+    return "\u2066" + text + "\u2069" if text else ""
+
+
+def _norm(text: str) -> str:
+    return "".join(ch for ch in str(text).lower() if ch.isalnum() or ch == "+")
+
+
+def _area(group) -> float:
+    """Sort key: the biggest case first (packs best)."""
+    return -sum(float(o.world_size()[0] * o.world_size()[1]) for o, _ in group[1])
+
+
 class ZoeDialog(QDialog):
     def __init__(self, window, parent=None, today: _dt.date | None = None):
         super().__init__(parent or window)
@@ -47,6 +63,8 @@ class ZoeDialog(QDialog):
         self.setWindowTitle(tr("zoe_title"))
         self.resize(1240, 700)
         self.rows: list[dict] = []
+        self.pristine: dict = {}
+        self.order: dict = {}
         self.status: dict = {}
         self.plates: list[dict] = []
         self.planned_for: tuple = ()
@@ -90,14 +108,14 @@ class ZoeDialog(QDialog):
         lay.addLayout(top)
 
         cols = ["", tr("hist_c_case"), tr("zoe_c_department"), tr("hist_c_kind"), tr("zoe_c_teeth"),
-                tr("zoe_c_parts"), tr("zoe_c_state"), tr("zoe_c_note")]
+                tr("zoe_c_parts"), tr("zoe_c_state"), tr("zoe_c_hint"), tr("zoe_c_note")]
         self.table = QTableWidget(0, len(cols))
         self.table.setHorizontalHeaderLabels(cols)
         self.table.verticalHeader().hide()
         self.table.setShowGrid(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        for c, w in enumerate((34, 150, 80, 110, 120, 300, 90)):
+        for c, w in enumerate((34, 150, 80, 110, 120, 300, 90, 110)):
             self.table.setColumnWidth(c, w)
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.itemChanged.connect(self._ticked)
@@ -149,8 +167,8 @@ class ZoeDialog(QDialog):
         self.plate_pick.setVisible(False)
         self.plate_pick.currentIndexChanged.connect(self._plate_label)
         bot.addWidget(self.plate_pick)
-        self.split_btn = QPushButton(theme.icon("grid", theme.TEXT, 16), tr("zoe_split_plates") + "…")
-        self.split_btn.clicked.connect(lambda: self.plan(max_plates=0))
+        self.split_btn = QPushButton(theme.icon("grid", theme.TEXT, 16), tr("zoe_board") + "…")
+        self.split_btn.clicked.connect(self.open_board)
         bot.addWidget(self.split_btn)
         self.count = QLabel("")
         self.count.setObjectName("Faint")
@@ -181,6 +199,8 @@ class ZoeDialog(QDialog):
             self._fill()
             return
         self.rows = zoe.job_rows(manifest)
+        self.pristine = {r["sod"]: copy.deepcopy(r) for r in self.rows}
+        self.order = {r["sod"]: i for i, r in enumerate(self.rows)}
         self.status = zoe.read_status(status_root, day)
         when = str(manifest.get("written_at", ""))[11:16]
         n = sum(1 for r in self.rows if r["resin"])
@@ -188,6 +208,28 @@ class ZoeDialog(QDialog):
         self._departments(zoe.resin_departments(manifest))
         self._forget_plan()
         self._fill()
+        self._suggest_printer()
+
+    def _suggest_printer(self):
+        """ZOE's printer_hint: when every chosen case names the same printer, pick it (the user may change it)."""
+        hints = {r.get("printer_hint", "").strip() for r in self.chosen()}
+        if len(hints) != 1 or not next(iter(hints)):
+            return
+        want = _norm(next(iter(hints)))
+        for i in range(self.printer.count()):
+            if want and (want in _norm(self.printer.itemText(i)) or want == _norm(str(self.printer.itemData(i)))):
+                if i != self.printer.currentIndex():
+                    self.printer.setCurrentIndex(i)
+                    self.result.setText(tr("zoe_hint_picked").format(self.printer.itemText(i)))
+                return
+
+    def row_of(self, case: str) -> dict | None:
+        return next((r for r in self.rows if r["sod"] == case), None) or getattr(self, "pristine", {}).get(case)
+
+    def case_colour(self, case: str) -> str:
+        """A case keeps one colour all day: its place in ZOE's list."""
+        order = getattr(self, "order", {})
+        return zoe.case_colour(order.get(case, len(order) + abs(hash(case)) % 7))
 
     def _departments(self, names: list[str]):
         while self.dept_box.count():
@@ -246,12 +288,12 @@ class ZoeDialog(QDialog):
             if st:
                 notes.insert(0, " · ".join(x for x in (st.get("printer", ""), st.get("plate", ""), st.get("computer", "")) if x))
             cells = (r["sod"], r["department"], tr(SIZE_KEYS.get(r["size_class"], "zoe_s_unknown")), teeth,
-                     parts_text(r["parts"]), state, " · ".join(n for n in notes if n))
+                     parts_text(r["parts"]), state, _ltr(r.get("printer_hint", "")), " · ".join(n for n in notes if n))
             for c, text in enumerate(cells, 1):
                 it = QTableWidgetItem(text)
                 if done:
                     it.setForeground(QBrush(GREY))
-                elif c == 7 and r["warnings"]:
+                elif c == 8 and r["warnings"]:
                     it.setForeground(QBrush(AMBER))
                 self.table.setItem(i, c, it)
         self.table.blockSignals(False)
@@ -366,9 +408,28 @@ class ZoeDialog(QDialog):
             return groups, bad
         return self.mw._in_background(work)
 
-    def plan(self, max_plates: int = 0):
+    def _fit_setup(self, groups):
+        """(plate, layout options with room for rafts, raft border, lift, build height) for the printer and
+        resin chosen in the main window; parts that get a "raft & label" tab are marked for the layout."""
         from .. import layout
         from ..scene import plate_area
+        cfg = self.mw.settings.config()
+        opts = self.mw._layout_defaults()
+        options = layout.LayoutOptions(**{k: opts[k] for k in ("strategy", "spacing", "margin", "rotation", "anchor",
+                                                               "sort")})
+        border, lift = zoe.raft_allowance(cfg)
+        tab = cfg.get("technology") == "sla" and bool(cfg.get("support_enable")) and \
+            cfg.get("sla_raft_type") == "raft_label"
+        for _case, items in groups:
+            for o, _k in items:
+                o.__dict__["raft_tab"] = tab
+        return plate_area(cfg), zoe.with_allowance(options, border), border, lift, float(cfg.get("max_z", 0) or 0)
+
+    def _plate_and_options(self):
+        plate, options, _b, _l, _z = self._fit_setup([])
+        return plate, options
+
+    def plan(self, max_plates: int = 0):
         rows = self.chosen()
         if not rows or not self._ambiguous_choice(rows):
             return
@@ -376,16 +437,11 @@ class ZoeDialog(QDialog):
         groups, bad = self._read_groups(rows)
         if bad:
             self._report_bad(bad)
-        cfg = self.mw.settings.config()
-        opts = self.mw._layout_defaults()
-        options = layout.LayoutOptions(**{k: opts[k] for k in ("strategy", "spacing", "margin", "rotation", "anchor",
-                                                               "sort")})
-        def area(g):
-            return -sum(float(o.world_size()[0] * o.world_size()[1]) for o, _ in g[1])
-        groups.sort(key=area)                                       # the big cases first pack best
-        plates = self.mw._in_background(lambda: zoe.plan_plates(groups, plate_area(cfg), options,
+        plate, options, border, lift, max_z = self._fit_setup(groups)
+        groups.sort(key=_area)                                      # the big cases first pack best
+        plates = self.mw._in_background(lambda: zoe.plan_plates(groups, plate, options,
                                                                 allow_split=self.split.isChecked(),
-                                                                max_plates=max_plates))
+                                                                max_plates=max_plates, lift=lift, max_z=max_z))
         self.plates = [p for p in plates if not p.get("later")]
         later = [p for p in plates if p.get("later")]
         self.planned_for = tuple(r["sod"] for r in rows)
@@ -393,11 +449,15 @@ class ZoeDialog(QDialog):
         first = self.plates[0] if self.plates else {"cases": [], "objects": []}
         self.bar.setRange(0, max(1, total))
         self.bar.setValue(len(first["objects"]))
-        text = tr("zoe_fit").format(len(first["objects"]), total, len(first["cases"]))
+        text = tr("zoe_fit_all").format(len(first["objects"]), total, len(first["cases"]),
+                                        tr("zoe_with_raft") if (border or lift) else tr("zoe_no_supports"))
         if first.get("too_big"):
             text = tr("zoe_too_big").format(first["cases"][0])
         if first.get("split"):
             text += " " + tr("zoe_split_note").format(", ".join(first["split"]))
+        tall = [c for p in self.plates for c in p.get("too_tall", [])]
+        if tall:
+            text += "<br>⚠ " + tr("zoe_too_tall").format(", ".join(dict.fromkeys(tall)))
         if len(self.plates) > 1:
             text += "<br>" + tr("zoe_plates").format(len(self.plates))
         elif later:
@@ -431,41 +491,131 @@ class ZoeDialog(QDialog):
             return
         if self.plates and self.planned_for == tuple(r["sod"] for r in rows):
             i = max(0, self.plate_pick.currentIndex())
-            cases = self.plates[i]["cases"]
-            split = set(self.plates[i].get("split", []))
+            entries = [(c, part) for c, part, _ in self.plates[i].get("entries", [])] or \
+                [(c, "main" if c in self.plates[i].get("split", []) else "all") for c in self.plates[i]["cases"]]
             label = f"{i + 1}/{len(self.plates)}"
         else:
             if not self._ambiguous_choice(rows):
                 return
-            cases, split, label = [r["sod"] for r in rows], set(), ""
-        by_case = {r["sod"]: r for r in rows}
-        paths, info = [], {}
-        for case in dict.fromkeys(cases):
-            r = by_case.get(case)
+            entries, label = [(r["sod"], "all") for r in rows], ""
+        self.load_entries(entries, label)
+
+    def load_entries(self, entries: list, label: str) -> bool:
+        """Load these cases ([(case, part)], part "all" / "main" = without its dies / "dies") onto the main
+        window's plate straight from the server. False when nothing could be loaded."""
+        paths, info, bad = [], {}, []
+        for case, part in entries:
+            r = self.row_of(case)
             if r is None:
                 continue
-            for p in r["parts"]:
-                if case in split and p.get("kind") in zoe.DIE_KINDS:
-                    continue                      # its dies go with a later plate
-                if p["path"] not in info and not zoe.check_part(p):
-                    paths.append(p["path"])
-                    info[p["path"]] = (case, " ".join(map(str, r["teeth"])))
-        bad = [(by_case[c]["sod"], p["path"], zoe.check_part(p)) for c in cases if c in by_case
-               for p in by_case[c]["parts"] if p["path"] not in info and zoe.check_part(p)]
+            parts = r["parts"] or (self.pristine.get(case) or {}).get("parts", [])
+            for p in parts:
+                die = p.get("kind") in zoe.DIE_KINDS
+                if (part == "main" and die) or (part == "dies" and not die):
+                    continue                      # the rest of the case goes with another plate
+                if p["path"] in info:
+                    continue
+                why = zoe.check_part(p)
+                if why:
+                    bad.append((case, p["path"], why))
+                    continue
+                paths.append(p["path"])
+                info[p["path"]] = (case, " ".join(map(str, r["teeth"])))
         if bad:
             self._report_bad(bad)
         if not paths:
-            return
+            return False
         from .. import profiles
         name = profiles.load("printers").get(self.printer.currentData() or "", {}).get("name", "")
-        self.mw.load_from_zoe(paths, info, self.current_day(), label, name or self.printer.currentText())
+        colours = {case: self.case_colour(case) for case, _ in info.values()}
+        plate, options = self._plate_and_options()
+        self.mw.load_from_zoe(paths, info, self.current_day(), label, name or self.printer.currentText(),
+                              colours=colours, arrange=(plate, options))
         self.status = zoe.read_status(roots(self.store)[1], self.current_day())
-        for r in rows:                     # what is on a plate now leaves the list; a split case keeps its dies
-            r["parts"] = [p for p in r["parts"] if p["path"] not in info]
-            if r["sod"] in {case for case, _ in info.values()}:
+        loaded = {case for case, _ in info.values()}
+        for r in self.rows:                # what is on a plate now leaves the list; a split case keeps its dies
+            if r["sod"] in loaded:
+                r["parts"] = [p for p in r["parts"] if p["path"] not in info]
                 r["checked"] = bool(r["parts"])
         self._forget_plan()
         self._fill()
+        return True
+
+    # ---- the day's board -------------------------------------------------------------------------------
+    def _plan_key(self) -> str:
+        return "zoe_plan_" + zoe.day_name(self.current_day())
+
+    def saved_plan(self) -> dict:
+        try:
+            data = json.loads(str(self.store.value(self._plan_key(), "") or "{}"))
+        except (TypeError, ValueError):
+            data = {}
+        return data if isinstance(data, dict) else {}
+
+    def save_plan(self, plates: list):
+        self.store.setValue(self._plan_key(), json.dumps({
+            "printer": self.printer.currentData() or "", "material": self.material.currentText(),
+            "plates": zoe.plan_to_json(plates),
+            "loaded": [p.get("loaded", "") for p in plates]}))
+
+    def lock_sent(self, plates: list):
+        """A loaded plate whose cases were all sent (by any computer) is locked on the board."""
+        self.status = zoe.read_status(roots(self.store)[1], self.current_day())
+        for p in plates:
+            p["locked"] = bool(p.get("loaded")) and bool(p["cases"]) and all(
+                (self.status.get(c) or {}).get("status") in ("sent", "exported") for c in p["cases"])
+
+    def open_board(self, show: bool = True):
+        """Plan the whole day: every chosen case (and the board kept from earlier today) on plates."""
+        saved = self.saved_plan()
+        same = saved.get("printer") == (self.printer.currentData() or "") and saved.get("plates")
+        rows = self.chosen()
+        wanted = list(dict.fromkeys([r["sod"] for r in rows] +
+                                    ([c for pl in saved["plates"] for c, _ in pl] if same else [])))
+        if not wanted:
+            return None
+        if rows and not self._ambiguous_choice(rows):
+            return None
+        need = []
+        for case in wanted:
+            r = self.row_of(case)
+            if r is None:
+                continue
+            if not r["parts"] and case in self.pristine:      # loaded earlier: read it again for the picture
+                r = dict(self.pristine[case])
+            need.append(r)
+        self.result.setText(tr("zoe_planning"))
+        groups, bad = self._read_groups(need)
+        if bad:
+            self._report_bad(bad)
+        plate, options, border, lift, max_z = self._fit_setup(groups)
+        by_case = {c: items for c, items in groups if items}
+        if same:
+            plates, used = zoe.plan_from_json(saved["plates"], by_case)
+            for p, when in zip(plates, saved.get("loaded") or []):
+                if when:
+                    p["loaded"] = when
+            for p in plates:
+                zoe.refresh_plate(p, lift, max_z)
+                self.mw._in_background(lambda p=p: zoe.fits(zoe.plate_objects(p), plate, options, False))
+            unplaced = [(c, "all", by_case[c]) for c in by_case if c not in used]
+        else:
+            ordered = sorted(((c, by_case[c]) for c in wanted if c in by_case), key=_area)
+            plates = self.mw._in_background(lambda: zoe.plan_plates(ordered, plate, options,
+                                                                    allow_split=self.split.isChecked(),
+                                                                    lift=lift, max_z=max_z))
+            plates = [p for p in plates if not p.get("later")]
+            unplaced = []
+        self.lock_sent(plates)
+        self.save_plan(plates)
+        self.result.setText(tr("zoe_board_sum").format(len(by_case), len(plates), len(unplaced)))
+        from .zoe_board import ZoeBoard
+        title = tr("zoe_board_bar").format(self.printer.currentText(), self.material.currentText())
+        board = ZoeBoard(self, plates, unplaced, plate, options, border, lift, max_z, title)
+        self.board = board
+        if show:
+            board.exec()
+        return board
 
     def _choose_folders(self):
         root, status_root = roots(self.store)

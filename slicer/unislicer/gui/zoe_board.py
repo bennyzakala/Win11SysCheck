@@ -1,0 +1,325 @@
+"""The day's plates from ZOE (stage 2): every chosen case shared out over plates of the chosen printer, with
+room for each part's raft and lift; one column per plate with a small top view in case colours; a case is
+dragged (or moved from its menu) to another plate and checked at once - it moves only when it fits. The
+board is kept for the day (QSettings), so plate 2 can be loaded when the printer is free; a plate whose
+cases were all sent is locked."""
+from __future__ import annotations
+
+import datetime as _dt
+
+from PySide6.QtCore import QPointF, QSize, Qt, QTimer
+from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFrame, QHBoxLayout, QLabel, QListWidget,
+                               QListWidgetItem, QMenu, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout,
+                               QWidget)
+
+from .. import zoe
+from . import theme
+from .i18n import tr
+
+
+def plate_bounds(plate) -> tuple:
+    if isinstance(plate, (tuple, list)):
+        return tuple(float(v) for v in plate[:4])
+    return tuple(float(v) for v in plate.bounds)
+
+
+def plate_size(plate) -> float:
+    x0, y0, x1, y1 = plate_bounds(plate)
+    return plate.area if hasattr(plate, "area") else (x1 - x0) * (y1 - y0)
+
+
+class PlateThumb(QWidget):
+    """A plate seen from above: each part's outline in its case colour."""
+
+    def __init__(self, board, index: int, width: int = 270):
+        super().__init__()
+        self.board, self.index = board, index
+        x0, y0, x1, y1 = plate_bounds(board.plate)
+        self.scale = width / max(1.0, x1 - x0)
+        self.setFixedSize(QSize(width, max(60, int((y1 - y0) * self.scale))))
+
+    def paintEvent(self, _):
+        from .. import layout
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        x0, y0, x1, y1 = plate_bounds(self.board.plate)
+        s = self.scale
+        p.setPen(QPen(QColor(theme.BORDER), 1.5))
+        p.setBrush(QBrush(QColor(theme.SURFACE_2)))
+        p.drawRoundedRect(1, 1, self.width() - 2, self.height() - 2, 6, 6)
+
+        def pt(x, y):
+            # the plate's front is at the bottom; mirrored in a right-to-left window like the 3D view is not
+            return QPointF((x - x0) * s, self.height() - (y - y0) * s)
+        plate = self.board.plates[self.index]
+        for case, _part, items in plate["entries"]:
+            col = QColor(self.board.colour(case))
+            col.setAlphaF(0.85)
+            p.setBrush(QBrush(col))
+            p.setPen(QPen(QColor("#0d1017"), 1))
+            for o, _k in items:
+                shape = layout.footprint(o)
+                for poly in getattr(shape, "geoms", [shape]):
+                    if poly.is_empty or not hasattr(poly, "exterior"):
+                        continue
+                    path = QPainterPath()
+                    pts = list(poly.exterior.coords)
+                    path.moveTo(pt(*pts[0][:2]))
+                    for q in pts[1:]:
+                        path.lineTo(pt(*q[:2]))
+                    path.closeSubpath()
+                    p.drawPath(path)
+        p.end()
+
+
+class CaseList(QListWidget):
+    """A plate's cases; drag one onto another plate's list to move it there."""
+
+    def __init__(self, board, index: int):
+        super().__init__()
+        self.board, self.index = board, index
+        locked = index >= 0 and board.plates[index].get("locked")
+        self.setDragEnabled(not locked)
+        self.setAcceptDrops(not locked)
+        self.setDragDropMode(QAbstractItemView.DragDrop)
+        self.setDefaultDropAction(Qt.MoveAction)
+        self.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.customContextMenuRequested.connect(self._menu)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    def dragEnterEvent(self, e):
+        if isinstance(e.source(), CaseList) and e.source() is not self:
+            e.acceptProposedAction()
+        else:
+            e.ignore()
+
+    def dragMoveEvent(self, e):
+        if isinstance(e.source(), CaseList) and e.source() is not self:
+            e.acceptProposedAction()
+        else:
+            e.ignore()
+
+    def dropEvent(self, e):
+        src = e.source()
+        e.setDropAction(Qt.IgnoreAction)      # the board moves it (or not) and draws itself again
+        e.accept()
+        if isinstance(src, CaseList) and src is not self and src.currentItem() is not None:
+            row = src.currentItem().data(Qt.UserRole)
+            QTimer.singleShot(0, lambda: self.board.move(src.index, row, self.index))
+
+    def _menu(self, pos):
+        it = self.itemAt(pos)
+        if it is None or (self.index >= 0 and self.board.plates[self.index].get("locked")):
+            return
+        row = it.data(Qt.UserRole)
+        m = QMenu(self)
+        n = len(self.board.plates)
+        for k in range(n):
+            if k != self.index and not self.board.plates[k].get("locked"):
+                m.addAction(tr("zoe_board_to").format(k + 1), lambda k=k: self.board.move(self.index, row, k))
+        if self.index >= 0:
+            m.addAction(tr("zoe_board_to_new"), lambda: self.board.move(self.index, row, n))
+        m.exec(self.mapToGlobal(pos))
+
+
+class ZoeBoard(QDialog):
+    def __init__(self, dialog, plates: list, unplaced: list, plate, options, border: float, lift: float,
+                 max_z: float, title: str):
+        super().__init__(dialog)
+        self.dlg = dialog
+        self.plates, self.unplaced = plates, unplaced
+        self.plate, self.options = plate, options
+        self.border, self.lift, self.max_z = border, lift, max_z
+        self.area = plate_size(plate)
+        self._colours: dict[str, str] = {}
+        for p in plates:
+            for c in p["cases"]:
+                self.colour(c)
+        for c, _, _ in unplaced:
+            self.colour(c)
+        self.setWindowTitle(tr("zoe_board_title"))
+        self.resize(1280, 760)
+        lay = QVBoxLayout(self)
+        top = QHBoxLayout()
+        bar = QLabel(title)
+        bar.setTextFormat(Qt.RichText)
+        top.addWidget(bar)
+        top.addStretch(1)
+        self.summary = QLabel("")
+        self.summary.setObjectName("Faint")
+        top.addWidget(self.summary)
+        lay.addLayout(top)
+        hint = QLabel(tr("zoe_board_hint").format(f"{border:g}", f"{lift:g}") if (border or lift)
+                      else tr("zoe_board_hint_none"))
+        hint.setObjectName("Faint")
+        hint.setWordWrap(True)
+        lay.addWidget(hint)
+        self.message = QLabel("")
+        self.message.setWordWrap(True)
+        lay.addWidget(self.message)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        lay.addWidget(self.scroll, 1)
+        bot = QHBoxLayout()
+        bot.addStretch(1)
+        close = QPushButton(tr("close"))
+        close.clicked.connect(self.accept)
+        bot.addWidget(close)
+        lay.addLayout(bot)
+        self.lists: list[CaseList] = []
+        self.load_buttons: list[QPushButton] = []
+        self.build()
+
+    def colour(self, case: str) -> str:
+        if case not in self._colours:
+            self._colours[case] = self.dlg.case_colour(case)
+        return self._colours[case]
+
+    # ---- drawing ---------------------------------------------------------------------------------------
+    def _chip(self, lst: QListWidget, row: int, case: str, part: str, plate: dict | None):
+        r = self.dlg.row_of(case) or {}
+        size = tr(_size_key(r.get("size_class", "")))
+        text = case + "  ·  " + size
+        if part == "main":
+            text += "  ·  " + tr("zoe_board_main_note")
+        elif part == "dies":
+            text = tr("zoe_board_dies").format(case)
+        if plate is not None and case in plate.get("too_tall", []):
+            text += "  ·  ⚠ " + tr("zoe_board_tall")
+        it = QListWidgetItem(theme.icon("cube", self.colour(case), 16), text)
+        it.setData(Qt.UserRole, row)
+        it.setToolTip(" ".join(map(str, r.get("teeth", []))))
+        lst.addItem(it)
+
+    def build(self):
+        old = self.scroll.takeWidget()
+        if old is not None:
+            old.deleteLater()
+        self.lists, self.load_buttons = [], []
+        host = QWidget()
+        row = QHBoxLayout(host)
+        row.setAlignment(Qt.AlignTop)
+        n = len(self.plates)
+        for i, plate in enumerate(self.plates):
+            col = QFrame()
+            col.setObjectName("Card")
+            col.setMinimumWidth(300)
+            cl = QVBoxLayout(col)
+            pct = round(100 * zoe.fill_ratio(plate, self.area, self.border))
+            head = QLabel(tr("zoe_board_plate").format(i + 1, n, len(plate["cases"]), pct))
+            if plate.get("too_big"):
+                head.setText(head.text() + " · ⚠ " + tr("zoe_board_too_big"))
+            cl.addWidget(head)
+            cl.addWidget(PlateThumb(self, i), 0, Qt.AlignHCenter)
+            lst = CaseList(self, i)
+            for k, (case, part, _items) in enumerate(plate["entries"]):
+                self._chip(lst, k, case, part, plate)
+            cl.addWidget(lst, 1)
+            self.lists.append(lst)
+            acts = QHBoxLayout()
+            load = QPushButton(theme.icon("download", None, 16), tr("zoe_board_load").format(i + 1))
+            load.setObjectName("Primary")
+            load.setEnabled(not plate.get("locked"))
+            load.clicked.connect(lambda _=False, i=i: self.load(i))
+            acts.addWidget(load)
+            self.load_buttons.append(load)
+            tag = QLabel(self._tag(plate))
+            tag.setObjectName("Faint")
+            acts.addWidget(tag, 1)
+            cl.addLayout(acts)
+            row.addWidget(col)
+        if self.unplaced:
+            col = QFrame()
+            col.setObjectName("Card")
+            col.setMinimumWidth(260)
+            cl = QVBoxLayout(col)
+            cl.addWidget(QLabel(tr("zoe_board_unplaced") + f" ({len(self.unplaced)})"))
+            lst = CaseList(self, -1)
+            lst.setAcceptDrops(False)
+            for k, (case, part, _items) in enumerate(self.unplaced):
+                self._chip(lst, k, case, part, None)
+            cl.addWidget(lst, 1)
+            self.lists.append(lst)
+            place = QPushButton(theme.icon("arrange", theme.TEXT, 16), tr("zoe_board_place"))
+            place.clicked.connect(self.place)
+            cl.addWidget(place)
+            row.addWidget(col)
+        row.addStretch(1)
+        self.scroll.setWidget(host)
+        cases = {c for p in self.plates for c in p["cases"]} | {c for c, _, _ in self.unplaced}
+        self.summary.setText(tr("zoe_board_sum").format(len(cases), n, len(self.unplaced)))
+
+    def _tag(self, plate: dict) -> str:
+        if plate.get("locked"):
+            return tr("zoe_board_locked")
+        if plate.get("loaded"):
+            return tr("zoe_board_loaded").format(plate["loaded"])
+        return tr("zoe_board_waiting")
+
+    # ---- actions ---------------------------------------------------------------------------------------
+    def _say(self, text: str, ok: bool):
+        self.message.setStyleSheet(f"color: {theme.SUCCESS if ok else theme.DANGER};")
+        self.message.setText(text)
+
+    def move(self, src: int, row: int, dst: int) -> bool:
+        """Move a case to another plate (``dst == len(plates)`` = a new one); from "not placed" (src -1) it
+        goes onto the plate when it fits."""
+        if src == -1:
+            if not (0 <= row < len(self.unplaced)):
+                return False
+            entry = self.unplaced[row]
+            if dst == len(self.plates):
+                self.plates.append({"entries": []})
+            target = self.plates[dst]
+            objs = zoe.plate_objects(target) + [o for o, _ in entry[2]]
+            if target.get("locked") or not zoe.fits(objs, self.plate, self.options, False):
+                if not target["entries"]:
+                    self.plates.pop(dst)
+                else:
+                    zoe.fits(zoe.plate_objects(target), self.plate, self.options, False)
+                self._say(tr("zoe_board_no_fit").format(entry[0], dst + 1), False)
+                return False
+            self.unplaced.pop(row)
+            target["entries"].append(entry)
+            zoe.refresh_plate(target, self.lift, self.max_z)
+            ok = True
+        else:
+            case = self.plates[src]["entries"][row][0] if 0 <= src < len(self.plates) and \
+                0 <= row < len(self.plates[src]["entries"]) else ""
+            ok = zoe.move_entry(self.plates, src, row, dst, self.plate, self.options, self.lift, self.max_z)
+            if not ok:
+                self._say(tr("zoe_board_no_fit").format(case, dst + 1), False)
+                return False
+            entry = (case,)
+        where = next((k for k, p in enumerate(self.plates) if any(c == entry[0] for c, _, _ in p["entries"])), dst)
+        self._say(tr("zoe_board_moved").format(entry[0], where + 1), True)
+        self.save()
+        self.build()
+        return ok
+
+    def place(self):
+        left = zoe.place_rest(self.plates, list(self.unplaced), self.plate, self.options, self.lift, self.max_z)
+        self.unplaced = left
+        if left:
+            self._say(tr("zoe_board_no_fit").format(", ".join(c for c, _, _ in left), "-"), False)
+        self.save()
+        self.build()
+
+    def load(self, i: int):
+        plate = self.plates[i]
+        label = f"{i + 1}/{len(self.plates)}"
+        if self.dlg.load_entries([(c, part) for c, part, _ in plate["entries"]], label):
+            plate["loaded"] = _dt.datetime.now().strftime("%H:%M")
+            self.dlg.lock_sent(self.plates)
+            self.save()
+            self.build()
+
+    def save(self):
+        self.dlg.save_plan(self.plates)
+
+
+def _size_key(size: str) -> str:
+    from .zoe_dialog import SIZE_KEYS
+    return SIZE_KEYS.get(size, "zoe_s_unknown")

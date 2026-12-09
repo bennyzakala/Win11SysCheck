@@ -215,7 +215,12 @@ the doctor when the order file names one (no patient names). Search by case code
 note, export to CSV. Choose the log folder once on each computer - a shared folder on the lab's server, so every computer
 sees one log; while the server is off the rows wait on the computer and move by themselves.</li>
 <li>{t:zoe_menu} (Ctrl+J) - the day's jobs from the list ZOE writes in the production folder: pick a department (only
-MODEL when it opens), tick cases, choose the printer and resin and click "Check what fits" or "Split over plates". "Load
+MODEL when it opens), tick cases, choose the printer and resin (when ZOE suggests one printer for all of them it is
+picked for you) and click "Check what fits"; with supports the check counts the raft margin and the lift. "Plan the whole
+day" shares every case out over plates: a column per plate with a top view in a colour per case; drag a case to another
+plate (or right-click) and it moves only when it fits; "Load plate" in each column. The plan is kept for the day, and a
+plate whose cases were all sent is locked. On the main plate each case has its own colour, with a legend above the model
+list: a click on a case selects all its parts ("Colour by case" brings back the resin colour). "Load
 onto the plate" loads the files straight from the server (no download), after checking they are the files ZOE listed. A
 case does not split over plates; dies may be allowed to go to another plate. A case with two versions of a part, a damaged
 file or no _fixed is marked amber and not picked by itself. UniSlicer writes "loaded" / "sent" only to its own folder
