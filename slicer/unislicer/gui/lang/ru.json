@@ -1818,5 +1818,8 @@
  "partial: {} here": "частично: {} здесь",
  "Up": "Вверх",
  "Down": "Вниз",
- "Your order: drag a printer to another place, or select it and press Up / Down. The Send to printer list follows the same order (saved at once).": "Ваш порядок: перетащите принтер в другое место или выберите его и нажмите «Вверх» / «Вниз». Список «Отправить на принтер» следует тому же порядку (сохраняется сразу)."
+ "Your order: drag a printer to another place, or select it and press Up / Down. The Send to printer list follows the same order (saved at once).": "Ваш порядок: перетащите принтер в другое место или выберите его и нажмите «Вверх» / «Вниз». Список «Отправить на принтер» следует тому же порядку (сохраняется сразу).",
+ "Printed ✓": "Напечатано ✓",
+ "Checked OK ✓": "Проверено ✓",
+ "Print failed ✗": "Печать не удалась ✗"
 }

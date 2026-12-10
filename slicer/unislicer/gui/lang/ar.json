@@ -1818,5 +1818,8 @@
  "partial: {} here": "جزئي: {} هنا",
  "Up": "لأعلى",
  "Down": "لأسفل",
- "Your order: drag a printer to another place, or select it and press Up / Down. The Send to printer list follows the same order (saved at once).": "ترتيبك: اسحب الطابعة إلى مكان آخر، أو اخترها واضغط «لأعلى» / «لأسفل». قائمة «إرسال إلى الطابعة» تتبع نفس الترتيب (يُحفظ فوراً)."
+ "Your order: drag a printer to another place, or select it and press Up / Down. The Send to printer list follows the same order (saved at once).": "ترتيبك: اسحب الطابعة إلى مكان آخر، أو اخترها واضغط «لأعلى» / «لأسفل». قائمة «إرسال إلى الطابعة» تتبع نفس الترتيب (يُحفظ فوراً).",
+ "Printed ✓": "طُبع ✓",
+ "Checked OK ✓": "فُحص سليم ✓",
+ "Print failed ✗": "فشلت الطباعة ✗"
 }
