@@ -205,7 +205,7 @@ class MainWindow(QMainWindow):
             self.setLayoutDirection(carry["direction"])     # set before the children are made
         self.setWindowTitle(f"UniSlicer {__version__}")
         self.setAcceptDrops(True)
-        self.store = QSettings(SETTINGS_ORG, SETTINGS_ORG)
+        self.store = QSettings(QSettings.defaultFormat(), QSettings.UserScope, SETTINGS_ORG, SETTINGS_ORG)
         self.objects: list[SceneObject] = list(objects or [])
         self.result = None          # ("fdm", plan, text, stats) | ("sla", job, cfg)
         self.result_cfg = None

@@ -8410,7 +8410,7 @@ def test_filament_printers_are_not_offered(tmp_path):
         from PySide6.QtCore import QSettings
         from unislicer import profiles
         from unislicer.gui.main_window import MainWindow, SETTINGS_ORG
-        QSettings(SETTINGS_ORG, SETTINGS_ORG).setValue("printer", "creality_ender3v2")      # saved from before
+        QSettings(QSettings.defaultFormat(), QSettings.UserScope, SETTINGS_ORG, SETTINGS_ORG).setValue("printer", "creality_ender3v2")      # saved from before
         w = MainWindow(); w.show(); app.processEvents(); w.store.setValue("preslice", "false")
         sp = w.settings
         printers = profiles.load("printers")

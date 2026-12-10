@@ -698,7 +698,7 @@ class SettingsPanel(QWidget):
     @staticmethod
     def _prefs():
         from PySide6.QtCore import QSettings
-        return QSettings("UniSlicer", "UniSlicer")
+        return QSettings(QSettings.defaultFormat(), QSettings.UserScope, "UniSlicer", "UniSlicer")
 
     def favorites(self) -> list[str]:
         try:

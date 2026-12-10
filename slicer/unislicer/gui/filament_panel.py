@@ -175,7 +175,7 @@ class FilamentPanel(QFrame):
 
     # ---------------------------------------------------------------- CFS read from the printer
     def _store(self) -> QSettings:
-        return QSettings("UniSlicer", "UniSlicer")
+        return QSettings(QSettings.defaultFormat(), QSettings.UserScope, "UniSlicer", "UniSlicer")
 
     def cfs_slots(self) -> list[dict]:
         try:

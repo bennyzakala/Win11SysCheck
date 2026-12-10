@@ -73,6 +73,10 @@ def release_app_mutex() -> None:
 
 
 SERVER_NAME = "UniSlicer-open-" + (os.environ.get("USERNAME") or os.environ.get("USER") or "user")
+if os.environ.get("UNISLICER_ISOLATED_SETTINGS") and os.environ.get("HOME"):
+    # tests: a name of their own, so a test's "Open with UniSlicer" never reaches a UniSlicer open on the same PC
+    import zlib as _zlib
+    SERVER_NAME += "-test-%08x" % _zlib.crc32(os.environ["HOME"].encode("utf-8"))
 
 
 def _hand_to_running(paths: list[str]) -> bool:
@@ -142,7 +146,7 @@ def run(paths: list[str] | None = None) -> int:
         return 0                                   # the running UniSlicer took the files
     app.setApplicationName("UniSlicer")
     app.setOrganizationName(SETTINGS_ORG)
-    store = QSettings(SETTINGS_ORG, SETTINGS_ORG)
+    store = QSettings(QSettings.defaultFormat(), QSettings.UserScope, SETTINGS_ORG, SETTINGS_ORG)
     theme.set_theme(str(store.value("theme", "dark")), str(store.value("logo_file", "")))
     theme.apply(app)
     app.setWindowIcon(theme.app_icon())
