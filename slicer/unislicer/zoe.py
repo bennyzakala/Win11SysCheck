@@ -232,6 +232,158 @@ def plan_for_zoe(plates: list, day: _dt.date, printer: str = "", printer_name: s
             "material": material, "plates": out}
 
 
+# ---- after the send: printed / failed / checked (proposal approved 2026-12-10) --------------------------------
+
+DONE_STATUSES = ("sent", "exported", "printed", "checked_ok")     # nothing left to print for the case
+FAILED = "print_failed"                                          # to print again: chosen again in the window
+PLATES_FILE = "zoe_plates.json"          # this computer's plates sent to a printer, waiting to be seen finished
+KEEP_DAYS = 4
+
+
+def _plates_path(folder: str) -> str:
+    return os.path.join(folder, PLATES_FILE)
+
+
+def load_plates(folder: str) -> dict:
+    return _read_json(_plates_path(folder))
+
+
+def _save_plates(folder: str, plates: dict) -> None:
+    os.makedirs(folder, exist_ok=True)
+    path = _plates_path(folder)
+    with open(path + ".tmp", "w", encoding="utf-8") as fh:
+        json.dump(plates, fh, ensure_ascii=False, indent=1)
+    os.replace(path + ".tmp", path)
+
+
+def remember_plate(folder: str, plate: str, printer: str, host: str, file: str, days: dict,
+                   est_s: float = 0.0, now: float | None = None) -> None:
+    """A plate of ZOE's cases just sent to a printer: kept until the printer is seen finishing it.
+    ``days`` = {case: DDMMYYYY} (the status file of each case's day)."""
+    import time
+    if not plate or not days:
+        return
+    now = time.time() if now is None else now
+    plates = {k: v for k, v in load_plates(folder).items()
+              if isinstance(v, dict) and now - float(v.get("at", 0) or 0) < KEEP_DAYS * 86400}
+    plates[plate] = {"printer": printer, "host": host, "file": os.path.basename(file or ""), "days": dict(days),
+                     "at": now, "est_s": float(est_s or 0)}
+    try:
+        _save_plates(folder, plates)
+    except OSError:
+        pass
+
+
+def _stem(name: str) -> str:
+    return os.path.splitext(os.path.basename(name or ""))[0].lower()
+
+
+def _failed_state(state: str) -> bool:
+    """The printer's own word says the print was stopped or failed (not merely offline: that is not a result)."""
+    s = (state or "").lower()
+    return ("cancel" in s or "fail" in s or "error" in s or "abort" in s) and "offline" not in s
+
+
+def _same_printer(rec: dict, card) -> bool:
+    host, name = str(rec.get("host") or ""), str(rec.get("printer") or "").strip().lower()
+    if host and host == card.where:
+        return True
+    if card.vendor == "Formlabs":            # the Send-to-Formlabs window names the printer by its serial
+        return bool(name) and (name in card.name.lower() or name in card.key.lower())
+    return bool(name) and name == (card.name or "").strip().lower()
+
+
+def finished_plates(cards, folder: str, now: float | None = None) -> list[dict]:
+    """The dashboard's cards (fleet.collect, after its tracker): a printer this computer sent a ZOE plate to,
+    seen finishing that plate's file, gives {"plate", "status": "printed" | "print_failed", "days", "printer",
+    "real_min", "note"} once; the plate is then forgotten. No printer is asked anything here: only the
+    dashboard's own reading is used (the XL: one UDP status ask a minute at most, as before).
+    Formlabs' PreForm Server gives no file name: its latest plate sent to that printer is the one."""
+    import time
+    from . import fleet
+    now = time.time() if now is None else now
+    plates = load_plates(folder)
+    if not plates:
+        return []
+    out = []
+    for card in cards or []:
+        mine = [(k, v) for k, v in plates.items() if isinstance(v, dict) and _same_printer(v, card)]
+        if not mine:
+            continue
+        seen_file = _stem(card.file)
+        if seen_file:
+            mine = [(k, v) for k, v in mine if _stem(v.get("file", "")) == seen_file]
+        elif card.vendor != "Formlabs":
+            continue
+        if not mine:
+            continue
+        plate, rec = max(mine, key=lambda kv: float(kv[1].get("at", 0) or 0))
+        # seen printing and now finished (the dashboard's tracker) - not the "done" of a plate before this one,
+        # still waiting to be emptied when this one was sent
+        ended = card.kind == fleet.DONE and now - float(rec.get("at", now)) >= 120.0
+        if not ended and card.kind in (fleet.IDLE_K, fleet.ATTENTION) and seen_file:
+            # UniSlicer was closed while it printed: the printer still shows that file at its end - only once
+            # the print could have run (a file of the same name printed before shows "complete" at once)
+            long_enough = now - float(rec.get("at", now)) >= max(600.0, 0.5 * float(rec.get("est_s", 0) or 0))
+            ended = long_enough and (card.state in fleet.FINISHED or bool(card.layers and card.layer == card.layers)
+                                     or _failed_state(card.state))
+        if not ended:
+            continue
+        failed = _failed_state(card.state) or _failed_state(card.error)
+        out.append({"plate": plate, "status": FAILED if failed else "printed", "days": rec.get("days", {}),
+                    "printer": rec.get("printer", ""), "note": (card.state if failed else ""),
+                    "real_min": round(max(0.0, now - float(rec.get("at", now))) / 60.0, 1)})
+        plates.pop(plate, None)
+    if out:
+        try:
+            _save_plates(folder, plates)
+        except OSError:
+            pass
+    return out
+
+
+def log_results(status_root: str, jobs: list[dict], result: str, note: str = "", today: _dt.date | None = None,
+                back: int = 10) -> int:
+    """The print log's "ok" / "failed" on its rows (case, plate): "checked_ok" / "print_failed" for ZOE, in the
+    status file of the day the case was listed in (found in the last ``back`` days' status files). A row whose
+    case never came from ZOE's list is left alone."""
+    today = today or _dt.date.today()
+    want = {(str(j.get("case") or ""), str(j.get("plate") or "")) for j in jobs if j.get("case")}
+    if not want:
+        return 0
+    status = "checked_ok" if result == "ok" else FAILED
+    found = {}
+    for k in range(back + 1):
+        d = today - _dt.timedelta(days=k)
+        listed = read_status(status_root, d)
+        for case, plate in want:
+            e = listed.get(case)
+            if case not in found and e and (not plate or not e.get("plate") or e.get("plate") == plate):
+                found[case] = (day_name(d), plate)
+    results = [{"days": {case: day}, "status": status, "plate": plate, "note": note if status == FAILED else ""}
+               for case, (day, plate) in found.items()]
+    return write_results(status_root, results)
+
+
+def write_results(status_root: str, results: list[dict], now: _dt.datetime | None = None) -> int:
+    """Write "printed" / "print_failed" / "checked_ok" for each case, in the status file of the case's own day.
+    ``results``: [{"days": {case: DDMMYYYY}, "status", "plate", "printer"?, "real_min"?, "note"?}]."""
+    by_day = {}
+    for r in results:
+        extra = {k: r[k] for k in ("printer", "real_min", "note") if r.get(k) not in (None, "")}
+        for case, day in (r.get("days") or {}).items():
+            by_day.setdefault(day, []).append({"sod": case, "status": r["status"], "plate": r.get("plate", ""), **extra})
+    n = 0
+    for day, entries in by_day.items():
+        try:
+            d = _dt.datetime.strptime(str(day), "%d%m%Y").date()
+        except ValueError:
+            continue
+        if write_status(status_root, d, entries, now):
+            n += len(entries)
+    return n
+
+
 def write_plan(status_root: str, day: _dt.date, plates: list, printer: str = "", printer_name: str = "",
                material: str = "", now: _dt.datetime | None = None) -> bool:
     """Write this computer's plan of the day for ZOE (atomically, like the status). Never raises."""

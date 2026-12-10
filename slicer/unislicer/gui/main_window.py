@@ -40,6 +40,11 @@ ENGINE_TEXT = {
 }
 
 
+def zoe_plates_dir() -> str:
+    """Where this computer keeps the ZOE plates it sent, until each is seen finished (its own folder)."""
+    return os.path.join(os.path.expanduser("~"), ".unislicer")
+
+
 def _stem(name: str) -> str:
     from ..dental_cad import stem
     return stem(name)
@@ -1423,6 +1428,16 @@ class MainWindow(QMainWindow):
         self._go_tracker = None
         if not os.environ.get("UNISLICER_SMOKE_TEST"):
             self._later(15000, self._go_timer.start)
+        # ZOE: a plate sent from here is watched until its printer is seen finishing it ("printed"), once a
+        # minute and only while such a plate waits - through the dashboard's own reading (the XL: one UDP
+        # status ask a minute at most, kept by network.py whoever asks)
+        self._zoe_timer = QTimer(self)
+        self._zoe_timer.setInterval(60000)
+        self._zoe_timer.timeout.connect(self.zoe_look)
+        self._zoe_task = None
+        self._zoe_tracker = None
+        if not os.environ.get("UNISLICER_SMOKE_TEST"):
+            self._later(20000, self._zoe_timer.start)
         self._autosave_timer = QTimer(self)
         self._autosave_timer.setInterval(120000)          # autosave every 2 minutes while there are models
         self._autosave_timer.timeout.connect(lambda: self._after_job(None, self._autosave))
@@ -9143,11 +9158,11 @@ class MainWindow(QMainWindow):
             if t:
                 info["est_min"] = round(float(t) / 60.0, 1)
             rows = history.record_plate(folder_of(self.store), parts, info)
-            self._zoe_sent(objs, rows, via, info["printer"])
+            self._zoe_sent(objs, rows, via, info["printer"], ip, file, float(t or 0))
         except Exception:
             pass
 
-    def _zoe_sent(self, objs, rows, via: str, printer: str) -> None:
+    def _zoe_sent(self, objs, rows, via: str, printer: str, host: str = "", file: str = "", est_s: float = 0.0) -> None:
         """Cases that came from ZOE's list and just reached a printer (or a print file): "sent" in this
         computer's status file, with the print log's plate number, for ZOE to show."""
         from .. import zoe
@@ -9164,6 +9179,52 @@ class MainWindow(QMainWindow):
             if day is not None:
                 zoe.write_status(roots(self.store)[1], day, [{"sod": c, "status": status, "plate": plate,
                                                              "printer": printer, "via": via} for c in sorted(sods)])
+        if via != "file":                     # watched until the printer is seen finishing it ("printed")
+            zoe.remember_plate(zoe_plates_dir(), plate, printer, host, file,
+                               {c: zoe.day_name(d) for d, sods in days.items() if d is not None for c in sods}, est_s)
+
+    def zoe_look(self) -> None:
+        """Once a minute: read only the printers that have a ZOE plate from here waiting (none waiting: nothing
+        is read). The dashboard, when open, already reads them: its cards are used instead."""
+        from .. import zoe, fleet, network
+        if _alive(self._zoe_task):
+            return
+        plates = [v for v in zoe.load_plates(zoe_plates_dir()).values() if isinstance(v, dict)]
+        if not plates:
+            return
+        dlg = getattr(self, "_fleet_dialog", None)
+        try:
+            if dlg is not None and dlg.timer.isActive() and time.time() - getattr(dlg, "cards_at", 0) < 90:
+                return                        # the open dashboard reports its own readings (show_cards)
+        except RuntimeError:
+            pass
+        hosts = {str(v.get("host") or "") for v in plates} - {""}
+        names = {str(v.get("printer") or "").strip().lower() for v in plates} - {""}
+        printers = [p for p in network.load_printers() if p.host in hosts or (p.name or "").strip().lower() in names]
+        want_fl = any(not v.get("host") for v in plates)
+        if self._zoe_tracker is None:
+            self._zoe_tracker = fleet.Tracker()
+        tracker = self._zoe_tracker
+        watcher = self.fleet_formlabs() if want_fl else None
+
+        def work(progress, cancelled):
+            return fleet.collect(printers, tracker, None, formlabs_fn=watcher.poll if watcher else (lambda: []))
+
+        self._zoe_task = Task(work, self)
+        self._zoe_task.succeeded.connect(self.zoe_watch)
+        self._zoe_task.start()
+
+    def zoe_watch(self, cards) -> None:
+        """The dashboard's cards (any reading of them): a ZOE plate this computer sent, seen finished or
+        stopped, becomes "printed" / "print_failed" in ZOE's status file. Never raises."""
+        try:
+            from .. import zoe
+            from .zoe_dialog import roots
+            done = zoe.finished_plates(cards, zoe_plates_dir())
+            if done:
+                zoe.write_results(roots(self.store)[1], done)
+        except Exception:
+            pass
 
     def zoe_dialog(self):
         """File › Jobs from ZOE: the day's cases from ZOE's list, loaded straight from the server."""

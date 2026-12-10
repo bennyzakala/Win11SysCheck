@@ -221,6 +221,9 @@ class FleetDialog(QDialog):
     def show_cards(self, cards):
         self.cards = sorted(cards or [], key=lambda c: (fleet.ORDER.get(c.kind, 9), c.name.lower()))
         self.cards_at = time.time()
+        watch = getattr(self.parent(), "zoe_watch", None)
+        if callable(watch):                   # a ZOE plate sent from here and now finished: "printed"
+            watch(self.cards)
         while self.grid.count():
             w = self.grid.takeAt(0).widget()
             if w is not None:

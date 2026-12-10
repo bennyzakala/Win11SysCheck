@@ -15689,7 +15689,7 @@ def _zoe_window_check() -> None:
     st = zoe.read_status(status, day)
     assert st["SOD260050564"]["status"] == "loaded" and "LS+" in st["SOD260050564"]["printer"]
     assert dlg.load_btn.isEnabled() is False                    # both cases are on the plate now
-    w._log_plate("network", "Phrozen Sonic LS+", "192.168.10.93", w.objects)
+    w._log_plate("network", "Phrozen Sonic LS+", "192.168.10.93", w.objects, file="day_plate.prz")
     st = zoe.read_status(status, day)
     assert st["SOD260050975"]["status"] == "sent" and st["SOD260050975"]["plate"].startswith("P-")
     jobs = history.read_all(folder_of(w.store))
@@ -15697,6 +15697,37 @@ def _zoe_window_check() -> None:
     assert next(j for j in jobs if j["case"] == "SOD260050564")["teeth"] == "27"
     dlg.reload()
     assert {r["sod"] for r in dlg.visible()} == {"SOD260052673", "SOD260051231"}   # sent cases leave "ready"
+    # the printer is seen finishing the plate (the dashboard's reading): "printed" for ZOE, green in the window
+    from unislicer import fleet
+    from unislicer.gui.main_window import zoe_plates_dir
+    from unislicer.gui.i18n import tr
+    sent_plate = st["SOD260050975"]["plate"]
+    assert zoe.load_plates(zoe_plates_dir())[sent_plate]["host"] == "192.168.10.93"
+    import time as _t
+    rec = zoe.load_plates(zoe_plates_dir())
+    rec[sent_plate]["at"] = _t.time() - 3600              # sent an hour ago
+    zoe._save_plates(zoe_plates_dir(), rec)
+    w.zoe_watch([fleet.Card(key="ls", name="Phrozen Sonic LS+", where="192.168.10.93", kind=fleet.DONE,
+                            state="idle", file="day_plate.prz")])
+    st = zoe.read_status(status, day)
+    assert st["SOD260050564"]["status"] == st["SOD260050975"]["status"] == "printed"
+    assert sent_plate not in zoe.load_plates(zoe_plates_dir())
+    dlg.state.setCurrentIndex(max(0, dlg.state.findData("all")))
+    dlg.reload()
+    app.processEvents()
+    row = next(i for i in range(dlg.table.rowCount()) if dlg.table.item(i, 1).text() == "SOD260050564")
+    assert dlg.table.item(row, 6).text() == tr("zoe_st_printed")
+    assert dlg.table.item(row, 6).foreground().color().name() == "#5fd39a"
+    # the print log marks one failed: red, and it is chosen again to print once more
+    zoe.log_results(status, [{"case": "SOD260050564", "plate": sent_plate}], "failed", "fell off")
+    for r in dlg.rows:
+        r.pop("checked", None)
+    dlg.reload()
+    app.processEvents()
+    row = next(i for i in range(dlg.table.rowCount()) if dlg.table.item(i, 1).text() == "SOD260050564")
+    assert dlg.table.item(row, 6).text() == tr("zoe_st_print_failed")
+    assert '"fell off"' in dlg.table.item(row, 8).text()
+    assert "SOD260050564" in {r["sod"] for r in dlg.chosen()}
     dlg.close()
     w.close()
 
@@ -15910,3 +15941,78 @@ def test_an_update_download_is_kept_when_the_last_installer_is_still_held(tmp_pa
     p2 = updater.download(info, str(tmp_path))
     assert p2 != p and p2.endswith(".exe") and open(p2, "rb").read() == data
     assert not [f for f in os.listdir(tmp_path) if f.endswith(".part")]
+
+
+def test_zoe_hears_printed_when_the_printer_finishes_a_plate_sent_from_here(tmp_path):
+    """Approved 2026-12-10: after "sent", ZOE hears "printed" once the printer is seen finishing that plate's
+    file (the dashboard's own reading, no new ask), "print_failed" when it was stopped, and the print log's
+    "ok" / "failed" as "checked_ok" / "print_failed" - each in the status file of the case's own day."""
+    import datetime as dt
+    from unislicer import fleet, zoe
+    folder, status = str(tmp_path / "me"), str(tmp_path / "status")
+    day = dt.date(2026, 12, 10)
+    zoe.write_status(status, day, [{"sod": "SOD1", "status": "sent", "plate": "P-1"},
+                                   {"sod": "SOD2", "status": "sent", "plate": "P-1"},
+                                   {"sod": "SOD3", "status": "sent", "plate": "P-2"}])
+    t0 = 1_000_000.0
+    zoe.remember_plate(folder, "P-1", "XL2", "192.168.10.28", "C:/x/plate_one.prz", {"SOD1": "10122026", "SOD2": "10122026"},
+                       est_s=5400, now=t0)
+    zoe.remember_plate(folder, "P-2", "LS+", "192.168.10.93", "plate_two.prz", {"SOD3": "10122026"}, now=t0)
+    assert set(zoe.load_plates(folder)) == {"P-1", "P-2"}
+
+    tr = fleet.Tracker()
+
+    def card(host, kind, state, file, name="x"):
+        c = fleet.Card(key=host, name=name, where=host, kind=kind, state=state, file=file)
+        tr.note(c, t0)
+        return c
+    # printing: nothing yet; another printer's / another file's end says nothing about this plate
+    assert zoe.finished_plates([card("192.168.10.28", fleet.PRINTING_K, "printing", "plate_one.prz"),
+                                card("192.168.10.40", fleet.IDLE_K, "idle", "plate_one.prz")], folder, now=t0 + 600) == []
+    # seen finishing: printed, once, with the real time
+    done = zoe.finished_plates([card("192.168.10.28", fleet.IDLE_K, "idle", "plate_one.prz")], folder, now=t0 + 5500)
+    assert [(d["plate"], d["status"]) for d in done] == [("P-1", "printed")] and done[0]["real_min"] == round(5500 / 60, 1)
+    assert zoe.finished_plates([card("192.168.10.28", fleet.IDLE_K, "idle", "plate_one.prz")], folder, now=t0 + 5600) == []
+    # stopped at the printer: failed; UniSlicer closed meanwhile - the printer still shows it cancelled
+    fail = zoe.finished_plates([fleet.Card(key="ls", name="LS+", where="192.168.10.93", kind=fleet.IDLE_K,
+                                           state="cancelled", file="plate_two.prz")], folder, now=t0 + 3000)
+    assert [(d["plate"], d["status"]) for d in fail] == [("P-2", zoe.FAILED)]
+    assert zoe.load_plates(folder) == {}
+
+    assert zoe.write_results(status, done + fail) == 3
+    st = zoe.read_status(status, day)
+    assert {k: v["status"] for k, v in st.items()} == {"SOD1": "printed", "SOD2": "printed", "SOD3": zoe.FAILED}
+    assert st["SOD1"]["plate"] == "P-1" and st["SOD1"]["printer"] == "XL2" and st["SOD3"]["note"] == "cancelled"
+
+    # the print log: "ok" on SOD1 (listed two days back), "failed" with a note on SOD2; a case not from ZOE: nothing
+    n = zoe.log_results(status, [{"case": "SOD1", "plate": "P-1"}, {"case": "SOD9", "plate": "P-7"}], "ok",
+                        today=day + dt.timedelta(days=2))
+    assert n == 1 and zoe.read_status(status, day)["SOD1"]["status"] == "checked_ok"
+    zoe.log_results(status, [{"case": "SOD2", "plate": "P-1"}], "failed", "fell off", today=day)
+    assert zoe.read_status(status, day)["SOD2"]["status"] == zoe.FAILED
+    assert zoe.read_status(status, day)["SOD2"]["note"] == "fell off"
+    assert not (tmp_path / "status" / "12122026").exists()
+
+
+def test_a_finished_print_of_an_earlier_plate_is_not_taken_for_the_new_one(tmp_path):
+    """The printer still shows the earlier plate "done" (waiting to be emptied) when the new one is sent, or the
+    same file name printed before shows "complete" at once: neither is this plate's end. Formlabs gives no
+    file name: its latest plate sent to that printer (named by serial) is the one."""
+    from unislicer import fleet, zoe
+    folder, t0 = str(tmp_path), 2_000_000.0
+    zoe.remember_plate(folder, "P-1", "XL3", "192.168.10.150", "a.prz", {"SOD1": "10122026"}, est_s=3600, now=t0)
+    done_card = fleet.Card(key="xl", name="XL3", where="192.168.10.150", kind=fleet.DONE, state="idle", file="a.prz")
+    assert zoe.finished_plates([done_card], folder, now=t0 + 30) == []
+    old_end = fleet.Card(key="xl", name="XL3", where="192.168.10.150", kind=fleet.IDLE_K, state="complete",
+                         file="a.prz", layer=400, layers=400)
+    assert zoe.finished_plates([old_end], folder, now=t0 + 300) == []
+    assert [d["status"] for d in zoe.finished_plates([old_end], folder, now=t0 + 3000)] == ["printed"]
+
+    zoe.remember_plate(folder, "P-2", "DelicateFawn", "", "", {"SOD2": "10122026"}, now=t0)
+    other = fleet.Card(key="formlabs:Form4-Other", name="Form 4B · Form4-Other", where="PreForm Server",
+                       vendor="Formlabs", kind=fleet.DONE, state="idle")
+    mine = fleet.Card(key="formlabs:Form4-DelicateFawn", name="Form 4B · Form4-DelicateFawn", where="PreForm Server",
+                      vendor="Formlabs", kind=fleet.DONE, state="idle")
+    assert zoe.finished_plates([other], folder, now=t0 + 4000) == []
+    assert [d["plate"] for d in zoe.finished_plates([mine], folder, now=t0 + 4000)] == ["P-2"]
+

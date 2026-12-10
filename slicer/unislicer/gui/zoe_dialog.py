@@ -26,6 +26,7 @@ SIZE_KEYS = {"units_or_bridge_up_to_4": "zoe_s_units", "half_jaw": "zoe_s_half",
 WARN_KEYS = {"broken": "zoe_w_broken", "ambiguous": "zoe_w_ambiguous", "no_fixed": "zoe_w_no_fixed",
              "none": "zoe_w_none"}
 GREY, AMBER = QColor("#7f8796"), QColor("#f0b44c")
+GREEN, RED = QColor("#5fd39a"), QColor("#ff7b7b")
 
 
 def roots(store) -> tuple[str, str]:
@@ -256,7 +257,7 @@ class ZoeDialog(QDialog):
         for r in self.rows:
             if not r["resin"] or r["department"] not in on:
                 continue
-            if ready_only and (r["status"] not in ("", "ready") or (self.sent(r) or {}).get("status") in ("sent", "exported")):
+            if ready_only and (r["status"] not in ("", "ready") or (self.sent(r) or {}).get("status") in zoe.DONE_STATUSES):
                 continue
             if text and text not in r["sod"].lower() and text not in " ".join(map(str, r["teeth"])):
                 continue
@@ -269,11 +270,15 @@ class ZoeDialog(QDialog):
         self.table.setRowCount(len(rows))
         for i, r in enumerate(rows):
             st = self.sent(r) or {}
-            done = st.get("status") in ("sent", "exported")
+            done = st.get("status") in zoe.DONE_STATUSES
+            failed = st.get("status") == zoe.FAILED
+            ended = st.get("status") in ("printed", "checked_ok")
             tick = QTableWidgetItem()
             tick.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
             if "checked" not in r:
-                r["checked"] = not r["warnings"] and not st and r["status"] in ("", "ready") and bool(r["parts"])
+                # a print that failed is chosen again, to print it once more
+                r["checked"] = (not r["warnings"] and (not st or failed) and r["status"] in ("", "ready")
+                                and bool(r["parts"]))
             tick.setCheckState(Qt.Checked if r["checked"] else Qt.Unchecked)
             tick.setData(Qt.UserRole, r["sod"])
             self.table.setItem(i, 0, tick)
@@ -286,12 +291,16 @@ class ZoeDialog(QDialog):
             if r["skipped"]:
                 notes.append(tr("zoe_w_skipped").format(len(r["skipped"])))
             if st:
-                notes.insert(0, " · ".join(x for x in (st.get("printer", ""), st.get("plate", ""), st.get("computer", "")) if x))
+                when = zoe.local_hhmm(st.get("at", "")) if st.get("status") in ("printed", "checked_ok", zoe.FAILED) else ""
+                notes.insert(0, " · ".join(x for x in (when, st.get("printer", ""), st.get("plate", ""), st.get("computer", ""),
+                                                       '"%s"' % st["note"] if failed and st.get("note") else "") if x))
             cells = (r["sod"], r["department"], tr(SIZE_KEYS.get(r["size_class"], "zoe_s_unknown")), teeth,
                      parts_text(r["parts"]), state, _ltr(r.get("printer_hint", "")), " · ".join(n for n in notes if n))
             for c, text in enumerate(cells, 1):
                 it = QTableWidgetItem(text)
-                if done:
+                if c == 6 and (ended or failed):
+                    it.setForeground(QBrush(GREEN if ended else RED))
+                elif done:
                     it.setForeground(QBrush(GREY))
                 elif c == 8 and r["warnings"]:
                     it.setForeground(QBrush(AMBER))
@@ -571,7 +580,7 @@ class ZoeDialog(QDialog):
         self.status = zoe.read_status(roots(self.store)[1], self.current_day())
         for p in plates:
             p["locked"] = bool(p.get("loaded")) and bool(p["cases"]) and all(
-                (self.status.get(c) or {}).get("status") in ("sent", "exported") for c in p["cases"])
+                (self.status.get(c) or {}).get("status") in zoe.DONE_STATUSES for c in p["cases"])
 
     def open_board(self, show: bool = True):
         """Plan the whole day: every chosen case (and the board kept from earlier today) on plates."""

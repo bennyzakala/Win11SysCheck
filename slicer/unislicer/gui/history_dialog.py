@@ -239,7 +239,17 @@ class HistoryDialog(QDialog):
         history.mark(folder_of(self.store), [j["id"] for j in sel], result, note.strip())
         for j in sel:                         # show it at once, also before the folder is read again
             j.update(result=result, note=note.strip())
+        self._tell_zoe(sel, result, note.strip())
         self._fill()
+
+    def _tell_zoe(self, jobs, result: str, note: str = "") -> None:
+        """Cases from ZOE's list: "checked_ok" / "print_failed" in ZOE's status file too. Never stops the log."""
+        try:
+            from .. import zoe
+            from .zoe_dialog import roots
+            zoe.log_results(roots(self.store)[1], jobs, result, note)
+        except Exception:
+            pass
 
     def _plate_ok(self):
         """Every case on the selected plates that has no result yet: done well (then ✗ only the one that failed)."""
@@ -249,6 +259,7 @@ class HistoryDialog(QDialog):
             history.mark(folder_of(self.store), [j["id"] for j in todo], "ok")
             for j in todo:
                 j.update(result="ok", note="")
+            self._tell_zoe(todo, "ok")
         self._fill()
 
     def _csv(self):
