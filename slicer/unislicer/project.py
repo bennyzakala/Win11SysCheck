@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import os
 import threading
+import time
 import json
 import zipfile
 
@@ -64,8 +65,20 @@ def _save(path: str, objects: list[SceneObject], settings_state: dict) -> None:
         zf.writestr("project.json", json.dumps(doc, indent=1, ensure_ascii=False))
 
 
+def _open_retry(path: str, tries: int = 6, delay: float = 0.25) -> zipfile.ZipFile:
+    """Open the project; a file just put in place is held for a moment on Windows (antivirus scanning it:
+    "Permission denied" on a lab PC, right after a save), so try again a few times, as replace_retry does."""
+    for k in range(tries):
+        try:
+            return zipfile.ZipFile(path)
+        except PermissionError:
+            if k == tries - 1:
+                raise
+            time.sleep(delay)
+
+
 def load(path: str) -> tuple[list[SceneObject], dict]:
-    with zipfile.ZipFile(path) as zf:
+    with _open_retry(path) as zf:
         doc = json.loads(zf.read("project.json"))
         if doc.get("format", 0) > FORMAT_VERSION:
             raise ValueError("This project was saved by a newer version of UniSlicer")

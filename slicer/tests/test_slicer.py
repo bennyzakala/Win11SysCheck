@@ -15790,3 +15790,35 @@ def test_zoe_window_loads_the_days_cases_from_the_server_and_tells_zoe(tmp_path)
     env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def test_zoe_list_time_is_shown_on_this_computers_clock():
+    """ZOE writes written_at in UTC ("...Z"): the window showed 13:36 for a list written at 15:36 Israel time."""
+    import datetime as dt
+    from unislicer import zoe
+    utc = dt.datetime(2026, 12, 10, 13, 36, 37, tzinfo=dt.timezone.utc)
+    assert zoe.local_hhmm("2026-12-10T13:36:37.300Z") == utc.astimezone().strftime("%H:%M")
+    assert zoe.local_hhmm("2026-12-10T15:36:37+02:00") == utc.astimezone().strftime("%H:%M")
+    assert zoe.local_hhmm("2026-12-10T13:55:04") == "13:55"          # no zone: as written
+    assert zoe.local_hhmm("") == "" and zoe.local_hhmm("bad") == ""
+
+
+def test_a_project_held_for_a_moment_by_another_program_still_opens(tmp_path, monkeypatch):
+    """On a lab PC opening a project just saved failed once with "Permission denied" (antivirus scanning the
+    new file): loading tries again for a moment instead of failing."""
+    import zipfile as zf_mod
+    from unislicer import primitives, project
+    from unislicer.scene import SceneObject
+    out = str(tmp_path / "p.unislicer")
+    project.save(out, [SceneObject(primitives.box(5, 5, 5), name="b")], {"printer": "x"})
+    real, calls = zf_mod.ZipFile, []
+
+    def held(*a, **k):
+        calls.append(1)
+        if len(calls) < 3:
+            raise PermissionError(13, "Permission denied", out)
+        return real(*a, **k)
+    monkeypatch.setattr(project.zipfile, "ZipFile", held)
+    monkeypatch.setattr(project.time, "sleep", lambda s: None)
+    objs, state = project.load(out)
+    assert len(calls) >= 3 and objs[0].name == "b"   # (the meshes inside are zips too) and state["printer"] == "x"
