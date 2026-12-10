@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
                                QSpinBox, QVBoxLayout, QWidget)
 
@@ -61,14 +61,27 @@ class NetworkDialog(QDialog):
         self.list = QListWidget()
         self.list.setIconSize(QSize(36, 36))
         self.list.currentRowChanged.connect(self._load_row)
+        # the user's own order (the "Send to printer" list follows it): drag a printer, or Up / Down
+        self.list.setDragDropMode(QAbstractItemView.InternalMove)
+        self.list.setDefaultDropAction(Qt.MoveAction)
+        self.list.setToolTip(tr("net_order_tip"))
+        self.list.model().rowsMoved.connect(self._dragged)
         left.addWidget(self.list, 1)
         row = QHBoxLayout()
         add = QPushButton(theme.icon("plus", theme.TEXT, 16), tr("net_add"))
         add.clicked.connect(self._add)
         self.del_btn = QPushButton(theme.icon("trash", theme.TEXT, 16), tr("delete"))
         self.del_btn.clicked.connect(self._delete)
+        self.up_btn = QPushButton("▲ " + tr("net_up"))
+        self.up_btn.setToolTip(tr("net_order_tip"))
+        self.up_btn.clicked.connect(lambda: self._move(-1))
+        self.down_btn = QPushButton("▼ " + tr("net_down"))
+        self.down_btn.setToolTip(tr("net_order_tip"))
+        self.down_btn.clicked.connect(lambda: self._move(1))
         row.addWidget(add)
         row.addWidget(self.del_btn)
+        row.addWidget(self.up_btn)
+        row.addWidget(self.down_btn)
         left.addLayout(row)
         self.find_btn = QPushButton(theme.icon("wifi", theme.ACCENT, 16), tr("net_find"))
         self.find_btn.setToolTip(tr("net_find_tip"))
@@ -155,13 +168,45 @@ class NetworkDialog(QDialog):
         self.list.clear()
         for p in self.items:
             it = QListWidgetItem(printer_icon(p, 36), f"{p.name}\n{p.host}")
+            it.setData(Qt.UserRole, p.id)
             self.list.addItem(it)
         self.list.blockSignals(False)
+
+    def _move(self, step: int):
+        """Up / Down: the selected printer one place up or down; the order is saved at once."""
+        r = self.list.currentRow()
+        to = r + step
+        if not (0 <= r < len(self.items) and 0 <= to < len(self.items)):
+            return
+        self._store_form()
+        self.items[r], self.items[to] = self.items[to], self.items[r]
+        self._refresh_list()
+        self.list.setCurrentRow(to)
+        self._save_order()
+
+    def _dragged(self, *_):
+        """A printer dragged to another place: the list's new order becomes the printers' order."""
+        by_id = {p.id: p for p in self.items}
+        ids = [self.list.item(i).data(Qt.UserRole) for i in range(self.list.count())]
+        if sorted(ids) == sorted(by_id):
+            self.items = [by_id[i] for i in ids]
+        self._sync_enabled()
+        self._save_order()
+
+    def _save_order(self):
+        """Only the order is saved (a printer or an edit not saved yet stays for the Save button)."""
+        try:
+            network.save_order([p.id for p in self.items])
+        except OSError as e:
+            self.result.setText("⚠ " + str(e))
 
     def _sync_enabled(self):
         has = self.list.currentRow() >= 0
         for w in (self.form_box, self.test_btn, self.status_btn, self.del_btn):
             w.setEnabled(has)
+        r = self.list.currentRow()
+        self.up_btn.setEnabled(r > 0)
+        self.down_btn.setEnabled(0 <= r < self.list.count() - 1)
         if not has:
             self.hint.setText(tr("net_empty"))
 

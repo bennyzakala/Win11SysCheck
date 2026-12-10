@@ -1815,5 +1815,8 @@
  "A click selects all of the case's parts": "Щелчок выделяет все детали заказа",
  "Models may go to another plate": "Модели можно перенести на другую платформу",
  "Some models of {} go to the next plate.": "Часть моделей {} уходит на следующую платформу.",
- "partial: {} here": "частично: {} здесь"
+ "partial: {} here": "частично: {} здесь",
+ "Up": "Вверх",
+ "Down": "Вниз",
+ "Your order: drag a printer to another place, or select it and press Up / Down. The Send to printer list follows the same order (saved at once).": "Ваш порядок: перетащите принтер в другое место или выберите его и нажмите «Вверх» / «Вниз». Список «Отправить на принтер» следует тому же порядку (сохраняется сразу)."
 }

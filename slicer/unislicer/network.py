@@ -103,6 +103,19 @@ def load_printers(folder: str | None = None) -> list[NetPrinter]:
     return out
 
 
+def save_order(ids: list[str], folder: str | None = None) -> bool:
+    """Put the saved printers in the user's order (the "Send to printer" list follows it) and change nothing
+    else: a printer not yet saved, or edits not yet saved, stay out. A saved printer missing from ``ids`` keeps
+    its place after the ordered ones. False when nothing changed."""
+    saved = load_printers(folder)
+    rank = {pid: i for i, pid in enumerate(ids)}
+    ordered = sorted(saved, key=lambda p: (rank.get(p.id, len(rank)), saved.index(p)))
+    if [p.id for p in ordered] == [p.id for p in saved]:
+        return False
+    save_printers(ordered, folder)
+    return True
+
+
 def save_printers(items: list[NetPrinter], folder: str | None = None) -> None:
     path = _path(folder)
     os.makedirs(os.path.dirname(path), exist_ok=True)

@@ -15822,3 +15822,52 @@ def test_a_project_held_for_a_moment_by_another_program_still_opens(tmp_path, mo
     monkeypatch.setattr(project.time, "sleep", lambda s: None)
     objs, state = project.load(out)
     assert len(calls) >= 3 and objs[0].name == "b"   # (the meshes inside are zips too) and state["printer"] == "x"
+
+
+def test_the_lab_puts_its_network_printers_in_its_own_order_for_sending(tmp_path):
+    """Manage printers: a printer dragged or moved Up / Down keeps that place, and the "Send to printer" list
+    shows the printers in that order; only the order is saved (an edit not saved yet stays unsaved)."""
+    import subprocess, sys, textwrap
+    from unislicer import network
+    folder = str(tmp_path / "home" / ".unislicer")
+    names = ["XL2", "Ultra", "MAX 2", "XL3", "XL1"]
+    network.save_printers([network.NetPrinter(name=n, kind="sdcp", host=f"10.0.0.{i}") for i, n in enumerate(names)],
+                          folder)
+    ids = [p.id for p in network.load_printers(folder)]
+    assert network.save_order([ids[4], ids[0], ids[3]], folder)          # the rest keep their places after
+    assert [p.name for p in network.load_printers(folder)] == ["XL1", "XL2", "XL3", "Ultra", "MAX 2"]
+    assert not network.save_order([ids[4], ids[0], ids[3]], folder)      # nothing changed: nothing written
+    code = textwrap.dedent('''
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer import network
+        from unislicer.gui.network_dialog import NetworkDialog, SendDialog
+        d = NetworkDialog("")
+        names = lambda: [d.list.item(i).text().split("\\n")[0] for i in range(d.list.count())]
+        assert names() == ["XL1", "XL2", "XL3", "Ultra", "MAX 2"], names()
+        d.list.setCurrentRow(0)
+        assert not d.up_btn.isEnabled() and d.down_btn.isEnabled()
+        d.list.setCurrentRow(4)                                       # MAX 2 up, before Ultra
+        d.name.setText("MAX 2 renamed")                                  # an edit not saved yet
+        d.up_btn.click()
+        assert names()[3] == "MAX 2 renamed" and d.list.currentRow() == 3
+        saved = network.load_printers()
+        assert [p.name for p in saved] == ["XL1", "XL2", "XL3", "MAX 2", "Ultra"], [p.name for p in saved]
+        # a drag: XL3 to the top
+        m = d.list.model()
+        assert m.moveRow(m.index(0, 0).parent(), 2, m.index(0, 0).parent(), 0)      # what a drop does
+        assert [p.name for p in network.load_printers()] == ["XL3", "XL1", "XL2", "MAX 2", "Ultra"]
+        d.reject()
+        s = SendDialog(network.load_printers(), "", "a.prz")
+        assert [s.target.itemText(i).split("  (")[0] for i in range(s.target.count())] == \\
+            ["XL3", "XL1", "XL2", "MAX 2", "Ultra"]
+        print("ok")
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    home = str(tmp_path / "home")
+    env = dict(os.environ, HOME=home, USERPROFILE=home)
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=240, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]

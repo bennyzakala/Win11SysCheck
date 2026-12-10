@@ -1815,5 +1815,8 @@
  "A click selects all of the case's parts": "النقر يحدد كل أجزاء الحالة",
  "Models may go to another plate": "يمكن نقل النماذج إلى صفيحة أخرى",
  "Some models of {} go to the next plate.": "بعض نماذج {} تنتقل إلى الصفيحة التالية.",
- "partial: {} here": "جزئي: {} هنا"
+ "partial: {} here": "جزئي: {} هنا",
+ "Up": "لأعلى",
+ "Down": "لأسفل",
+ "Your order: drag a printer to another place, or select it and press Up / Down. The Send to printer list follows the same order (saved at once).": "ترتيبك: اسحب الطابعة إلى مكان آخر، أو اخترها واضغط «لأعلى» / «لأسفل». قائمة «إرسال إلى الطابعة» تتبع نفس الترتيب (يُحفظ فوراً)."
 }
