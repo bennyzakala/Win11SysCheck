@@ -1391,6 +1391,7 @@ class _SdcpMqtt:
             httpd.server_close()
 
     FETCH_WAIT = 30.0      # seconds for the printer to ask for the file before the other form of the link
+    STALE_WINDOW = 5.0     # an earlier transfer's "failed" (no name, size 0) comes at once: not this file's
 
     def _fetch(self, s, url, name, size, md5, fetched, route, progress, cancelled, last=True) -> bool:
         """Command 256 with one form of the link; True when the file is on the printer, False when the printer
@@ -1401,6 +1402,7 @@ class _SdcpMqtt:
         s.command(256, {"Check": 0, "CleanCache": 1, "Compress": 0, "FileSize": size, "Filename": name,
                         "MD5": md5, "URL": url})
         busy = False
+        seen_mine = False
         t0 = time.time()
         while True:
             if cancelled and cancelled():
@@ -1431,7 +1433,13 @@ class _SdcpMqtt:
                 if progress:
                     progress(1.0)
                 return True
-            failed = fi.get("Status") == 3 and (mine or busy or asked)
+            seen_mine = seen_mine or (mine and fi.get("Status") in (1, 2))
+            # an earlier transfer's "failed" - no name, size 0 - in the first seconds, before this file showed:
+            # not this file's, even when the printer already asked for the file (the order the two arrive in
+            # is not fixed: on a busy computer the printer's request was counted first)
+            stale = (fi.get("Status") == 3 and not fi.get("Filename") and not fi.get("FileTotalSize")
+                     and not seen_mine and time.time() - t0 < self.STALE_WINDOW)
+            failed = fi.get("Status") == 3 and not stale and (mine or busy or asked)
             waited = time.time() - t0 > self.FETCH_WAIT
             if not failed and not (waited and not asked and not busy):
                 continue

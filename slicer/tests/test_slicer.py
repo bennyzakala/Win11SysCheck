@@ -13971,6 +13971,10 @@ class _FakeSdcpV2:
                     self.url = d["Data"]["URL"]
                     url = self.url.replace("${ipaddr}", host)
                     self.got = urllib.request.urlopen(url, timeout=5).read()
+                    if getattr(self, "stale_late", False):         # the same "failed", after it fetched
+                        pub(f"/sdcp/status/{self.BOARD}", {"Data": {"Status": {"CurrentStatus": 0,
+                            "FileTransferInfo": {"Status": 3, "DownloadOffset": 0, "CheckOffset": 0,
+                                                 "FileTotalSize": 0, "Filename": ""}}}})
                     for off, cur in ((0, 1), (len(self.got) // 2, 1), (len(self.got), 0)):
                         pub(f"/sdcp/status/{self.BOARD}", {"Data": {"Status": {"CurrentStatus": cur,
                             "FileTransferInfo": {"Status": 2 if cur == 0 else 1, "DownloadOffset": off,
@@ -14049,6 +14053,11 @@ def test_phrozen_xl_sdcp_v2_is_driven_over_mqtt(tmp_path, monkeypatch):
         for _ in range(3):
             network.printer_status(p)
         assert fake.cmds == before                                         # looking sends the printer nothing
+        # build 713: on a busy computer the printer's request for the file was counted before that earlier
+        # "failed" arrived, and the send stopped - the "failed" now comes after the fetch, and still is not ours
+        fake.stale, fake.stale_late, fake.got = False, True, b""
+        network.send(p, str(f), start=False)
+        assert fake.got == data and network.LAST_SEND["ok"]
     finally:
         fake.close()
 
