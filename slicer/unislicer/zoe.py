@@ -195,6 +195,48 @@ def write_status(status_root: str, day: _dt.date, entries: list[dict], now: _dt.
         return False
 
 
+def plan_file(status_root: str, day: _dt.date, pc: str = "") -> str:
+    """The day's plate plan of a computer, for ZOE to read: ``<status root>\\<DDMMYYYY>\\plans\\<COMPUTER>.json``
+    (a folder of its own: a reader of the status files never takes it for one)."""
+    return os.path.join(status_root, day_name(day), "plans", f"{pc or history.computer()}.json")
+
+
+def plan_for_zoe(plates: list, day: _dt.date, printer: str = "", printer_name: str = "", material: str = "",
+                 now: _dt.datetime | None = None) -> dict:
+    """What the board holds, plate by plate: its cases (whole, or which of their files) and whether the
+    plate is only planned, loaded on this computer, or sent (every case sent / exported - locked)."""
+    now = now or _dt.datetime.now()
+    out = []
+    for i, p in enumerate(plates):
+        state = "sent" if p.get("locked") else "loaded" if p.get("loaded") else "planned"
+        cases = []
+        for case, part, items in p.get("entries") or []:
+            cases.append({"sod": case, "whole": part == "all", "files": part_paths(items), "count": len(items)})
+        out.append({"plate": f"{i + 1}/{len(plates)}", "state": state, "loaded_at": p.get("loaded", "") or "",
+                    "cases": cases})
+    return {"version": VERSION, "computer": history.computer(), "user": history.user(), "day": day_name(day),
+            "written_at": now.isoformat(timespec="seconds"), "printer": printer, "printer_name": printer_name,
+            "material": material, "plates": out}
+
+
+def write_plan(status_root: str, day: _dt.date, plates: list, printer: str = "", printer_name: str = "",
+               material: str = "", now: _dt.datetime | None = None) -> bool:
+    """Write this computer's plan of the day for ZOE (atomically, like the status). Never raises."""
+    try:
+        path = plan_file(status_root, day)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(plan_for_zoe(plates, day, printer, printer_name, material, now), fh, ensure_ascii=False,
+                      indent=1)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+        return True
+    except Exception:
+        return False
+
+
 def read_status(status_root: str, day: _dt.date) -> dict:
     """{case: entry} from every computer's file of that day; the latest entry of a case wins."""
     folder = os.path.join(status_root, day_name(day))

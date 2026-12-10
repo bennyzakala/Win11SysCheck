@@ -15668,7 +15668,7 @@ def _zoe_window_check() -> None:
     dlg.dept_checks["E"].setChecked(True)
     assert dlg.table.rowCount() == 5
     dlg.dept_checks["E"].setChecked(False)
-    assert "SOD260050975" in dlg.source.text() or "09" in dlg.source.text()
+    assert day.strftime("%d.%m.%Y") in dlg.source.text(), dlg.source.text()     # (it was "09": failed on other days)
     dlg.plan(max_plates=0)
     assert dlg.plates and sum(len(p["cases"]) for p in dlg.plates) == 2
     assert "LS+" in dlg.printer.currentText() or dlg.printer.currentData() == "phrozen_sonic_ls_plus"
@@ -15734,6 +15734,18 @@ def _zoe_board_check() -> None:
     on_plate = w.zoe_cases_on_plate()
     assert [c for c, _, _ in on_plate] == [case]
     assert board.plates[-1].get("loaded") and "loaded" not in board.plates[0]
+    # the plan on the server for ZOE: each plate, its cases and files, planned / loaded
+    with open(zoe.plan_file(status, day), encoding="utf-8") as fh:
+        plan = json.load(fh)
+    assert plan["printer"] == "phrozen_sonic_ls_plus" and plan["day"] == zoe.day_name(day)
+    assert [p["plate"] for p in plan["plates"]] == [f"{i + 1}/{first + 1}" for i in range(first + 1)]
+    assert plan["plates"][-1]["state"] == "loaded" and plan["plates"][0]["state"] == "planned"
+    last = plan["plates"][-1]["cases"]
+    assert [c["sod"] for c in last] == [case] and last[0]["whole"] and last[0]["count"] == len(last[0]["files"])
+    assert all(f.startswith(root) for f in last[0]["files"])
+    assert not os.path.exists(zoe.status_file(status, day)) or "jobs" in json.load(
+        open(zoe.status_file(status, day), encoding="utf-8"))
+    assert case in zoe.read_status(status, day)                         # the plans folder is not a status file
     # the case's colour on the plate, a legend line that selects its parts, and the switch back
     uids = on_plate[0][2]
     colour = w._zoe_colour[case]
@@ -15752,6 +15764,9 @@ def _zoe_board_check() -> None:
     w._log_plate("network", "Phrozen Sonic LS+", "192.168.10.93", w.objects)
     dlg.lock_sent(again.plates)
     assert again.plates[-1].get("locked") and not again.move(len(again.plates) - 1, 0, 0)
+    again.save()
+    with open(zoe.plan_file(status, day), encoding="utf-8") as fh:
+        assert json.load(fh)["plates"][-1]["state"] == "sent"
     again.close()
     dlg.close()
     w.close()

@@ -562,6 +562,9 @@ class ZoeDialog(QDialog):
             "printer": self.printer.currentData() or "", "material": self.material.currentText(),
             "plates": zoe.plan_to_json(plates),
             "loaded": [p.get("loaded", "") for p in plates]}))
+        # and on the server for ZOE to see which case is planned on which plate (read only for ZOE)
+        zoe.write_plan(roots(self.store)[1], self.current_day(), plates, self.printer.currentData() or "",
+                       self.printer.currentText(), self.material.currentText())
 
     def lock_sent(self, plates: list):
         """A loaded plate whose cases were all sent (by any computer) is locked on the board."""
