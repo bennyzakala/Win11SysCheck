@@ -85,5 +85,22 @@ def download(info: dict, dest_dir: str, progress=None, cancelled=None) -> str:
     if info.get("sha256") and sha.hexdigest() != info["sha256"]:
         os.remove(part)
         raise OSError("the download does not match the published file")
-    os.replace(part, path)
-    return path
+    return _put_in_place(part, path)
+
+
+def _put_in_place(part: str, path: str, tries: int = 8, delay: float = 0.5) -> str:
+    """Move the checked download to its name. The installer left from the last update may still be held
+    (the antivirus scanning a new .exe, or the installer still closing): "Access is denied" on a lab PC
+    (707, 10.12). Try again for a few seconds; if it stays held, keep the new one under a name of its own."""
+    import time
+    for k in range(tries):
+        try:
+            os.replace(part, path)
+            return path
+        except PermissionError:
+            if k < tries - 1:
+                time.sleep(delay)
+    stem, ext = os.path.splitext(path)
+    own = f"{stem}-{int(time.time())}{ext}"
+    os.replace(part, own)
+    return own

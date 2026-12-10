@@ -15871,3 +15871,33 @@ def test_the_lab_puts_its_network_printers_in_its_own_order_for_sending(tmp_path
     env = dict(os.environ, HOME=home, USERPROFILE=home)
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=240, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def test_an_update_download_is_kept_when_the_last_installer_is_still_held(tmp_path, monkeypatch):
+    """707 on a lab PC: "Access is denied" moving the new UniSlicer-Setup.exe over the last one (still held by
+    the antivirus or the closing installer). The download tries again, then keeps a name of its own."""
+    import io, hashlib
+    from unislicer import updater
+    data = b"installer" * 1000
+    info = {"url": "https://example.invalid/UniSlicer-Setup.exe", "size": len(data),
+            "sha256": hashlib.sha256(data).hexdigest()}
+
+    class Resp(io.BytesIO):
+        headers = {"Content-Length": str(len(data))}
+    monkeypatch.setattr(updater.urllib.request, "urlopen", lambda *a, **k: Resp(data))
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    real, held = os.replace, {"n": 0}
+
+    def replace(src, dst):
+        if dst.endswith(updater.ASSET) and held["n"] < held.get("limit", 0):
+            held["n"] += 1
+            raise PermissionError(5, "Access is denied", dst)
+        return real(src, dst)
+    monkeypatch.setattr(updater.os, "replace", replace)
+    held["limit"] = 2                                      # held for a moment: the usual name
+    p = updater.download(info, str(tmp_path))
+    assert os.path.basename(p) == updater.ASSET and open(p, "rb").read() == data
+    held.update(n=0, limit=99)                             # held for good: a name of its own
+    p2 = updater.download(info, str(tmp_path))
+    assert p2 != p and p2.endswith(".exe") and open(p2, "rb").read() == data
+    assert not [f for f in os.listdir(tmp_path) if f.endswith(".part")]
