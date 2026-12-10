@@ -202,7 +202,7 @@ class ZoeDialog(QDialog):
         self.pristine = {r["sod"]: copy.deepcopy(r) for r in self.rows}
         self.order = {r["sod"]: i for i, r in enumerate(self.rows)}
         self.status = zoe.read_status(status_root, day)
-        when = str(manifest.get("written_at", ""))[11:16]
+        when = zoe.local_hhmm(manifest.get("written_at", ""))
         n = sum(1 for r in self.rows if r["resin"])
         self.source.setText(tr("zoe_source").format(day.strftime("%d.%m.%Y"), "⁦" + folder + "⁩", when, n))
         self._departments(zoe.resin_departments(manifest))

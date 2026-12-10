@@ -32,6 +32,19 @@ def day_name(day: _dt.date) -> str:
     return day.strftime("%d%m%Y")
 
 
+def local_hhmm(stamp: str) -> str:
+    """"HH:MM" of a manifest's written_at on this computer's clock: ZOE writes UTC ("...Z") - the window
+    showed 13:36 for a list written at 15:36 Israel time. A time without a zone is shown as it is."""
+    stamp = str(stamp or "")
+    try:
+        t = _dt.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return stamp[11:16]
+    if t.tzinfo is not None:
+        t = t.astimezone()
+    return t.strftime("%H:%M")
+
+
 def day_folder(root: str, day: _dt.date) -> str:
     return os.path.join(root, day_name(day))
 
