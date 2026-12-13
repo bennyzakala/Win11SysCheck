@@ -16016,3 +16016,31 @@ def test_a_finished_print_of_an_earlier_plate_is_not_taken_for_the_new_one(tmp_p
     assert zoe.finished_plates([other], folder, now=t0 + 4000) == []
     assert [d["plate"] for d in zoe.finished_plates([mine], folder, now=t0 + 4000)] == ["P-2"]
 
+
+
+def _raft_view_check() -> None:
+    from PySide6.QtWidgets import QApplication
+    from unislicer import primitives
+    from unislicer.gui.main_window import MainWindow
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow()
+    w.settings.select_printer("phrozen_sonic_ls_plus")
+    app.processEvents()
+    assert w.settings.config()["sla_raft_thickness"] == 1.0
+    w.add_mesh(primitives.box(30, 30, 15, name="ABC-SOD260000001-UnsectionedModel_UpperJaw"))
+    app.processEvents()
+    assert w.objects[0].config(w.settings.config())["sla_raft_thickness"] == 2.0
+    assert abs(w.viewer.raft_top - 2.0) < 1e-6, w.viewer.raft_top
+    w.close()
+
+
+def test_a_models_2mm_raft_is_see_through_from_below(tmp_path):
+    """Reported 12.12: seen from below the plate, a model's raft (2 mm since 710) stayed solid in its upper
+    millimetre - the see-through cut stayed at the plate's 1 mm after models were added."""
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
+            "import test_slicer; test_slicer._raft_view_check(); print('ok'); sys.stdout.flush(); os._exit(0)")
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]

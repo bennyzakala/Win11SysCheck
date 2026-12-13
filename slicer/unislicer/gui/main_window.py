@@ -4304,6 +4304,9 @@ class MainWindow(QMainWindow):
     def _objects_changed(self, refresh_list: bool = True):
         cfg = self.settings.config()
         if hasattr(self, "viewer"):
+            # the see-through cut from below follows the parts' own raft (a model's 2 mm, not the plate's 1 mm:
+            # the raft's upper millimetre showed solid from below after models were added)
+            self._update_raft_view(cfg)
             self._schedule_joints()                  # joined rafts follow the parts
             if any("marked_points" in o.__dict__ for o in self.objects) or getattr(self.viewer, "marks", None):
                 self._show_marks()                   # the red marks follow the parts too
