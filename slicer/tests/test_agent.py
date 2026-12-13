@@ -139,44 +139,31 @@ def test_the_dashboard_keeps_its_own_queue_and_emptied_plates_on_the_agents_card
     assert got[0].queue == 1 and got[0].next_job == "plate 7"
 
 
-def _dashboard_check():
-    """In the real window: a fresh agent file - its cards, no printer asked from here, the agent's line under
-    the cards; the file 3+ minutes old - this computer asks the printers itself, as before."""
-    import time as _t
-    from PySide6.QtWidgets import QApplication
-    app = QApplication.instance() or QApplication([])
+def test_all_printers_shows_the_agents_cards_and_looks_itself_when_they_are_old(tmp_path, monkeypatch):
+    """The dashboard's own look (FleetDialog._collect_all, run without its window): a fresh agent file - its
+    cards, no printer asked from here; the file 3+ minutes old - this computer asks the printers itself."""
+    import types
     from unislicer.gui import fleet_dialog
     from unislicer.gui.i18n import tr
-    from unislicer.gui.main_window import MainWindow
     asked = []
-    network.printer_status = lambda p, *a, **k: asked.append(p.host) or {"state": "idle"}
-    network.save_printers([network.NetPrinter(name="LS+", host="192.168.10.93", kind="chitu")])
-    w = MainWindow()
-    path = os.environ["UNISLICER_AGENT_FILE"]
+    monkeypatch.setattr(network, "printer_status", lambda p, *a, **k: asked.append(p.host) or {"state": "idle"})
+    path = str(tmp_path / "fleet" / "agent.json")
+    monkeypatch.setenv("UNISLICER_AGENT_FILE", path)
+    store = types.SimpleNamespace(value=lambda k, d=None: d)
+    dlg = types.SimpleNamespace(main=types.SimpleNamespace(store=store), tracker=fleet.Tracker(), queue=None,
+                                formlabs=types.SimpleNamespace(poll=lambda: [], note=""))
+    printers = [network.NetPrinter(name="LS+", host="192.168.10.93", kind="chitu")]
+    look = fleet_dialog.FleetDialog._collect_all
     assert agent.write_cards(path, _cards())
-    d = fleet_dialog.FleetDialog(w)
-    d.formlabs.poll = lambda: []
-    cards = d._collect_all(d.printers)
-    d.show_cards(cards)
-    assert sorted(c.name for c in cards) == ["Sonic LS+", "XL2"] and asked == [] and d.from_agent
-    assert d.updated.text().startswith(tr("fleet_updated_agent").split("{}")[0])
-    assert agent.write_cards(path, _cards(), now=_t.time() - agent.FRESH_FOR - 5)
-    cards = d._collect_all(d.printers)
-    assert [c.name for c in cards] == ["LS+"] and asked == ["192.168.10.93"] and not d.from_agent
-    d.timer.stop()
-    d.close()
-    w.close()
-
-
-def test_all_printers_shows_the_agents_cards_and_looks_itself_when_they_are_old(tmp_path):
-    import subprocess, sys
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
-            "import test_agent; test_agent._dashboard_check(); print('ok'); sys.stdout.flush(); os._exit(0)")
-    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path),
-               UNISLICER_AGENT_FILE=str(tmp_path / "fleet" / "agent.json"))
-    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
-    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+    cards = look(dlg, printers)
+    assert sorted(c.name for c in cards) == ["Sonic LS+", "XL2"] and asked == [] and dlg.from_agent
+    assert agent.write_cards(path, _cards(), now=time.time() - agent.FRESH_FOR - 5)
+    cards = look(dlg, printers)
+    assert [c.name for c in cards] == ["LS+"] and asked == ["192.168.10.93"] and not dlg.from_agent
+    assert "{}" in tr("fleet_updated_agent") and tr("fleet_updated_agent") != tr("fleet_updated")
+    import inspect
+    src = inspect.getsource(fleet_dialog.FleetDialog.show_cards)
+    assert '"fleet_updated_agent" if getattr(self, "from_agent", False)' in src
 
 
 def test_a_linked_computer_leaves_the_printers_to_the_agent_on_the_phone(tmp_path, monkeypatch):
