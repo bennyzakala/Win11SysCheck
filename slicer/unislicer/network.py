@@ -1935,9 +1935,18 @@ def _save_started() -> None:
         pass
 
 
+SEND_HOOKS: list = []           # called (printer, file, time_s, at) after a print is started - the shared record
+
+
 def note_started(p: NetPrinter, file: str, time_s: float, at: float | None = None) -> None:
-    started_prints()[p.id] = {"file": file, "at": time.time() if at is None else at, "time_s": time_s}
+    at = time.time() if at is None else at
+    started_prints()[p.id] = {"file": file, "at": at, "time_s": time_s}
     _save_started()
+    for hook in list(SEND_HOOKS):
+        try:
+            hook(p, file, time_s, at)
+        except Exception:
+            pass
 
 
 def forget_started(printer_id: str) -> None:

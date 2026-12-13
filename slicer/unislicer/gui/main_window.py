@@ -1438,6 +1438,11 @@ class MainWindow(QMainWindow):
         self._zoe_tracker = None
         if not os.environ.get("UNISLICER_SMOKE_TEST"):
             self._later(20000, self._zoe_timer.start)
+        # every print started from here goes to the lab's shared send record next to the printer agent's file
+        # (K:\_unislicer\fleet\sends\<COMPUTER>.json): the agent gives an XL's bar and time left from it
+        from .. import network as _net
+        _net.SEND_HOOKS[:] = [h for h in _net.SEND_HOOKS if getattr(h, "__name__", "") != "_shared_send"]
+        _net.SEND_HOOKS.append(self._shared_send)
         self._autosave_timer = QTimer(self)
         self._autosave_timer.setInterval(120000)          # autosave every 2 minutes while there are models
         self._autosave_timer.timeout.connect(lambda: self._after_job(None, self._autosave))
@@ -9251,6 +9256,14 @@ class MainWindow(QMainWindow):
                 zoe.write_results(roots(self.store)[1], done)
         except Exception:
             pass
+
+    def _shared_send(self, p, file, time_s, at):
+        import threading
+        from .. import agent
+        from .zoe_dialog import roots
+        folder = agent.sends_dir(agent.file_from_status_root(roots(self.store)[1]))
+        threading.Thread(target=agent.note_shared_send, args=(folder, p.host, p.name, file, time_s, at),
+                         daemon=True).start()           # a slow network share never holds the send
 
     def open_zoe_request(self, link: str) -> dict | None:
         """unislicer://open?req=<id> from ZOE's production page: the cases ZOE's request file names go to the

@@ -16145,3 +16145,26 @@ def test_the_installer_registers_unislicer_links_for_zoe():
     iss = open(os.path.join(root, "packaging", "unislicer.iss"), encoding="utf-8").read()
     assert 'Subkey: "Software\\Classes\\unislicer"; ValueType: string; ValueName: "URL Protocol"' in iss
     assert '"Software\\Classes\\unislicer\\shell\\open\\command"' in iss and '""%1""' in iss
+
+
+def test_asiga_support_exposure_survives_an_outline_that_crosses_itself():
+    """13.12 on the MAX 2: "GEOSException: TopologyException: side location conflict" - a layer whose outline
+    crosses itself (a twisted / doubled wall) could not be split into parts and supports, the export failed.
+    Now it is mended and split; a valid layer is split exactly as before."""
+    from shapely.geometry import MultiPolygon, Polygon
+    from unislicer import asiga_build
+    part = Polygon([(2, 2), (8, 2), (8, 8), (2, 8)])
+    for bad in (Polygon([(0, 0), (10, 10), (10, 0), (0, 10)]),
+                MultiPolygon([Polygon([(0, 0), (10, 0), (10, 10), (0, 10)]), Polygon([(5, 5), (15, 5), (15, 15), (5, 15)])])):
+        try:
+            bad.intersection(part)
+            raised = False
+        except Exception:
+            raised = True
+        assert raised                                    # the case that failed
+        whole, rest = asiga_build._split_by_part(bad, part)
+        assert whole.area > 0 and rest is not None and rest.area > 0
+        assert whole.difference(part.buffer(1e-6)).area < 1e-6           # the parts' share stays inside the parts
+    good = Polygon([(0, 0), (10, 0), (10, 10), (0, 10)])
+    whole, rest = asiga_build._split_by_part(good, part)
+    assert abs(whole.area - 36) < 1e-9 and abs(rest.area - 64) < 1e-9

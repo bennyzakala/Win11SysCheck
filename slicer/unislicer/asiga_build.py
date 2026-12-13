@@ -739,8 +739,7 @@ def _render_chunk(layers: list, before: int, downs: list, values: dict, scale: t
         if part is None:
             whole, rest = g, None
         else:
-            whole = as_multipolygon(g.intersection(part))
-            rest = as_multipolygon(g.difference(part))
+            whole, rest = _split_by_part(g, part)
         pic = np.floor(render_layer_array(whole, cfg).astype(np.float32) * level + 0.5).astype(np.uint8)
         if rest is not None and not rest.is_empty:
             pic = np.maximum(pic, render_layer_array(rest, cfg))
@@ -753,6 +752,23 @@ def _render_chunk(layers: list, before: int, downs: list, values: dict, scale: t
                 pic = np.minimum(pic, pics[i - j])
         out.append(_png_bytes(Image.fromarray(pic)))
     return out
+
+
+def _split_by_part(g, part):
+    """(the layer's area inside the parts, the rest - the supports). An outline that crosses itself (a model
+    with a twisted or doubled wall) makes GEOS refuse ("side location conflict", 13.12 on the MAX 2): then both
+    are mended first (make_valid) and split again - a valid layer is split exactly as before."""
+    from shapely.errors import GEOSException
+    from .slicing import as_multipolygon
+    try:
+        return as_multipolygon(g.intersection(part)), as_multipolygon(g.difference(part))
+    except GEOSException:
+        import shapely
+        g, part = as_multipolygon(shapely.make_valid(g)), as_multipolygon(shapely.make_valid(part))
+        try:
+            return as_multipolygon(g.intersection(part)), as_multipolygon(g.difference(part))
+        except GEOSException:
+            return g, None          # the last way out: the whole layer at the parts' light, never a failed file
 
 
 def down_layers(mat: dict, thickness: list[float]) -> list[int]:

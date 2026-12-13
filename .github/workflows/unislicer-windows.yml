@@ -74,7 +74,7 @@ jobs:
             --icon packaging/unislicer.ico `
             --add-data "unislicer/profiles;unislicer/profiles" `
             --add-data "unislicer/remote_config.json;unislicer" `
-            --exclude-module PySide6 --exclude-module OpenGL --exclude-module av run_agent.py
+            --exclude-module PySide6 --exclude-module OpenGL run_agent.py
           if ($LASTEXITCODE -ne 0) { throw 'PyInstaller (agent) failed' }
           # one look with no printers and no link: it must write its shared file and stop
           New-Item -ItemType Directory -Force agent_smoke | Out-Null

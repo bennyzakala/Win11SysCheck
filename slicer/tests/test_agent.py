@@ -239,3 +239,86 @@ def test_with_go_off_the_agent_never_loads_the_cloud_code(tmp_path):
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=120)
     assert r.returncode == 0 and "0 printers" in r.stdout, r.stdout + r.stderr
     assert os.path.exists(tmp_path / "f.json") and (tmp_path / "home").is_dir()
+
+
+def test_the_agent_gives_an_xl_its_bar_and_time_from_the_labs_shared_send_record(tmp_path):
+    """Sahar/ZOE 13.12: printing cards had no percent / time left. An XL answers only "busy" (one UDP ask a
+    minute, no more): every UniSlicer keeps its started prints in fleet\\sends\\<COMPUTER>.json and the agent
+    fills the bar and time left from the latest one for that printer's address, whichever computer sent it."""
+    import dataclasses
+    folder = str(tmp_path / "sends")
+    now = 1_800_000_000.0
+    assert agent.note_shared_send(folder, "192.168.10.27", "XL4", "plate_a.ctb", 3600, now - 1800, computer="PC1")
+    assert agent.note_shared_send(folder, "192.168.10.27", "XL4", "plate_old.ctb", 3600, now - 9000, computer="PC2")
+    assert agent.note_shared_send(folder, "192.168.10.40", "CS1", "c.prz", 1000, now - 500, computer="PC2")
+    assert agent.note_shared_send(folder, "192.168.10.93", "LS", "l.prz", 600, now - 9000, computer="PC2")
+    assert not agent.note_shared_send(folder, "192.168.10.2", "CS2", "x.prz", 0, now)       # no time: nothing
+    sends = agent.read_shared_sends(folder)
+    assert sends["192.168.10.27"]["file"] == "plate_a.ctb" and sends["192.168.10.27"]["computer"] == "PC1"
+    base = fleet.Card(key="k", name="n", vendor="Phrozen", where="", kind=fleet.PRINTING_K, state="busy")
+    xl = dataclasses.replace(base, key="xl", where="192.168.10.27")
+    cs = dataclasses.replace(base, key="cs", where="192.168.10.40", file="c.prz", layer=100, layers=400, percent=25.0)
+    other = dataclasses.replace(base, key="o", where="192.168.10.40", file="someone_else.prz")
+    late = dataclasses.replace(base, key="l", where="192.168.10.93")
+    idle = dataclasses.replace(base, key="i", where="192.168.10.27", kind=fleet.IDLE_K, state="idle")
+    got = {c.key: c for c in agent.merge_shared_sends([xl, cs, other, late, idle], sends, now)}
+    assert got["xl"].file == "plate_a.ctb" and got["xl"].remaining_s == 1800 and round(got["xl"].percent) == 50
+    assert got["cs"].remaining_s == 500 and got["cs"].percent == 25.0        # the printer's own layers stay
+    assert got["o"].remaining_s is None and got["l"].remaining_s is None and got["i"].remaining_s is None
+    # the agent does it on every look, from the sends folder next to its file
+    settings = {"name": "x", "fleet_file": str(tmp_path / "agent.json"), "formlabs": False, "formlabs_exe": "", "go": False}
+    r = agent.Runner(str(tmp_path), settings, collect=lambda: [xl], log=lambda t: None)
+    assert agent.sends_dir(settings["fleet_file"]) == folder
+    out = r.once(now)
+    assert out[0].remaining_s == 1800
+    assert agent.read_cards(settings["fleet_file"], now)[0].remaining_s == 1800
+
+
+def test_a_started_print_is_kept_in_the_shared_record_by_each_unislicer(tmp_path, monkeypatch):
+    from unislicer import network
+    calls = []
+    monkeypatch.setattr(network, "SEND_HOOKS", [lambda *a: calls.append(a), lambda *a: 1 / 0])
+    monkeypatch.setattr(network, "_save_started", lambda: None)
+    p = network.NetPrinter(name="XL4", kind="sdcp", host="192.168.10.27")
+    network.note_started(p, "a.ctb", 100.0, at=5.0)                  # a failing hook never breaks the send
+    assert calls == [(p, "a.ctb", 100.0, 5.0)]
+    import inspect
+    from unislicer.gui import main_window
+    src = inspect.getsource(main_window.MainWindow)
+    assert "_net.SEND_HOOKS.append(self._shared_send)" in src and "agent.note_shared_send" in src
+
+
+def test_the_agent_keeps_a_picture_from_each_camera_and_names_it_in_its_file(tmp_path):
+    """Sahar 13.12: ZOE shows the printers' cameras from a file it only reads. A picture a minute from each
+    printer with a camera (CS+ / LS+); a Phrozen XL has none and is never asked; a busy camera keeps its
+    last picture and is logged once."""
+    import dataclasses
+    fleet_file = str(tmp_path / "fleet" / "agent.json")
+    settings = {"name": "x", "fleet_file": fleet_file, "formlabs": False, "formlabs_exe": "", "go": False, "cameras": True}
+    logs = []
+    r = agent.Runner(str(tmp_path), settings, log=logs.append)
+    ls = network.NetPrinter(name="LS", kind="sdcp", host="192.168.10.93")
+    cs = network.NetPrinter(name="CS", kind="sdcp", host="192.168.10.40")
+    xl = network.NetPrinter(name="XL", kind="sdcp", host="192.168.10.27", link="udp")
+    base = fleet.Card(key="", name="", kind=fleet.IDLE_K, camera=True)
+    cards = [dataclasses.replace(base, key=ls.id), dataclasses.replace(base, key=cs.id),
+             dataclasses.replace(base, key=xl.id), dataclasses.replace(base, key="off", kind=fleet.OFF)]
+    asked = []
+
+    def snap(p, path):
+        asked.append(p.name)
+        if p.name == "CS":
+            raise network.NetworkError("camera busy: too many viewers")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "wb").write(b"\xff\xd8jpg\xff\xd9")
+    r.take_pictures(cards, 100.0, snap=snap, printers=[ls, cs, xl])
+    r.take_pictures(cards, 160.0, snap=snap, printers=[ls, cs, xl])
+    assert sorted(asked) == ["CS", "CS", "LS", "LS"]                        # never the XL
+    assert r.cams == {ls.id: {"cam_file": os.path.join(agent.cams_dir(fleet_file), ls.id + ".jpg"), "cam_at": 160.0}}
+    assert logs == ["camera CS: NetworkError: camera busy: too many viewers"]   # once, not every minute
+    agent.write_cards(fleet_file, cards, 160.0, cams=r.cams)
+    data = json.load(open(fleet_file, encoding="utf-8"))
+    by = {c["key"]: c for c in data["cards"]}
+    assert by[ls.id]["cam_at"] == 160.0 and os.path.exists(by[ls.id]["cam_file"]) and "cam_file" not in by[cs.id]
+    assert agent.read_cards(fleet_file, 160.0) is not None                  # UniSlicer still reads the file
+    assert agent.load_settings(str(tmp_path / "none"))["cameras"] is True

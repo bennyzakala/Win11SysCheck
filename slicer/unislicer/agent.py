@@ -49,13 +49,14 @@ def card_from_dict(d: dict) -> fleet.Card | None:
     return c
 
 
-def write_cards(path: str, cards, now: float | None = None, name: str = "", go: bool = False) -> bool:
+def write_cards(path: str, cards, now: float | None = None, name: str = "", go: bool = False,
+                cams: dict | None = None) -> bool:
     """All the cards and when they were read, written atomically (a temporary file, then renamed). Never raises.
     ``go``: the agent itself puts them in UniSlicer Go (else a linked UniSlicer does, from this file)."""
     now = time.time() if now is None else now
     data = {"version": VERSION, "computer": socket.gethostname(), "name": name, "at": now, "go": bool(go),
             "written_at": _dt.datetime.fromtimestamp(now).isoformat(timespec="seconds"),
-            "cards": [card_to_dict(c) for c in cards or []]}
+            "cards": [dict(card_to_dict(c), **(cams or {}).get(c.key, {})) for c in cards or []]}
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = f"{path}.{os.getpid()}.tmp"
@@ -119,10 +120,121 @@ def merge_own_sends(cards, now: float | None = None) -> list:
     return out
 
 
+# ---- the lab's shared send record (percent and time left for a Phrozen XL, whichever computer sent) ----------
+# Each UniSlicer writes <fleet folder>\sends\<COMPUTER>.json: {host: {"file", "at", "time_s", "printer",
+# "computer"}} - the last print it started on each printer. The agent reads them all: an XL answers only
+# "busy" (one UDP status ask a minute, never more), so its bar and time left come from that record.
+
+def sends_dir(agent_file: str) -> str:
+    return os.path.join(os.path.dirname(agent_file), "sends")
+
+
+def note_shared_send(folder: str, host: str, printer: str, file: str, time_s: float, at: float,
+                     computer: str | None = None) -> bool:
+    """Keep this computer's last started print on ``host`` in the shared record (atomic). Never raises."""
+    if not host or not time_s or time_s <= 0:
+        return False
+    computer = computer or socket.gethostname()
+    path = os.path.join(folder, computer + ".json")
+    try:
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+            data = data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            data = {}
+        data[host] = {"file": file, "at": float(at), "time_s": float(time_s), "printer": printer, "computer": computer}
+        os.makedirs(folder, exist_ok=True)
+        with open(path + ".tmp", "w", encoding="utf-8") as fh:
+            json.dump(data, fh, ensure_ascii=False, indent=1)
+        os.replace(path + ".tmp", path)
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def read_shared_sends(folder: str) -> dict:
+    """{host: the latest record from any computer}."""
+    best: dict = {}
+    try:
+        names = [n for n in os.listdir(folder) if n.lower().endswith(".json")]
+    except OSError:
+        return best
+    for n in names:
+        try:
+            with open(os.path.join(folder, n), encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        for host, rec in (data.items() if isinstance(data, dict) else ()):
+            try:
+                at, t = float(rec.get("at", 0)), float(rec.get("time_s", 0))
+            except (AttributeError, TypeError, ValueError):
+                continue
+            if t > 0 and (host not in best or at > best[host]["at"]):
+                best[host] = {"file": str(rec.get("file") or ""), "at": at, "time_s": t,
+                              "computer": str(rec.get("computer") or "")}
+    return best
+
+
+def merge_shared_sends(cards, sends: dict, now: float | None = None) -> list:
+    """A printing card with no time left gets it from the last print started on that printer (by its address),
+    while that print should still run (plus the usual grace); the bar from the printer's own layers when it
+    gives them (CS+ / LS+), else from the time. A file the printer names that is another one: left as is."""
+    now = time.time() if now is None else now
+    out = []
+    for c in cards or []:
+        rec = sends.get(c.where) if c.kind == fleet.PRINTING_K and c.remaining_s is None else None
+        if rec and rec["at"] <= now <= rec["at"] + rec["time_s"] + fleet.STARTED_GRACE_S \
+                and (not c.file or c.file == rec["file"]):
+            left = max(0.0, rec["at"] + rec["time_s"] - now)
+            pct = c.percent
+            if pct is None or (not pct and not c.layer):
+                pct = max(0.0, min(100.0, 100.0 * (now - rec["at"]) / rec["time_s"]))
+            c = dataclasses.replace(c, file=c.file or rec["file"], remaining_s=left, percent=pct)
+        out.append(c)
+    return out
+
+
+# ---- camera pictures (ZOE shows them; Sahar 13.12: a file it only reads, nothing asked from the server) ------
+
+def cams_dir(agent_file: str) -> str:
+    return os.path.join(os.path.dirname(agent_file), "cam")
+
+
+def snapshot(p, path: str, settle: float = 1.0, max_s: float = 15.0) -> None:
+    """One picture from the printer's camera into ``path`` (atomic): the video is turned on, one picture taken
+    (after ``settle`` seconds - the first RTSP pictures can be grey), and the video turned off again."""
+    url = network.camera_url(p)
+    frames = None
+    try:
+        if url.lower().startswith("http://"):
+            frames = network.mjpeg_frames(url, max_s=max_s)
+        elif network.can_decode_video():
+            frames = network.video_frames(url, max_s=max_s, fps=0)
+        else:
+            raise network.NetworkError("no video decoder for " + url)
+        jpg, t0 = None, time.monotonic()
+        for jpg in frames:
+            if time.monotonic() - t0 >= settle:
+                break
+        if not jpg:
+            raise network.NetworkError("the camera sent no picture")
+    finally:
+        if frames is not None:
+            frames.close()            # the video link closed first (RTSP TEARDOWN), then the video turned off
+        network.camera_off(p)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path + ".tmp", "wb") as fh:
+        fh.write(jpg)
+    os.replace(path + ".tmp", path)
+
+
 # ---- the agent --------------------------------------------------------------------------------------------
 
 def load_settings(folder: str) -> dict:
-    st = {"name": DEFAULT_NAME, "fleet_file": DEFAULT_FILE, "formlabs": True, "formlabs_exe": "", "go": True}
+    st = {"name": DEFAULT_NAME, "fleet_file": DEFAULT_FILE, "formlabs": True, "formlabs_exe": "", "go": True,
+          "cameras": True}
     try:
         with open(os.path.join(folder, SETTINGS), encoding="utf-8-sig") as fh:     # Notepad adds a BOM
             got = json.load(fh)
@@ -145,6 +257,8 @@ class Runner:
         self.publisher = publisher
         self.log = log or (lambda text: None)
         self.last_error = ""
+        self.cams: dict = {}                     # card key -> {"cam_file", "cam_at"}: the last picture taken
+        self._cam_errors: dict = {}
 
     def collect(self):
         if self._collect is not None:
@@ -170,7 +284,7 @@ class Runner:
         return self.publisher
 
     def once(self, now: float | None = None) -> list:
-        cards = self.collect()
+        cards = merge_shared_sends(self.collect(), read_shared_sends(sends_dir(self.settings["fleet_file"])), now)
         pub, published = self._go(), False      # "go": false - no connection out of the server at all
         if pub is not None:
             from . import remote
@@ -181,9 +295,46 @@ class Runner:
                 self._note("go", str(e))
             except Exception as e:
                 self._note("go", f"{type(e).__name__}: {e}")
-        if not write_cards(self.settings["fleet_file"], cards, now, self.settings.get("name", ""), published):
+        if self.settings.get("cameras") and self._collect is None:
+            self.take_pictures(cards, now)
+        if not write_cards(self.settings["fleet_file"], cards, now, self.settings.get("name", ""), published,
+                           self.cams):
             self._note("file", "cannot write " + self.settings["fleet_file"])
         return cards
+
+    def take_pictures(self, cards, now: float | None = None, snap=None, printers=None, wait: float = 30.0) -> None:
+        """One picture from each printer with a camera (the CS+ / LS+; a Phrozen XL has none and is never
+        asked), at the same time, into <fleet folder>/cam/<key>.jpg. A printer whose camera is busy (it serves
+        only a few viewers) or does not answer keeps its last picture, with its time."""
+        import threading
+        snap = snap or snapshot
+        folder = cams_dir(self.settings["fleet_file"])
+        if printers is None:
+            printers = network.load_printers(self.folder)
+        printers = {p.id: p for p in printers}
+        jobs = []
+        for c in cards:
+            p = printers.get(c.key)
+            if not c.camera or c.kind == fleet.OFF or p is None or not network.has_camera_link(p):
+                continue
+            path = os.path.join(folder, c.key + ".jpg")
+
+            def one(p=p, path=path, key=c.key):
+                try:
+                    snap(p, path)
+                    self.cams[key] = {"cam_file": path, "cam_at": time.time() if now is None else now}
+                    self._cam_errors.pop(key, None)
+                except Exception as e:
+                    text = f"{type(e).__name__}: {e}"
+                    if self._cam_errors.get(key) != text:
+                        self._cam_errors[key] = text
+                        self.log(f"camera {p.name}: {text}")
+            t = threading.Thread(target=one, daemon=True)
+            t.start()
+            jobs.append(t)
+        end = time.time() + wait
+        for t in jobs:
+            t.join(max(0.0, end - time.time()))
 
     def _note(self, what: str, text: str):
         line = f"{what}: {text}"
