@@ -134,6 +134,7 @@ class Tracker:
         if card.kind == PRINTING_K:
             self.was_printing[card.key] = card.file
             self.finished.pop(card.key, None)
+            self.emptied_files.pop(card.key, None)
         elif card.kind in (IDLE_K, DONE) and card.key in self.was_printing:
             self.finished[card.key] = (card.file or self.was_printing.pop(card.key), now)
             self.was_printing.pop(card.key, None)
@@ -144,10 +145,23 @@ class Tracker:
             if not card.file:
                 card.file = self.finished[card.key][0]
 
-    def emptied(self, key: str) -> None:
+    def emptied(self, key: str, file: str = "") -> None:
         f = self.finished.pop(key, None)
-        if f:
-            self.emptied_files[key] = f[0]
+        if f or file:
+            self.emptied_files[key] = f[0] if f else file
+
+    def from_agent(self, cards, queue=None, now: float | None = None) -> list:
+        """The printer agent's cards (read on the server) shown here: this computer's own queue on them, and a
+        plate emptied here no longer shown "done" (the agent cannot know it was emptied)."""
+        now = time.time() if now is None else now
+        for c in cards:
+            if c.key in self.emptied_files and c.kind == DONE and self.emptied_files[c.key] == c.file:
+                c.kind = IDLE_K
+            elif c.kind == PRINTING_K:
+                self.emptied_files.pop(c.key, None)
+            if queue is not None and c.key != "formlabs:note":
+                _queue_info(c, queue, c.key)
+        return cards
 
 
 def _queue_info(card: Card, queue: print_queue.Queue | None, printer_key: str) -> None:

@@ -13,6 +13,8 @@ import tempfile
 _SESSION_HOME = tempfile.mkdtemp(prefix="unislicer-tests-")
 os.environ["HOME"] = _SESSION_HOME
 os.environ["USERPROFILE"] = _SESSION_HOME
+# never the lab's real printer-agent file (\\mainserver\K\_unislicer\fleet\agent.json): none, unless a test writes it
+os.environ["UNISLICER_AGENT_FILE"] = os.path.join(_SESSION_HOME, "fleet", "agent.json")
 
 import pytest
 

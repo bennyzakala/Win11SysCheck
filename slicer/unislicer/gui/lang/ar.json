@@ -1821,5 +1821,6 @@
  "Your order: drag a printer to another place, or select it and press Up / Down. The Send to printer list follows the same order (saved at once).": "ترتيبك: اسحب الطابعة إلى مكان آخر، أو اخترها واضغط «لأعلى» / «لأسفل». قائمة «إرسال إلى الطابعة» تتبع نفس الترتيب (يُحفظ فوراً).",
  "Printed ✓": "طُبع ✓",
  "Checked OK ✓": "فُحص سليم ✓",
- "Print failed ✗": "فشلت الطباعة ✗"
+ "Print failed ✗": "فشلت الطباعة ✗",
+ "Updated at {} · from the printer agent on the server (reads the printers once a minute)": "حُدّث في {} · من وكيل الطابعات على الخادم (يقرأ الطابعات مرة في الدقيقة)"
 }

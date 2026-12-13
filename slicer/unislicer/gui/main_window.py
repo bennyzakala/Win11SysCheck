@@ -9027,8 +9027,22 @@ class MainWindow(QMainWindow):
             def collect():
                 return cards
 
+        from .. import agent
+        from .zoe_dialog import roots
+        agent_file = agent.file_from_status_root(roots(self.store)[1])
+
         def work(progress, cancelled):
             try:
+                # the printer agent on the server publishes the printers for the whole lab while it runs:
+                # this computer then says "closed" once (no "disconnected" warning, no printer twice on the
+                # phone) and takes over again by itself when the agent's file is 3 minutes old
+                if agent.read_cards(agent_file) is not None:
+                    if not getattr(pub, "quiet", False):
+                        pub.goodbye()
+                        pub.quiet = True
+                    return []
+                if getattr(pub, "quiet", False):
+                    pub.quiet, pub.last = False, {}   # taking over: no notification for what is already so
                 return pub.publish(collect())
             except remote.RemoteError as e:          # offline, not linked: tried again in 30 s
                 return remote.RemoteError(str(e))
@@ -9210,7 +9224,14 @@ class MainWindow(QMainWindow):
         tracker = self._zoe_tracker
         watcher = self.fleet_formlabs() if want_fl else None
 
+        from .. import agent
+        from .zoe_dialog import roots
+        agent_file = agent.file_from_status_root(roots(self.store)[1])
+
         def work(progress, cancelled):
+            got = agent.read_cards(agent_file)           # the printer agent's look, when fresh: no ask from here
+            if got is not None:
+                return got
             return fleet.collect(printers, tracker, None, formlabs_fn=watcher.poll if watcher else (lambda: []))
 
         self._zoe_task = Task(work, self)

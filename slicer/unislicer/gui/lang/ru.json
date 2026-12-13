@@ -1821,5 +1821,6 @@
  "Your order: drag a printer to another place, or select it and press Up / Down. The Send to printer list follows the same order (saved at once).": "Ваш порядок: перетащите принтер в другое место или выберите его и нажмите «Вверх» / «Вниз». Список «Отправить на принтер» следует тому же порядку (сохраняется сразу).",
  "Printed ✓": "Напечатано ✓",
  "Checked OK ✓": "Проверено ✓",
- "Print failed ✗": "Печать не удалась ✗"
+ "Print failed ✗": "Печать не удалась ✗",
+ "Updated at {} · from the printer agent on the server (reads the printers once a minute)": "Обновлено в {} · от агента принтеров на сервере (опрашивает принтеры раз в минуту)"
 }

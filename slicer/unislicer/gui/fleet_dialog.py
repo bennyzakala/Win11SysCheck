@@ -11,7 +11,7 @@ from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QMessageBox,
                                QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
-from .. import fleet, network, print_queue, profiles
+from .. import agent, fleet, network, print_queue, profiles
 from ..estimate import fmt_time
 from . import printer_images, theme
 from .i18n import tr
@@ -23,6 +23,16 @@ BADGE = {fleet.INFO: ("#6a7088", "#ffffff"), fleet.ATTENTION: ("#e8544e", "#ffff
          fleet.PRINTING_K: ("#1f8a4c", "#ffffff"), fleet.PAUSED_K: ("#f0a030", "#222222"),
          fleet.IDLE_K: ("#6a7088", "#ffffff"), fleet.QUEUE_K: ("#6a7088", "#ffffff"), fleet.OFF: ("#3d4152", "#cfd2dc")}
 BORDER = {fleet.ATTENTION: "#e8544e", fleet.DONE: "#f0a030"}
+
+
+def agent_cards(main) -> list | None:
+    """The printer agent's cards from the shared file next to ZOE's status folder, when fresh (else None)."""
+    try:
+        from .zoe_dialog import roots
+        status = roots(main.store)[1]
+    except Exception:
+        status = ""
+    return agent.read_cards(agent.file_from_status_root(status))
 
 
 def _clock(ts: float | None) -> str:
@@ -204,6 +214,13 @@ class FleetDialog(QDialog):
 
     # ------------------------------------------------------------- looking
     def _collect_all(self, printers):
+        # the printer agent on the server reads the printers once a minute for the whole lab: its fresh cards
+        # are shown (no printer asked from here, the XL above all); older than 3 minutes - this computer looks
+        got = agent_cards(self.main)
+        if got is not None:
+            self.from_agent = True
+            return self.tracker.from_agent(agent.merge_own_sends(got), self.queue)
+        self.from_agent = False
         cards = fleet.collect(printers, self.tracker, self.queue, formlabs_fn=self.formlabs.poll)
         if self.formlabs.note:
             cards.append(fleet.formlabs_note_card(self.formlabs.note))
@@ -241,7 +258,7 @@ class FleetDialog(QDialog):
                 w.emptied_btn.clicked.connect(lambda _=False, k=c.key: self._emptied(k))
             self.grid.addWidget(w, i // self._columns, i % self._columns)
         for c in self.cards:                 # an XL that keeps old links: cleared by itself in the background
-            if c.sdcp_links:
+            if c.sdcp_links and not getattr(self, "from_agent", False):
                 p = next((x for x in self.printers if x.id == c.key), None)
                 if p is not None:
                     network.maybe_clean_links(p, c.sdcp_links)
@@ -251,7 +268,8 @@ class FleetDialog(QDialog):
         if s.get("next"):
             text += "  |  " + tr("fleet_next").format(s["next"][0], fmt_time(s["next"][1]))
         self.summary.setText(text)
-        self.updated.setText(tr("fleet_updated").format(time.strftime("%H:%M:%S")))
+        self.updated.setText(tr("fleet_updated_agent" if getattr(self, "from_agent", False) else "fleet_updated")
+                             .format(time.strftime("%H:%M:%S")))
         if self.mini is not None:
             self.mini.show_summary(text, s[fleet.ATTENTION] + s[fleet.DONE])
 
@@ -268,7 +286,7 @@ class FleetDialog(QDialog):
                 self.show_cards(self.cards)
 
     def _emptied(self, key: str):
-        self.tracker.emptied(key)
+        self.tracker.emptied(key, next((c.file for c in self.cards if c.key == key), ""))
         for c in self.cards:
             if c.key == key and c.kind == fleet.DONE:
                 c.kind = fleet.IDLE_K

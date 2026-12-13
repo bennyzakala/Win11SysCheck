@@ -138,6 +138,8 @@ STRINGS = {
     "fleet_summary": ("מדפיסות {} · פנויות {} · הסתיימו {} · דורשות טיפול {}", "Printing {} · free {} · finished {} · need attention {}"),
     "fleet_next": ("הבאה שמסתיימת: {}\u200e בעוד {}", "Next to finish: {} in {}"),
     "fleet_updated": ("עודכן ב-{} · מתעדכן כל 10 שניות", "Updated at {} · refreshes every 10 seconds"),
+    "fleet_updated_agent": ("עודכן ב-{} · מסוכן המדפסות בשרת (קורא את המדפסות פעם בדקה)",
+                            "Updated at {} · from the printer agent on the server (reads the printers once a minute)"),
     "fleet_k_attention": ("דורשת טיפול", "Needs attention"),
     "fleet_k_done": ("הסתיימה", "Finished"),
     "fleet_k_printing": ("מדפיסה", "Printing"),

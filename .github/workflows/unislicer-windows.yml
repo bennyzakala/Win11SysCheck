@@ -68,6 +68,24 @@ jobs:
           if (-not $avc) { throw 'PyAV (FFmpeg) is missing from the build: the camera video cannot be shown' }
           $avc | ForEach-Object { "bundled: $($_.FullName)" }
 
+      - name: Build UniSlicerAgent.exe (the printer agent for the lab's server, no window)
+        run: |
+          pyinstaller --noconfirm --clean --console --name UniSlicerAgent `
+            --icon packaging/unislicer.ico `
+            --add-data "unislicer/profiles;unislicer/profiles" `
+            --add-data "unislicer/remote_config.json;unislicer" `
+            --exclude-module PySide6 --exclude-module OpenGL --exclude-module av run_agent.py
+          if ($LASTEXITCODE -ne 0) { throw 'PyInstaller (agent) failed' }
+          # one look with no printers and no link: it must write its shared file and stop
+          New-Item -ItemType Directory -Force agent_smoke | Out-Null
+          $f = (Join-Path (Get-Location) 'agent_smoke\fleet.json') -replace '\\', '/'
+          "{`"fleet_file`": `"$f`", `"formlabs`": false, `"go`": false}" | Out-File -Encoding utf8 agent_smoke\agent_settings.json
+          $p = Start-Process dist\UniSlicerAgent\UniSlicerAgent.exe -ArgumentList @('--once', '--folder', 'agent_smoke') -PassThru -NoNewWindow
+          if (-not $p.WaitForExit(120000)) { $p.Kill(); throw 'agent --once timed out' }
+          if ($p.ExitCode -ne 0) { throw "agent exit code $($p.ExitCode)" }
+          if (-not (Test-Path agent_smoke\fleet.json)) { throw 'the agent wrote no shared file' }
+          Compress-Archive -Path dist\UniSlicerAgent -DestinationPath dist\UniSlicerAgent-win64.zip -Force
+
       - name: Smoke test - slice from the built exe
         run: |
           python -c "from unislicer import primitives; from unislicer.mesh import save_stl; save_stl(primitives.demo_bridge(), 'smoke.stl'); save_stl(primitives.sphere(25, 200, 400), 'big.stl')"
@@ -117,6 +135,7 @@ jobs:
           path: |
             slicer/dist/UniSlicer-Setup.exe
             slicer/dist/UniSlicer-portable-win64.zip
+            slicer/dist/UniSlicerAgent-win64.zip
 
       - name: Publish download (release "unislicer-latest")
         env:
@@ -126,12 +145,12 @@ jobs:
           # API has answered 5xx); only once it is fully up is the old "unislicer-latest" removed and the draft
           # moved onto that tag and published. A failure before that leaves the old download (and the
           # program's update check) as it was - it once deleted the old release, then could not create the new.
-          $notes = "Windows build of UniSlicer from commit $env:GITHUB_SHA.`n`n- UniSlicer-Setup.exe: installer`n- UniSlicer-portable-win64.zip: unzip and run UniSlicer.exe"
+          $notes = "Windows build of UniSlicer from commit $env:GITHUB_SHA.`n`n- UniSlicer-Setup.exe: installer`n- UniSlicer-portable-win64.zip: unzip and run UniSlicer.exe`n- UniSlicerAgent-win64.zip: the printer agent for the lab's server (no window)"
           $draft = "unislicer-build-$env:GITHUB_RUN_ID"
           $ok = $false
           for ($i = 1; $i -le 6 -and -not $ok; $i++) {
             gh release delete $draft --yes 2>$null
-            gh release create $draft dist/UniSlicer-Setup.exe dist/UniSlicer-portable-win64.zip --draft --target $env:GITHUB_SHA --prerelease --title "UniSlicer (Windows) - latest build" --notes $notes
+            gh release create $draft dist/UniSlicer-Setup.exe dist/UniSlicer-portable-win64.zip dist/UniSlicerAgent-win64.zip --draft --target $env:GITHUB_SHA --prerelease --title "UniSlicer (Windows) - latest build" --notes $notes
             if ($LASTEXITCODE -eq 0) { $ok = $true } else { Write-Host "draft attempt $i failed; retrying"; Start-Sleep -Seconds (10 * $i) }
           }
           if (-not $ok) { exit 1 }
