@@ -16168,3 +16168,40 @@ def test_asiga_support_exposure_survives_an_outline_that_crosses_itself():
     good = Polygon([(0, 0), (10, 0), (10, 10), (0, 10)])
     whole, rest = asiga_build._split_by_part(good, part)
     assert abs(whole.area - 36) < 1e-9 and abs(rest.area - 64) < 1e-9
+
+
+def test_zoe_request_loads_only_the_files_chosen_in_zoe(tmp_path):
+    """ZOE answer 11 (Sahar): a case's files can be chosen in ZOE - "files" in the request job. Matched by file
+    name (with or without the folder, any case); a chosen one of two versions is no longer ambiguous; names not
+    found go back in done.json; none found: "files_not_found". Without "files": everything, as before."""
+    import datetime as dt
+    import json
+    from unislicer import zoe
+    day = dt.date(2026, 12, 13)
+    root = str(tmp_path / "Design Finish")
+    rows = zoe.job_rows(_zoe_day(root, day))
+    req = str(tmp_path / "requests")
+    os.makedirs(req)
+    with open(os.path.join(req, "r-f.json"), "w", encoding="utf-8") as fh:
+        json.dump({"version": 1, "id": "r-f", "jobs": [
+            {"sod": "SOD260050564", "day": "13122026",
+             "files": ["X:\\\\somewhere\\\\ivg-sod260050564-b190-e-27-27-1-a2_antag_fixed.STL", "nothing.stl"]},
+            {"sod": "SOD260052673", "day": "13122026", "files": ["ZF-SOD260052673-R625-M-47-47-1-0_Tooth_47-2.stl"]},
+            {"sod": "SOD260050975", "day": "13122026", "files": ["gone.stl"]},
+            {"sod": "SOD260053131", "day": "13122026"}]}, fh)
+    r = zoe.read_request(req, "r-f")
+    assert set(r["files"]) == {"SOD260050564", "SOD260052673", "SOD260050975"}
+    missing = zoe.choose_files(rows, r["files"])
+    by = {x["sod"]: x for x in rows}
+    assert [os.path.basename(p["path"]) for p in by["SOD260050564"]["parts"]] == \
+        ["IVG-SOD260050564-B190-E-27-27-1-A2_Antag_fixed.stl"]
+    assert [os.path.basename(p["path"]) for p in by["SOD260052673"]["parts"]] == \
+        ["ZF-SOD260052673-R625-M-47-47-1-0_Tooth_47-2.stl"] and by["SOD260052673"]["warnings"] == []
+    assert len(by["SOD260053131"]["parts"]) == 1                      # no "files": all of it, as before
+    assert missing == [{"sod": "SOD260050564", "files": ["nothing.stl"]}, {"sod": "SOD260050975", "files": ["gone.stl"]}]
+    take, skipped = zoe.request_choice(rows, r["days"]["13122026"], {})
+    assert take == ["SOD260050564", "SOD260052673", "SOD260053131"]   # the chosen version: no longer ambiguous
+    assert skipped == [{"sod": "SOD260050975", "reason": "files_not_found"}]
+    assert zoe.write_done(req, "r-f", take, skipped, missing_files=missing)
+    done = json.load(open(os.path.join(req, "r-f.done.json"), encoding="utf-8"))
+    assert done["missing_files"] == missing and "files_not_found" in zoe.SKIP_REASONS

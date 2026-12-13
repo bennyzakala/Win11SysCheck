@@ -130,7 +130,8 @@ def job_rows(manifest: dict) -> list[dict]:
         rows.append({"sod": str(job.get("sod") or ""), "department": dept, "resin": dept in resin,
                      "teeth": teeth, "size_class": size, "status": str(job.get("status") or ""),
                      "parts": to_print, "skipped": skipped, "warnings": list(dict.fromkeys(warnings)),
-                     "printer_hint": str(job.get("printer_hint") or "")})
+                     "printer_hint": str(job.get("printer_hint") or ""),
+                     "all_parts": [p for p in parts if _printable(p)]})
     return rows
 
 
@@ -715,7 +716,8 @@ def plan_from_json(data, groups: dict) -> tuple[list, set]:
 # The link only names a request file in UniSlicer's own folder: nothing is sent to a printer from it.
 
 REQUEST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
-SKIP_REASONS = ("not_in_manifest", "not_ready", "file_check_failed", "already_on_board", "already_sent", "not_resin")
+SKIP_REASONS = ("not_in_manifest", "not_ready", "file_check_failed", "already_on_board", "already_sent", "not_resin",
+                "files_not_found")
 
 
 def requests_dir(status_root: str) -> str:
@@ -742,7 +744,8 @@ def request_id(link: str) -> str:
 
 
 def read_request(folder: str, rid: str) -> dict:
-    """The request's cases grouped by day: {"id", "mode", "user", "days": {DDMMYYYY: [sod, ...]}, "bad": [sod]}.
+    """The request's cases grouped by day: {"id", "mode", "user", "days": {DDMMYYYY: [sod, ...]}, "bad": [sod],
+    "files": {sod: [file name, ...]}} - ``files`` only for a case whose files were chosen in ZOE (answer 11).
     Raises ZoeError("request_missing" / "request_bad")."""
     path = os.path.join(folder, rid + ".json")
     if not os.path.isfile(path):
@@ -750,7 +753,7 @@ def read_request(folder: str, rid: str) -> dict:
     data = _read_json(path)
     if not isinstance(data.get("jobs"), list):
         raise ZoeError("request_bad")
-    days, bad = {}, []
+    days, bad, files = {}, [], {}
     for j in data["jobs"]:
         sod, day = str((j or {}).get("sod") or "").strip(), str((j or {}).get("day") or "").strip()
         try:
@@ -761,8 +764,45 @@ def read_request(folder: str, rid: str) -> dict:
             continue
         if sod and sod not in days.setdefault(day, []):
             days[day].append(sod)
+        chosen = (j or {}).get("files")
+        if sod and isinstance(chosen, list):
+            names = files.setdefault(sod, [])
+            names += [str(f).strip() for f in chosen if str(f or "").strip() and str(f).strip() not in names]
     return {"id": rid, "mode": str(data.get("mode") or "plan_day"), "user": str(data.get("user") or ""),
-            "days": days, "bad": bad}
+            "days": days, "bad": bad, "files": files}
+
+
+def _file_key(name: str) -> str:
+    return os.path.basename(str(name).replace("\\", "/")).strip().lower()
+
+
+def choose_files(rows: list[dict], files: dict) -> list[dict]:
+    """Only the files chosen in ZOE for a case (its manifest parts matched by file name, with or without the
+    folder, any case): the row's parts become those, and a chosen pair of versions is no longer "ambiguous".
+    Gives [{"sod", "files": [names not found]}] for done.json; a case with none found is left with no parts
+    (request_choice answers "files_not_found")."""
+    missing = []
+    for r in rows:
+        names = files.get(r["sod"])
+        if names is None:
+            continue
+        pool = r.get("all_parts") or r.get("parts") or []
+        by_key = {}
+        for part in pool:
+            by_key.setdefault(_file_key(part["path"]), part)
+        got, lost = [], []
+        for n in names:
+            part = by_key.get(_file_key(n))
+            if part is None:
+                lost.append(n)
+            elif part not in got:
+                got.append(part)
+        r["parts"] = got
+        r["files_chosen"] = True
+        r["warnings"] = ["broken"] if any(p.get("broken") for p in got) else []
+        if lost:
+            missing.append({"sod": r["sod"], "files": lost})
+    return missing
 
 
 def request_choice(rows: list[dict], wanted: list[str], status: dict, on_board=()) -> tuple[list[str], list[dict]]:
@@ -780,6 +820,8 @@ def request_choice(rows: list[dict], wanted: list[str], status: dict, on_board=(
             reason = "already_sent"
         elif str(r.get("status") or "") not in ("", "ready"):
             reason = "not_ready"
+        elif r.get("files_chosen") and not r.get("parts"):
+            reason = "files_not_found"
         elif not r.get("parts") or set(r.get("warnings") or ()) & {"broken", "none", "ambiguous"}:
             reason = "file_check_failed"
         elif sod in on_board:
@@ -791,11 +833,13 @@ def request_choice(rows: list[dict], wanted: list[str], status: dict, on_board=(
     return take, skipped
 
 
-def write_done(folder: str, rid: str, loaded: list, skipped: list, now: _dt.datetime | None = None) -> bool:
+def write_done(folder: str, rid: str, loaded: list, skipped: list, now: _dt.datetime | None = None,
+               missing_files: list | None = None) -> bool:
     """The answer next to the request (written atomically); never raises."""
     now = now or _dt.datetime.now()
     data = {"id": rid, "computer": history.computer(), "user": history.user(),
-            "at": now.isoformat(timespec="seconds"), "loaded": list(loaded), "skipped": list(skipped)}
+            "at": now.isoformat(timespec="seconds"), "loaded": list(loaded), "skipped": list(skipped),
+            "missing_files": list(missing_files or [])}
     try:
         path = os.path.join(folder, rid + ".done.json")
         with open(path + ".tmp", "w", encoding="utf-8") as fh:

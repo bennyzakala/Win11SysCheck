@@ -1832,5 +1832,6 @@
  "a problem with its files (missing, damaged or two versions)": "проблема с файлами (нет, повреждены или две версии)",
  "already on today's board": "уже на доске дня",
  "already sent or printed": "уже отправлено или напечатано",
- "not a resin department": "не отдел смолы"
+ "not a resin department": "не отдел смолы",
+ "the files chosen in ZOE were not found in the case": "выбранные в ZOE файлы не найдены"
 }

@@ -198,9 +198,11 @@ class ZoeDialog(QDialog):
         else:
             self.day.setCurrentIndex(i)          # reloads
 
-    def take_request(self, cases: list[str]) -> tuple[list[str], list[dict]]:
+    def take_request(self, cases: list[str], files: dict | None = None) -> tuple[list[str], list[dict]]:
         """ZOE's "open in UniSlicer": tick exactly these cases (their departments shown) and say why any is not
-        taken. The board then plans them with what is already on today's board."""
+        taken. The board then plans them with what is already on today's board. ``files``: {sod: [names]} -
+        only those files of a case (chosen in ZOE); what was not found is in ``self.missing_files``."""
+        self.missing_files = zoe.choose_files(self.rows, files or {})
         saved = self.saved_plan()
         on_board = {c for pl in saved.get("plates") or [] for c, _ in pl} \
             if saved.get("printer") == (self.printer.currentData() or "") else set()

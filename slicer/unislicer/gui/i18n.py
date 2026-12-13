@@ -252,6 +252,7 @@ STRINGS = {
     "zoe_req_why_file_check_failed": ("בעיה בקבצים (חסר, פגום או שתי גרסאות)", "a problem with its files (missing, damaged or two versions)"),
     "zoe_req_why_already_on_board": ("כבר על הלוח של היום", "already on today's board"),
     "zoe_req_why_already_sent": ("כבר נשלח או הודפס", "already sent or printed"),
+    "zoe_req_why_files_not_found": ("הקבצים שנבחרו בזואי לא נמצאו בעבודה", "the files chosen in ZOE were not found in the case"),
     "zoe_req_why_not_resin": ("לא מחלקת שרף", "not a resin department"),
     "zoe_st_printed": ("הודפס ✓", "Printed ✓"),
     "zoe_st_checked_ok": ("נבדק תקין ✓", "Checked OK ✓"),

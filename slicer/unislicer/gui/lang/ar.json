@@ -1832,5 +1832,6 @@
  "a problem with its files (missing, damaged or two versions)": "مشكلة في الملفات (ناقصة أو تالفة أو نسختان)",
  "already on today's board": "موجودة على لوحة اليوم",
  "already sent or printed": "أُرسلت أو طُبعت",
- "not a resin department": "ليست قسم راتنج"
+ "not a resin department": "ليست قسم راتنج",
+ "the files chosen in ZOE were not found in the case": "الملفات المختارة في ZOE غير موجودة"
 }

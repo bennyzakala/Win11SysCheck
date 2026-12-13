@@ -9286,17 +9286,19 @@ class MainWindow(QMainWindow):
         self.raise_()
         self.activateWindow()
         loaded, skipped, boards = [], [{"sod": c, "reason": "not_in_manifest"} for c in req["bad"]], []
+        missing = []
         for day_text in sorted(req["days"], key=lambda d: (d[4:], d[2:4], d[:2])):
             dlg = ZoeDialog(self)
             dlg.select_day(_dtm.datetime.strptime(day_text, "%d%m%Y").date())
-            take, skip = dlg.take_request(req["days"][day_text])
+            take, skip = dlg.take_request(req["days"][day_text], req.get("files"))
+            missing += dlg.missing_files
             loaded += take
             skipped += skip
             if take:
                 boards.append(dlg)
             else:
                 dlg.deleteLater()
-        zoe.write_done(folder, rid, loaded, skipped)
+        zoe.write_done(folder, rid, loaded, skipped, missing_files=missing)
         if skipped:
             lines = [f"{s['sod']}: {tr('zoe_req_why_' + s['reason'])}" for s in skipped]
             text = tr("zoe_req_skipped").format(len(loaded), len(skipped)) + "\n\n" + "\n".join(lines[:30])
