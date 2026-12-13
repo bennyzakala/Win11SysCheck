@@ -9358,6 +9358,20 @@ class MainWindow(QMainWindow):
         from .history_dialog import HistoryDialog
         HistoryDialog(self.store, self).exec()
 
+    def _sent_box(self, msg: str, url: str = ""):
+        """The "sent" message; for a printer with a web page (Asiga), its address as a link that opens it."""
+        if not url:
+            QMessageBox.information(self, tr("net_send"), msg)
+            return
+        import html
+        box = QMessageBox(QMessageBox.Information, tr("net_send"), "", QMessageBox.Ok, self)
+        box.setTextFormat(Qt.RichText)
+        box.setText(html.escape(msg).replace("\n", "<br>") + "<br><br>" + html.escape(tr("net_asiga_web"))
+                    + f'<br>\u2066<a href="{html.escape(url)}">{html.escape(url)}</a>\u2069')   # the address left to right
+        box.setTextInteractionFlags(Qt.TextBrowserInteraction)     # the link clicks open the browser
+        self._last_sent_box = box
+        box.exec()
+
     def send_to_printer(self):
         """Export the sliced plate to a temporary file and send it to a printer on the network (Wi-Fi/LAN)."""
         import tempfile
@@ -9443,7 +9457,7 @@ class MainWindow(QMainWindow):
                 self.status.setText(msg)
                 self._log_plate("network", target.name, target.host, sent, lot=lot, job=result[1] if result[0] != "fdm" else None,
                                 cfg=None if result[0] == "fdm" else result[2], file=text)
-                QMessageBox.information(self, tr("net_send"), msg)
+                self._sent_box(msg, network.web_page(target))
                 self._ask_print_feedback()
             else:
                 self.status.setText(tr("net_send_failed"))

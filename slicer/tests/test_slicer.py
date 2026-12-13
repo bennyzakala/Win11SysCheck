@@ -16205,3 +16205,15 @@ def test_zoe_request_loads_only_the_files_chosen_in_zoe(tmp_path):
     assert zoe.write_done(req, "r-f", take, skipped, missing_files=missing)
     done = json.load(open(os.path.join(req, "r-f.done.json"), encoding="utf-8"))
     assert done["missing_files"] == missing and "files_not_found" in zoe.SKIP_REASONS
+
+
+def test_asiga_sent_message_has_the_printer_web_page():
+    """After a send to an Asiga, the "sent" message gives the printer's web page (Composer's "Access printer
+    via web") as a link; other printers have none."""
+    from unislicer import network
+    from unislicer.gui import i18n
+    assert network.web_page(network.NetPrinter("MAX 2", "asiga", "192.168.10.243")) == "http://192.168.10.243"
+    assert network.web_page(network.NetPrinter("Flash", "asiga_cure", "192.168.10.50")) == ""
+    assert network.web_page(network.NetPrinter("CS+", "sdcp", "192.168.10.40")) == ""
+    assert network.web_page(network.NetPrinter("x", "asiga", "")) == ""
+    assert "Access printer via web" in i18n.STRINGS["net_asiga_web"][0]

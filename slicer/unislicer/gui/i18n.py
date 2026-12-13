@@ -1405,6 +1405,7 @@ STRINGS = {
     "net_send_speed": ("{:.1f} MB נשלחו ב-{:.0f} שניות ({:.2f} MB לשנייה)", "{:.1f} MB sent in {:.0f} s ({:.2f} MB/s)"),
     "net_sent_started": ("הקובץ {} נשלח אל {} וההדפסה התחילה", "{} was sent to {} and printing started"),
     "net_send_failed": ("השליחה למדפסת נכשלה", "Sending to the printer failed"),
+    "net_asiga_web": ("פתיחת המדפסת בדפדפן (Access printer via web)", "Open the printer in a web browser (Access printer via web)"),
     "stage_upload": ("שליחה למדפסת", "Sending to printer"),
     "cup_fix": ("תקן כוס יניקה", "Fix suction cup"),
     "cup_fix_tip": ("אפשרויות תיקון לכוס היניקה שנמצאה", "Ways to fix the suction cup that was found"),

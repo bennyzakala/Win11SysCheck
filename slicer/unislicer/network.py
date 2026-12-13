@@ -2220,6 +2220,15 @@ def can_start(kind: str) -> bool:
     return kind not in ("folder", "asiga", "asiga_cure")   # an Asiga build waits in the printer's queue
 
 
+def web_page(p) -> str:
+    """The printer's own web page, as Composer's "Access printer via web" opens it (an Asiga: port 80, its
+    build queue); "" for a printer without one."""
+    host = (getattr(p, "host", "") or "").strip()
+    if getattr(p, "kind", "") != "asiga" or not host:
+        return ""
+    return f"http://{host}"
+
+
 def explain(err: Exception, lang: str = "he") -> str:
     """A NetworkError in plain words, with what to check."""
     msg = str(err)
