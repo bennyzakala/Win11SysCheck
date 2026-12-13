@@ -56,6 +56,11 @@ Root: HKCU; Subkey: "Software\UniSlicer\UniSlicer"; ValueType: string; ValueName
 Root: HKCU; Subkey: "Software\UniSlicer\UniSlicer"; ValueType: none; ValueName: "claude_api_key"; Flags: deletevalue
 
 ; "Open with UniSlicer" for model files (does not take over the default program)
+; ZOE's "open in UniSlicer": unislicer://open?req=<id> (a request file in K:\_unislicer\requests; nothing is printed from a link)
+Root: HKCU; Subkey: "Software\Classes\unislicer"; ValueType: string; ValueName: ""; ValueData: "URL:UniSlicer"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\unislicer"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "Software\Classes\unislicer\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\UniSlicer.exe,0"
+Root: HKCU; Subkey: "Software\Classes\unislicer\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\UniSlicer.exe"" ""%1"""
 Root: HKCU; Subkey: "Software\Classes\UniSlicer.Model"; ValueType: string; ValueName: ""; ValueData: "3D model (UniSlicer)"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\UniSlicer.Model\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\UniSlicer.exe,0"
 Root: HKCU; Subkey: "Software\Classes\UniSlicer.Model\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\UniSlicer.exe"" ""%1"""

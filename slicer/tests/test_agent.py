@@ -166,32 +166,76 @@ def test_all_printers_shows_the_agents_cards_and_looks_itself_when_they_are_old(
     assert '"fleet_updated_agent" if getattr(self, "from_agent", False)' in src
 
 
-def test_a_linked_computer_leaves_the_printers_to_the_agent_on_the_phone(tmp_path, monkeypatch):
-    """While the agent's file is fresh a linked UniSlicer says "closed" once and publishes nothing (no printer
-    twice on the phone, no "disconnected" warning); when the file is old it publishes again, ringing nothing
-    for what is already so."""
+def test_a_linked_computer_leaves_the_phone_to_an_agent_that_publishes_and_relays_one_that_cannot(tmp_path):
+    """An agent that publishes to UniSlicer Go itself: a linked UniSlicer says "closed" once and publishes nothing
+    (no printer twice, no "disconnected" warning). The lab's server has no way out ("go": false, Sahar 13.12):
+    the linked UniSlicer puts the AGENT's cards on the phone (asks no printer itself). The file old: it looks
+    and publishes itself again, ringing nothing for what is already so."""
     path = str(tmp_path / "agent.json")
     pub = _Pub()
     pub.last = {"x": 1}
+    own = {"n": 0}
+
+    def collect():
+        own["n"] += 1
+        return _cards()[:1]
 
     def step():                     # the publish worker's own logic (main_window.publish_go)
-        if agent.read_cards(path) is not None:
+        got = agent.read_cards(path)
+        if got is not None and agent.publishes(path):
             if not getattr(pub, "quiet", False):
                 pub.goodbye()
                 pub.quiet = True
             return []
         if getattr(pub, "quiet", False):
             pub.quiet, pub.last = False, {}
-        return pub.publish(_cards())
+        return pub.publish(agent.merge_own_sends(got) if got is not None else collect())
     step()
-    assert pub.calls == [2]
-    agent.write_cards(path, _cards())
+    assert pub.calls == [1] and own["n"] == 1
+    agent.write_cards(path, _cards(), go=True)
     step(); step()
-    assert pub.bye == 1 and pub.calls == [2]
-    agent.write_cards(path, _cards(), now=time.time() - 600)
+    assert pub.bye == 1 and pub.calls == [1]
+    agent.write_cards(path, _cards(), go=False)                 # the server with no way out
     step()
-    assert pub.calls == [2, 2] and pub.last == {} and not pub.quiet
+    assert pub.calls == [1, 2] and own["n"] == 1 and pub.last == {} and not pub.quiet
+    agent.write_cards(path, _cards(), now=time.time() - 600)    # agent stopped: looks itself
+    step()
+    assert pub.calls == [1, 2, 1] and own["n"] == 2
     import inspect
     from unislicer.gui import main_window
     src = inspect.getsource(main_window.MainWindow.publish_go)
-    assert "agent.read_cards(agent_file) is not None" in src and "pub.goodbye()" in src
+    assert "agent.publishes(agent_file)" in src and "agent.merge_own_sends(got) if got is not None else collect()" in src
+
+
+def test_the_agent_says_in_its_file_whether_it_publishes_itself(tmp_path):
+    path = str(tmp_path / "agent.json")
+    settings = {"name": "x", "fleet_file": path, "formlabs": False, "formlabs_exe": "", "go": False}
+    r = agent.Runner(str(tmp_path), settings, collect=_cards, log=lambda t: None)
+    r.once()
+    assert r.publisher is None and not agent.publishes(path)          # "go": false: nothing is even set up
+    r2 = agent.Runner(str(tmp_path), dict(settings, go=True), collect=_cards, publisher=_Pub(), log=lambda t: None)
+    r2.once()
+    assert agent.publishes(path)
+    r3 = agent.Runner(str(tmp_path), dict(settings, go=True), collect=_cards,
+                      publisher=_Pub(remote.RemoteError("not_linked")), log=lambda t: None)
+    r3.once()
+    assert not agent.publishes(path)
+
+
+def test_with_go_off_the_agent_never_loads_the_cloud_code(tmp_path):
+    """Sahar 13.12: no connection out of the server. With "go": false the cloud modules are never imported."""
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    (tmp_path / "agent_settings.json").write_text(json.dumps(
+        {"fleet_file": str(tmp_path / "f.json").replace("\\", "/"), "formlabs": False, "go": False}), encoding="utf-8")
+    code = ("import sys, runpy; sys.argv = ['run_agent.py', '--once', '--folder', %r]; "
+            "import builtins; real = builtins.__import__\n"
+            "def guard(name, *a, **k):\n"
+            "    if name.endswith(('remote', 'remote_status', 'remote_camera', 'formlabs', 'updater')):\n"
+            "        raise SystemExit('imported ' + name)\n"
+            "    return real(name, *a, **k)\n"
+            "builtins.__import__ = guard\n"
+            "runpy.run_path('run_agent.py', run_name='__main__')") % str(tmp_path)
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0 and "0 printers" in r.stdout, r.stdout + r.stderr
+    assert os.path.exists(tmp_path / "f.json") and (tmp_path / "home").is_dir()

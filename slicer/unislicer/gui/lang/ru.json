@@ -1822,5 +1822,15 @@
  "Printed ✓": "Напечатано ✓",
  "Checked OK ✓": "Проверено ✓",
  "Print failed ✗": "Печать не удалась ✗",
- "Updated at {} · from the printer agent on the server (reads the printers once a minute)": "Обновлено в {} · от агента принтеров на сервере (опрашивает принтеры раз в минуту)"
+ "Updated at {} · from the printer agent on the server (reads the printers once a minute)": "Обновлено в {} · от агента принтеров на сервере (опрашивает принтеры раз в минуту)",
+ "An unknown link from ZOE (nothing was opened)": "Неизвестная ссылка из ZOE (ничего не открыто)",
+ "ZOE's open request {} was not found in the requests folder.": "Запрос открытия {} из ZOE не найден в папке запросов.",
+ "ZOE's open request {} is not valid.": "Запрос открытия {} из ZOE неверен.",
+ "From ZOE: {} cases went to the board, {} did not": "Из ZOE: {} работ на доске, {} нет",
+ "not in ZOE's list of that day": "нет в списке ZOE за этот день",
+ "not ready to print yet": "ещё не готово к печати",
+ "a problem with its files (missing, damaged or two versions)": "проблема с файлами (нет, повреждены или две версии)",
+ "already on today's board": "уже на доске дня",
+ "already sent or printed": "уже отправлено или напечатано",
+ "not a resin department": "не отдел смолы"
 }

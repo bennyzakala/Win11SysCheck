@@ -9036,14 +9036,16 @@ class MainWindow(QMainWindow):
                 # the printer agent on the server publishes the printers for the whole lab while it runs:
                 # this computer then says "closed" once (no "disconnected" warning, no printer twice on the
                 # phone) and takes over again by itself when the agent's file is 3 minutes old
-                if agent.read_cards(agent_file) is not None:
+                got = agent.read_cards(agent_file)
+                if got is not None and agent.publishes(agent_file):
                     if not getattr(pub, "quiet", False):
                         pub.goodbye()
                         pub.quiet = True
                     return []
                 if getattr(pub, "quiet", False):
                     pub.quiet, pub.last = False, {}   # taking over: no notification for what is already so
-                return pub.publish(collect())
+                # an agent with no way out (the lab's server): its cards go to the phone from here
+                return pub.publish(agent.merge_own_sends(got) if got is not None else collect())
             except remote.RemoteError as e:          # offline, not linked: tried again in 30 s
                 return remote.RemoteError(str(e))
 
@@ -9249,6 +9251,52 @@ class MainWindow(QMainWindow):
                 zoe.write_results(roots(self.store)[1], done)
         except Exception:
             pass
+
+    def open_zoe_request(self, link: str) -> dict | None:
+        """unislicer://open?req=<id> from ZOE's production page: the cases ZOE's request file names go to the
+        day's board ("prepare the whole day"), and the answer - what went, what did not and why - is written
+        next to the request for ZOE. Only a file in UniSlicer's own folder is read: nothing goes to a printer."""
+        import datetime as _dtm
+        from .. import zoe
+        from .zoe_dialog import ZoeDialog, roots
+        rid = zoe.request_id(link)
+        if not rid:
+            self.status.setText(tr("zoe_req_bad_link"))
+            return None
+        folder = zoe.requests_dir(roots(self.store)[1])
+        try:
+            req = zoe.read_request(folder, rid)
+        except zoe.ZoeError as e:
+            QMessageBox.warning(self, tr("zoe_title"), tr("zoe_req_" + str(e)).format(rid))
+            return None
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+        loaded, skipped, boards = [], [{"sod": c, "reason": "not_in_manifest"} for c in req["bad"]], []
+        for day_text in sorted(req["days"], key=lambda d: (d[4:], d[2:4], d[:2])):
+            dlg = ZoeDialog(self)
+            dlg.select_day(_dtm.datetime.strptime(day_text, "%d%m%Y").date())
+            take, skip = dlg.take_request(req["days"][day_text])
+            loaded += take
+            skipped += skip
+            if take:
+                boards.append(dlg)
+            else:
+                dlg.deleteLater()
+        zoe.write_done(folder, rid, loaded, skipped)
+        if skipped:
+            lines = [f"{s['sod']}: {tr('zoe_req_why_' + s['reason'])}" for s in skipped]
+            text = tr("zoe_req_skipped").format(len(loaded), len(skipped)) + "\n\n" + "\n".join(lines[:30])
+            if not boards:
+                QMessageBox.information(self, tr("zoe_title"), text)
+            else:
+                self.status.setText(tr("zoe_req_skipped").format(len(loaded), len(skipped)))
+        for dlg in boards:
+            dlg.show()
+            if os.environ.get("UNISLICER_ZOE_REQUEST_NO_BOARD"):      # tests: the board's own tests show it
+                continue
+            dlg.open_board()
+        return {"loaded": loaded, "skipped": skipped, "dialogs": boards}
 
     def zoe_dialog(self):
         """File › Jobs from ZOE: the day's cases from ZOE's list, loaded straight from the server."""

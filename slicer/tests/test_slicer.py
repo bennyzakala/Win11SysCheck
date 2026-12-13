@@ -16044,3 +16044,104 @@ def test_a_models_2mm_raft_is_see_through_from_below(tmp_path):
     env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def test_zoe_open_request_names_its_cases_and_why_others_are_left(tmp_path):
+    """ZOE's "open in UniSlicer" (answer 5, 13.12): unislicer://open?req=<id> names a request file in UniSlicer's
+    own requests folder; the cases go to the day's board, the others are answered with a reason."""
+    import datetime as dt
+    import json
+    from unislicer import zoe
+    assert zoe.request_id("unislicer://open?req=r-20261213-101500-7f3a") == "r-20261213-101500-7f3a"
+    for bad in ("unislicer://open?req=../../x", "unislicer://open?req=a/b", "unislicer://print?req=a",
+                "https://open?req=a", "unislicer://open", "unislicer://open?req=" + "a" * 101):
+        assert zoe.request_id(bad) == "", bad
+    assert zoe.is_request_link("UniSlicer://open?req=a") and not zoe.is_request_link("C:/a.stl")
+    assert zoe.requests_dir(r"\\mainserver\K\_unislicer\status") == os.path.join(r"\\mainserver\K\_unislicer", "requests")
+    day = dt.date(2026, 12, 13)
+    root, status = str(tmp_path / "Design Finish"), str(tmp_path / "_unislicer" / "status")
+    rows = zoe.job_rows(_zoe_day(root, day))
+    req = str(tmp_path / "_unislicer" / "requests")
+    os.makedirs(req)
+    with open(os.path.join(req, "r-1.json"), "w", encoding="utf-8") as fh:
+        json.dump({"version": 1, "id": "r-1", "user": "avi", "mode": "plan_day", "jobs": [
+            {"sod": "SOD260050564", "day": "13122026"}, {"sod": "SOD260050975", "day": "13122026"},
+            {"sod": "SOD260053131", "day": "13122026"}, {"sod": "SOD260052673", "day": "13122026"},
+            {"sod": "SOD260051231", "day": "13122026"}, {"sod": "SOD260042872", "day": "13122026"},
+            {"sod": "SOD999", "day": "13122026"}, {"sod": "SOD260050564", "day": "13122026"},
+            {"sod": "SOD5", "day": "2026-12-13"}, {"sod": "SOD6", "day": "12122026"}]}, fh)
+    r = zoe.read_request(req, "r-1")
+    assert r["days"] == {"13122026": ["SOD260050564", "SOD260050975", "SOD260053131", "SOD260052673", "SOD260051231",
+                                      "SOD260042872", "SOD999"], "12122026": ["SOD6"]} and r["bad"] == ["SOD5"]
+    zoe.write_status(status, day, [{"sod": "SOD260050975", "status": "printed"}])
+    take, skipped = zoe.request_choice(rows, r["days"]["13122026"], zoe.read_status(status, day),
+                                       on_board={"SOD260053131"})
+    assert take == ["SOD260050564"]
+    assert {s["sod"]: s["reason"] for s in skipped} == {
+        "SOD260050975": "already_sent", "SOD260053131": "already_on_board", "SOD260052673": "file_check_failed",
+        "SOD260051231": "file_check_failed", "SOD260042872": "not_resin", "SOD999": "not_in_manifest"}
+    assert all(s["reason"] in zoe.SKIP_REASONS for s in skipped)
+    assert zoe.write_done(req, "r-1", take, skipped)
+    done = json.load(open(os.path.join(req, "r-1.done.json"), encoding="utf-8"))
+    assert done["id"] == "r-1" and done["loaded"] == take and done["skipped"] == skipped and done["computer"]
+    import pytest
+    with pytest.raises(zoe.ZoeError):
+        zoe.read_request(req, "r-none")
+
+
+def _zoe_request_check() -> None:
+    """In the real program: the link names today's request - the ZOE window opens on the day with exactly those
+    cases ticked (another department shown when one is asked), and ZOE gets the answer file."""
+    import datetime as dt
+    import json
+    from PySide6.QtWidgets import QApplication
+    from unislicer import zoe
+    from unislicer.gui import app as app_mod
+    from unislicer.gui.main_window import MainWindow
+    app = QApplication.instance() or QApplication([])
+    os.environ["UNISLICER_ZOE_REQUEST_NO_BOARD"] = "1"
+    w = MainWindow()
+    home = os.path.expanduser("~")
+    day = dt.date.today()
+    root, status = os.path.join(home, "Design Finish"), os.path.join(home, "_unislicer", "status")
+    _zoe_day(root, day)
+    w.store.setValue("zoe_root", root)
+    w.store.setValue("zoe_status", status)
+    req = zoe.requests_dir(status)
+    os.makedirs(req)
+    with open(os.path.join(req, "r-7.json"), "w", encoding="utf-8") as fh:
+        json.dump({"version": 1, "id": "r-7", "mode": "plan_day", "jobs": [
+            {"sod": "SOD260050564", "day": zoe.day_name(day)}, {"sod": "SOD260053131", "day": zoe.day_name(day)},
+            {"sod": "SOD999", "day": zoe.day_name(day)}]}, fh)
+    got = w.open_zoe_request("unislicer://open?req=r-7")
+    app.processEvents()
+    assert got["loaded"] == ["SOD260050564", "SOD260053131"]
+    dlg = got["dialogs"][0]
+    assert dlg.current_day() == day and dlg.dept_checks["E"].isChecked()
+    assert [r["sod"] for r in dlg.chosen()] == ["SOD260050564", "SOD260053131"]
+    done = json.load(open(os.path.join(req, "r-7.done.json"), encoding="utf-8"))
+    assert done["loaded"] == got["loaded"] and done["skipped"] == [{"sod": "SOD999", "reason": "not_in_manifest"}]
+    assert w.open_zoe_request("unislicer://open?req=../x") is None            # a bad link opens nothing
+    import inspect                                                           # links pass the hand-off as they are
+    assert 'startswith("unislicer:")' in inspect.getsource(app_mod._hand_to_running)
+    assert "open_zoe_request" in inspect.getsource(app_mod._listen_for_files)
+    assert "open_zoe_request" in inspect.getsource(app_mod.run)
+    dlg.close()
+    w.close()
+
+
+def test_zoe_open_in_unislicer_link_ticks_the_requested_cases(tmp_path):
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
+            "import test_slicer; test_slicer._zoe_request_check(); print('ok')")
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def test_the_installer_registers_unislicer_links_for_zoe():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    iss = open(os.path.join(root, "packaging", "unislicer.iss"), encoding="utf-8").read()
+    assert 'Subkey: "Software\\Classes\\unislicer"; ValueType: string; ValueName: "URL Protocol"' in iss
+    assert '"Software\\Classes\\unislicer\\shell\\open\\command"' in iss and '""%1""' in iss

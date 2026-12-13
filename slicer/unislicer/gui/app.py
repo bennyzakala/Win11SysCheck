@@ -89,7 +89,9 @@ def _hand_to_running(paths: list[str]) -> bool:
         return False
     # one line of JSON; the running UniSlicer answers "ok" once it has the files (Windows pipes can drop data
     # that is still in flight when the sender hangs up, so wait for the answer before disconnecting)
-    sock.write(json.dumps([os.path.abspath(p) for p in paths]).encode("utf-8") + b"\n")
+    # a link from ZOE (unislicer://open?req=...) is handed on as it is, a file by its full path
+    sock.write(json.dumps([p if str(p).lower().startswith("unislicer:") else os.path.abspath(p)
+                           for p in paths]).encode("utf-8") + b"\n")
     sock.flush()
     sock.waitForBytesWritten(2000)
     ok = sock.waitForReadyRead(5000) and bytes(sock.readAll()).strip().startswith(b"ok")
@@ -125,8 +127,13 @@ def _listen_for_files(app, window_getter):
             sock.write(b"ok\n")
             sock.flush()
             win = window_getter()
-            if paths and win is not None:
-                QTimer.singleShot(0, lambda: win.import_from_cad(paths))
+            links = [p for p in paths if p.lower().startswith("unislicer:")]
+            files = [p for p in paths if p not in links]
+            if files and win is not None:
+                QTimer.singleShot(0, lambda: win.import_from_cad(files))
+            for link in links[:1]:                    # ZOE's "open in UniSlicer"
+                if win is not None:
+                    QTimer.singleShot(0, lambda link=link: win.open_zoe_request(link))
         sock.readyRead.connect(read)
         sock.disconnected.connect(sock.deleteLater)
     server.newConnection.connect(on_connection)
@@ -236,9 +243,13 @@ def run(paths: list[str] | None = None) -> int:
 
     win = open_window()
     state["file_server"] = _listen_for_files(app, lambda: state["window"])     # kept alive with the app
+    links = [p for p in paths or [] if str(p).lower().startswith("unislicer:")]
+    paths = [p for p in paths or [] if p not in links]
+    if links:                                         # started by ZOE's "open in UniSlicer"
+        QTimer.singleShot(600, lambda: win.open_zoe_request(links[0]))
     if paths:
         win.load_files(paths)
-    elif not SMOKE:
+    elif not SMOKE and not links:
         QTimer.singleShot(400, win.offer_recovery)      # plate from autosave after a crash
     if previous_crash is not None and not SMOKE:
         reporter.show_previous(previous_crash)          # the last run closed suddenly: say why

@@ -187,6 +187,35 @@ class ZoeDialog(QDialog):
     def current_day(self) -> _dt.date:
         return self.day.currentData()
 
+    def select_day(self, day: _dt.date) -> None:
+        """Show that day's list (a day older than the last week is added to the choice)."""
+        i = next((k for k in range(self.day.count()) if self.day.itemData(k) == day), -1)
+        if i < 0:
+            self.day.addItem(day.strftime("%d.%m.%Y"), day)
+            i = self.day.count() - 1
+        if i == self.day.currentIndex():
+            self.reload()
+        else:
+            self.day.setCurrentIndex(i)          # reloads
+
+    def take_request(self, cases: list[str]) -> tuple[list[str], list[dict]]:
+        """ZOE's "open in UniSlicer": tick exactly these cases (their departments shown) and say why any is not
+        taken. The board then plans them with what is already on today's board."""
+        saved = self.saved_plan()
+        on_board = {c for pl in saved.get("plates") or [] for c, _ in pl} \
+            if saved.get("printer") == (self.printer.currentData() or "") else set()
+        take, skipped = zoe.request_choice(self.rows, cases, self.status, on_board)
+        for r in self.rows:
+            r["checked"] = r["sod"] in take
+            if r["sod"] in take and r["department"] in self.dept_checks:
+                self.dept_checks[r["department"]].blockSignals(True)
+                self.dept_checks[r["department"]].setChecked(True)
+                self.dept_checks[r["department"]].blockSignals(False)
+        self._forget_plan()
+        self._fill()
+        self._suggest_printer()
+        return take, skipped
+
     def reload(self, *_):
         root, status_root = roots(self.store)
         day = self.current_day()
@@ -236,6 +265,7 @@ class ZoeDialog(QDialog):
         while self.dept_box.count():
             w = self.dept_box.takeAt(0).widget()
             if w is not None:
+                w.hide()                         # gone at once (deleted later, it showed in the corner meanwhile)
                 w.deleteLater()
         self.dept_checks = {}
         for name in names:

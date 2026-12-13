@@ -707,3 +707,100 @@ def plan_from_json(data, groups: dict) -> tuple[list, set]:
         if entries:
             plates.append(refresh_plate({"entries": entries}))
     return plates, {c for c, _ in used}
+
+
+# ---- "open in UniSlicer" from ZOE (ZOE's answer 5, approved 2026-12-13) ----------------------------------------
+# ZOE writes <status root's parent>\requests\<id>.json and the browser opens unislicer://open?req=<id>; UniSlicer
+# adds those cases to the day's board ("prepare the whole day") and answers in <id>.done.json next to it.
+# The link only names a request file in UniSlicer's own folder: nothing is sent to a printer from it.
+
+REQUEST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+SKIP_REASONS = ("not_in_manifest", "not_ready", "file_check_failed", "already_on_board", "already_sent", "not_resin")
+
+
+def requests_dir(status_root: str) -> str:
+    """``...\\_unislicer\\status`` -> ``...\\_unislicer\\requests``."""
+    root = (status_root or DEFAULT_STATUS).rstrip("\\/")
+    return os.path.join(os.path.dirname(root), "requests")
+
+
+def is_request_link(text: str) -> bool:
+    return str(text or "").strip().lower().startswith("unislicer:")
+
+
+def request_id(link: str) -> str:
+    """The request id of ``unislicer://open?req=<id>`` ("" for anything else: another action, a bad id)."""
+    from urllib.parse import parse_qs, urlsplit
+    try:
+        u = urlsplit(str(link or "").strip())
+    except ValueError:
+        return ""
+    if u.scheme.lower() != "unislicer" or (u.netloc or u.path.strip("/")).lower() != "open":
+        return ""
+    rid = (parse_qs(u.query).get("req") or [""])[0].strip()
+    return rid if REQUEST_ID.match(rid) and ".." not in rid else ""
+
+
+def read_request(folder: str, rid: str) -> dict:
+    """The request's cases grouped by day: {"id", "mode", "user", "days": {DDMMYYYY: [sod, ...]}, "bad": [sod]}.
+    Raises ZoeError("request_missing" / "request_bad")."""
+    path = os.path.join(folder, rid + ".json")
+    if not os.path.isfile(path):
+        raise ZoeError("request_missing")
+    data = _read_json(path)
+    if not isinstance(data.get("jobs"), list):
+        raise ZoeError("request_bad")
+    days, bad = {}, []
+    for j in data["jobs"]:
+        sod, day = str((j or {}).get("sod") or "").strip(), str((j or {}).get("day") or "").strip()
+        try:
+            _dt.datetime.strptime(day, "%d%m%Y")
+        except ValueError:
+            if sod:
+                bad.append(sod)
+            continue
+        if sod and sod not in days.setdefault(day, []):
+            days[day].append(sod)
+    return {"id": rid, "mode": str(data.get("mode") or "plan_day"), "user": str(data.get("user") or ""),
+            "days": days, "bad": bad}
+
+
+def request_choice(rows: list[dict], wanted: list[str], status: dict, on_board=()) -> tuple[list[str], list[dict]]:
+    """Which of the requested cases go to the board, and why the others do not (ZOE shows the reasons)."""
+    by_sod = {r["sod"]: r for r in rows}
+    take, skipped = [], []
+    for sod in wanted:
+        r = by_sod.get(sod)
+        reason = ""
+        if r is None:
+            reason = "not_in_manifest"
+        elif not r.get("resin"):
+            reason = "not_resin"
+        elif (status.get(sod) or {}).get("status") in DONE_STATUSES:
+            reason = "already_sent"
+        elif str(r.get("status") or "") not in ("", "ready"):
+            reason = "not_ready"
+        elif not r.get("parts") or set(r.get("warnings") or ()) & {"broken", "none", "ambiguous"}:
+            reason = "file_check_failed"
+        elif sod in on_board:
+            reason = "already_on_board"
+        if reason:
+            skipped.append({"sod": sod, "reason": reason})
+        else:
+            take.append(sod)
+    return take, skipped
+
+
+def write_done(folder: str, rid: str, loaded: list, skipped: list, now: _dt.datetime | None = None) -> bool:
+    """The answer next to the request (written atomically); never raises."""
+    now = now or _dt.datetime.now()
+    data = {"id": rid, "computer": history.computer(), "user": history.user(),
+            "at": now.isoformat(timespec="seconds"), "loaded": list(loaded), "skipped": list(skipped)}
+    try:
+        path = os.path.join(folder, rid + ".done.json")
+        with open(path + ".tmp", "w", encoding="utf-8") as fh:
+            json.dump(data, fh, ensure_ascii=False, indent=1)
+        os.replace(path + ".tmp", path)
+        return True
+    except OSError:
+        return False

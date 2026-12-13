@@ -1822,5 +1822,15 @@
  "Printed ✓": "طُبع ✓",
  "Checked OK ✓": "فُحص سليم ✓",
  "Print failed ✗": "فشلت الطباعة ✗",
- "Updated at {} · from the printer agent on the server (reads the printers once a minute)": "حُدّث في {} · من وكيل الطابعات على الخادم (يقرأ الطابعات مرة في الدقيقة)"
+ "Updated at {} · from the printer agent on the server (reads the printers once a minute)": "حُدّث في {} · من وكيل الطابعات على الخادم (يقرأ الطابعات مرة في الدقيقة)",
+ "An unknown link from ZOE (nothing was opened)": "رابط غير معروف من ZOE (لم يُفتح شيء)",
+ "ZOE's open request {} was not found in the requests folder.": "طلب الفتح {} من ZOE غير موجود في مجلد الطلبات.",
+ "ZOE's open request {} is not valid.": "طلب الفتح {} من ZOE غير صالح.",
+ "From ZOE: {} cases went to the board, {} did not": "من ZOE: {} حالات إلى اللوحة، {} لم تدخل",
+ "not in ZOE's list of that day": "ليست في قائمة ZOE لذلك اليوم",
+ "not ready to print yet": "غير جاهزة للطباعة بعد",
+ "a problem with its files (missing, damaged or two versions)": "مشكلة في الملفات (ناقصة أو تالفة أو نسختان)",
+ "already on today's board": "موجودة على لوحة اليوم",
+ "already sent or printed": "أُرسلت أو طُبعت",
+ "not a resin department": "ليست قسم راتنج"
 }

@@ -49,10 +49,11 @@ def card_from_dict(d: dict) -> fleet.Card | None:
     return c
 
 
-def write_cards(path: str, cards, now: float | None = None, name: str = "") -> bool:
-    """All the cards and when they were read, written atomically (a temporary file, then renamed). Never raises."""
+def write_cards(path: str, cards, now: float | None = None, name: str = "", go: bool = False) -> bool:
+    """All the cards and when they were read, written atomically (a temporary file, then renamed). Never raises.
+    ``go``: the agent itself puts them in UniSlicer Go (else a linked UniSlicer does, from this file)."""
     now = time.time() if now is None else now
-    data = {"version": VERSION, "computer": socket.gethostname(), "name": name, "at": now,
+    data = {"version": VERSION, "computer": socket.gethostname(), "name": name, "at": now, "go": bool(go),
             "written_at": _dt.datetime.fromtimestamp(now).isoformat(timespec="seconds"),
             "cards": [card_to_dict(c) for c in cards or []]}
     try:
@@ -63,6 +64,15 @@ def write_cards(path: str, cards, now: float | None = None, name: str = "") -> b
         os.replace(tmp, path)
         return True
     except OSError:
+        return False
+
+
+def publishes(path: str) -> bool:
+    """The agent puts the printers in UniSlicer Go itself (the lab's server may have no way out: then not)."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return bool(json.load(fh).get("go"))
+    except (OSError, ValueError, AttributeError):
         return False
 
 
@@ -161,17 +171,18 @@ class Runner:
 
     def once(self, now: float | None = None) -> list:
         cards = self.collect()
-        if not write_cards(self.settings["fleet_file"], cards, now, self.settings.get("name", "")):
-            self._note("file", "cannot write " + self.settings["fleet_file"])
-        pub = self._go()
+        pub, published = self._go(), False      # "go": false - no connection out of the server at all
         if pub is not None:
             from . import remote
             try:
                 pub.publish(cards, now)
+                published = True
             except remote.RemoteError as e:      # not linked / offline: the shared file still works
                 self._note("go", str(e))
             except Exception as e:
                 self._note("go", f"{type(e).__name__}: {e}")
+        if not write_cards(self.settings["fleet_file"], cards, now, self.settings.get("name", ""), published):
+            self._note("file", "cannot write " + self.settings["fleet_file"])
         return cards
 
     def _note(self, what: str, text: str):
