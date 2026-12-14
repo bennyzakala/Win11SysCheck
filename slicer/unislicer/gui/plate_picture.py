@@ -41,8 +41,8 @@ def render(groups: list, bounds: tuple, width: int = 720, fmt: str = "PNG", qual
         col.setAlphaF(0.9)
         p.setBrush(QBrush(col))
         p.setPen(QPen(QColor("#0d1017"), 1))
-        biggest = None
         for shape in shapes:
+            biggest = None
             for poly in getattr(shape, "geoms", [shape]):
                 if poly.is_empty or not hasattr(poly, "exterior"):
                     continue
@@ -55,14 +55,21 @@ def render(groups: list, bounds: tuple, width: int = 720, fmt: str = "PNG", qual
                 p.drawPath(path)
                 if biggest is None or poly.area > biggest.area:
                     biggest = poly
-        if biggest is not None:                  # the number on the case's biggest part, inside it
-            c = biggest.representative_point()
-            labels.append((label, pt(c.x, c.y)))
-    p.setFont(font)
-    fm = p.fontMetrics()
+            if biggest is not None:              # the order number on every model (Benny 14.12), inside it
+                c = biggest.representative_point()
+                bx0, by0, bx1, by1 = biggest.bounds
+                labels.append((label, pt(c.x, c.y), (bx1 - bx0) * s))
+    from PySide6.QtGui import QFontMetrics
     taken = []
-    for label, at in labels:                     # on top of every shape; never on another label
-        w, h = fm.horizontalAdvance(label) + 10, fm.height() + 4
+    for label, at, room in labels:               # on top of every shape; never on another label
+        size = font.pixelSize()
+        f = QFont(font)
+        while size > 9 and QFontMetrics(f).horizontalAdvance(label) + 10 > max(room, 1):
+            size -= 1                            # a small model (a die): a smaller number
+            f.setPixelSize(size)
+        p.setFont(f)
+        fm = p.fontMetrics()
+        w, h = fm.horizontalAdvance(label) + 8, fm.height() + 2
         box = QRectF(at.x() - w / 2, at.y() - h / 2, w, h)
         box.moveLeft(min(max(box.left(), 2), width - w - 2))
         box.moveTop(min(max(box.top(), 2), plate_h - h - 2))
@@ -77,6 +84,8 @@ def render(groups: list, bounds: tuple, width: int = 720, fmt: str = "PNG", qual
         p.drawRoundedRect(box, 5, 5)
         p.setPen(QPen(QColor("#ffffff")))
         p.drawText(box, Qt.AlignCenter, label)
+    p.setFont(font)
+    fm = p.fontMetrics()
     col_w = (width - 2 * pad) / cols                 # the legend: each case's colour and number
     for i, (label, colour, _shapes) in enumerate(groups):
         x = pad + (i % cols) * col_w

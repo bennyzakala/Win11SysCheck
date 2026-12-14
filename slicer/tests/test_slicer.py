@@ -16589,3 +16589,26 @@ def test_printer_and_transform_cards_fold_into_a_button_in_their_place(tmp_path)
     env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=240, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-2000:]
+
+
+def test_go_a_tap_on_the_printer_opens_its_plate_and_every_model_has_its_number():
+    """Benny 14.12: in UniSlicer Go a tap on a printer that has a sent plate opens the plate (not only the small
+    button), and the plate's picture writes the order number on every model, not only on a case's biggest part."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    page = open(os.path.join(root, "remote_web", "index.html"), encoding="utf-8").read()
+    assert 'onclick: canPlate ? () => openPlate(p) : null' in page
+    assert "e.stopPropagation(); openCam(p);" in page                  # the camera button still opens the camera
+    from PySide6.QtGui import QGuiApplication
+    from shapely.geometry import box
+    app = QGuiApplication.instance() or QGuiApplication([])
+    from unislicer.gui import plate_picture
+    import unislicer.gui.plate_picture as pp
+    drawn = []
+    real = pp.QPainter.drawText
+    try:
+        pp.QPainter.drawText = lambda self, *a: (drawn.append(a[-1]), real(self, *a))[1]
+        plate_picture.render([("SOD1", "#4F8CFF", [box(10, 10, 60, 40), box(70, 10, 74, 14)]),
+                              ("SOD2", "#F5B14C", [box(10, 50, 60, 80)])], (0, 0, 120, 90))
+    finally:
+        pp.QPainter.drawText = real
+    assert drawn.count("SOD1") == 3 and drawn.count("SOD2") == 2           # each model + the legend

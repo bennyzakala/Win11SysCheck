@@ -70,6 +70,8 @@ a { color: var(--accent); }
 /* computer browser: the status line and the counts share one row above the printers */
 @media (min-width: 900px) { .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 6px 0 8px; }
   .top .chips { padding: 0; } .top .live { padding: 2px; } }
+.pc.tap { cursor: pointer; }
+.pc.tap:active { filter: brightness(1.15); }
 .pc { display: flex; gap: 12px; background: var(--card); border: 1px solid var(--line); border-radius: 14px;
   padding: 10px; align-items: center; min-height: 82px; }
 .pc.done { border-color: var(--ok); }
@@ -573,7 +575,9 @@ function printerCard(p) {
                                   : (p.vendor || p.name || "?").slice(0, 1).toUpperCase();
   const ends = p.ends_at && k === "printing" ? p.ends_at : null;
   const left = ends ? (ends - Date.now()) / 1000 : null;
-  return el("div", { class: "pc " + k },
+  // a tap on the printer shows its plate - every model with its order number (Benny 14.12)
+  const canPlate = !!(p.plate && p.plate.n && p._agent && view !== "plate");
+  return el("div", { class: "pc " + k + (canPlate ? " tap" : ""), onclick: canPlate ? () => openPlate(p) : null },
     el("div", { class: "pic" }, pic),
     el("div", { class: "grow" },
       el("div", { class: "pn" }, el("b", { dir: "auto" }, p.name || ""), el("span", {}, /^\.\d/.test(p.where || "") ? p.where : (p.vendor || ""))),
@@ -581,8 +585,8 @@ function printerCard(p) {
       sub.length ? el("div", { class: "f", dir: "auto" }, sub.join(" · ")) : null,
       k === "printing" && pct != null ? el("div", { class: "bar" }, el("div", { style: `width:${pct}%` })) : null,
       ends ? el("div", { class: "tm" }, el("span", {}, t("left", dur(Math.max(0, left)))), el("span", {}, t("ends", clock(ends)))) : null,
-      p.camera && p._agent && view !== "camera" ? el("button", { class: "cambtn", type: "button", onclick: () => openCam(p) }, t("c_camera")) : null,
-      p.plate && p.plate.n && p._agent && view !== "plate" ? el("button", { class: "cambtn", type: "button", onclick: () => openPlate(p) }, t("c_plate", p.plate.n)) : null));
+      p.camera && p._agent && view !== "camera" ? el("button", { class: "cambtn", type: "button", onclick: e => { e.stopPropagation(); openCam(p); } }, t("c_camera")) : null,
+      p.plate && p.plate.n && p._agent && view !== "plate" ? el("button", { class: "cambtn", type: "button", onclick: e => { e.stopPropagation(); openPlate(p); } }, t("c_plate", p.plate.n)) : null));
 }
 
 // one page of every printer: each linked computer reports what it sees, a printer two computers see shows once
