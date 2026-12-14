@@ -35,6 +35,7 @@ class PlateThumb(QWidget):
     def __init__(self, board, index: int, width: int = 270):
         super().__init__()
         self.board, self.index = board, index
+        self.highlight = None   # files picked in "Move chosen models": drawn bright, the rest faded
         x0, y0, x1, y1 = plate_bounds(board.plate)
         self.scale = width / max(1.0, x1 - x0)
         self.setFixedSize(QSize(width, max(60, int((y1 - y0) * self.scale))))
@@ -53,24 +54,37 @@ class PlateThumb(QWidget):
             # the plate's front is at the bottom; mirrored in a right-to-left window like the 3D view is not
             return QPointF((x - x0) * s, self.height() - (y - y0) * s)
         plate = self.board.plates[self.index]
+        lit = self.highlight
+        on_top = []
         for case, _part, items in plate["entries"]:
-            col = QColor(self.board.colour(case))
-            col.setAlphaF(0.85)
-            p.setBrush(QBrush(col))
-            p.setPen(QPen(QColor("#0d1017"), 1))
             for o, _k in items:
-                shape = layout.footprint(o)
-                for poly in getattr(shape, "geoms", [shape]):
-                    if poly.is_empty or not hasattr(poly, "exterior"):
-                        continue
-                    path = QPainterPath()
-                    pts = list(poly.exterior.coords)
-                    path.moveTo(pt(*pts[0][:2]))
-                    for q in pts[1:]:
-                        path.lineTo(pt(*q[:2]))
-                    path.closeSubpath()
-                    p.drawPath(path)
+                chosen = lit is not None and str(o.__dict__.get("zoe_path", "")) in lit
+                if chosen:
+                    on_top.append((case, o))
+                    continue
+                col = QColor(self.board.colour(case))
+                col.setAlphaF(0.85 if lit is None else 0.22)
+                p.setBrush(QBrush(col))
+                p.setPen(QPen(QColor("#0d1017"), 1))
+                self._draw(p, layout.footprint(o), pt)
+        for case, o in on_top:
+            p.setBrush(QBrush(QColor(self.board.colour(case))))
+            p.setPen(QPen(QColor(theme.TEXT), 2.5))
+            self._draw(p, layout.footprint(o), pt)
         p.end()
+
+    @staticmethod
+    def _draw(p, shape, pt):
+        for poly in getattr(shape, "geoms", [shape]):
+            if poly.is_empty or not hasattr(poly, "exterior"):
+                continue
+            path = QPainterPath()
+            pts = list(poly.exterior.coords)
+            path.moveTo(pt(*pts[0][:2]))
+            for q in pts[1:]:
+                path.lineTo(pt(*q[:2]))
+            path.closeSubpath()
+            p.drawPath(path)
 
 
 class CaseList(QListWidget):
@@ -210,7 +224,7 @@ class ZoeBoard(QDialog):
         old = self.scroll.takeWidget()
         if old is not None:
             old.deleteLater()
-        self.lists, self.load_buttons, self.drop_buttons = [], [], []
+        self.lists, self.load_buttons, self.drop_buttons, self.thumbs = [], [], [], []
         host = QWidget()
         row = QHBoxLayout(host)
         row.setAlignment(Qt.AlignTop)
@@ -246,7 +260,9 @@ class ZoeBoard(QDialog):
             hl.addWidget(drop)
             self.drop_buttons.append(drop)
             cl.addLayout(hl)
-            cl.addWidget(PlateThumb(self, i), 0, Qt.AlignHCenter)
+            thumb = PlateThumb(self, i)
+            self.thumbs.append(thumb)
+            cl.addWidget(thumb, 0, Qt.AlignHCenter)
             lst = CaseList(self, i)
             for k, (case, part, items) in enumerate(plate["entries"]):
                 self._chip(lst, k, case, part, plate, items)
@@ -355,10 +371,24 @@ class ZoeBoard(QDialog):
         d.setWindowTitle(tr("zoe_board_move_files"))
         lay = QVBoxLayout(d)
         lay.addWidget(QLabel(tr("zoe_board_pick_files").format(case)))
+        # the plate again, in the window (it covers the board): the ticked models stand out
+        preview = PlateThumb(self, src, 300)
+        preview.highlight = set()
+        lay.addWidget(preview, 0, Qt.AlignHCenter)
+        self._files_preview = preview
+        thumb = self.thumbs[src] if src < len(self.thumbs) else None
         boxes = []
+
+        def lit():
+            on = {b.property("path") for b in boxes if b.isChecked()}
+            for t in (preview, thumb):
+                if t is not None:
+                    t.highlight = on if (t is preview or on) else None
+                    t.update()
         for path in zoe.part_paths(items):
             b = QCheckBox("\u2066" + path.replace("\\", "/").rsplit("/", 1)[-1] + "\u2069")
             b.setProperty("path", path)
+            b.toggled.connect(lambda _on: lit())
             lay.addWidget(b)
             boxes.append(b)
         to = QComboBox()
@@ -372,7 +402,11 @@ class ZoeBoard(QDialog):
         bb.rejected.connect(d.reject)
         lay.addWidget(bb)
         self._files_dialog = d
-        if d.exec() != QDialog.Accepted:
+        ok = d.exec() == QDialog.Accepted
+        if thumb is not None:
+            thumb.highlight = None
+            thumb.update()
+        if not ok:
             return False
         chosen = [b.property("path") for b in boxes if b.isChecked()]
         return bool(chosen) and self.move_files(src, row, chosen, to.currentData())

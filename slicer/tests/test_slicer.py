@@ -16313,6 +16313,25 @@ def _zoe_board_edit_check() -> None:
     src, row = max(((i, k) for i, p in enumerate(board.plates) for k in range(len(p["entries"]))),
                    key=lambda ik: len(zoe.part_paths(board.plates[ik[0]]["entries"][ik[1]][2])))
     case, _part, items = board.plates[src]["entries"][row]
+    # "Move chosen models": a ticked model stands out on the window's plate and the board's (Benny 14.12);
+    # cancelled, the board's plate is as before
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QCheckBox
+    seen = {}
+
+    def tick():
+        d = board._files_dialog
+        d.findChildren(QCheckBox)[0].setChecked(True)
+        seen["window"] = set(board._files_preview.highlight)
+        seen["board"] = board.thumbs[src].highlight
+        board._files_preview.grab()
+        board.thumbs[src].grab()
+        d.reject()
+    QTimer.singleShot(0, tick)
+    assert board.ask_move_files(src, row) is False
+    first = zoe.part_paths(items)[0]
+    assert seen["window"] == {first} and seen["board"] == {first}
+    assert board.thumbs[src].highlight is None
     paths = zoe.part_paths(items)
     assert len(paths) > 1
     n = len(board.plates)
