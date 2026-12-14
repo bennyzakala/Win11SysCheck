@@ -198,6 +198,56 @@ def merge_shared_sends(cards, sends: dict, now: float | None = None) -> list:
 
 # ---- camera pictures (ZOE shows them; Sahar 13.12: a file it only reads, nothing asked from the server) ------
 
+def plates_dir(agent_file: str) -> str:
+    """Where every UniSlicer leaves the plate it last sent to each printer (ZOE's and Go's printer cards)."""
+    return os.path.join(os.path.dirname(agent_file), "plates")
+
+
+def plate_key(host: str, printer: str = "") -> str:
+    """A printer's file name in the plates folder: its address (the same from every computer), else its name."""
+    import re
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", (host or printer or "").strip()).strip("._") or "printer"
+
+
+def write_plate(folder: str, key: str, record: dict, picture: bytes = b"") -> bool:
+    """<folder>/<key>.json (and <key>.png): the plate last sent to that printer, written atomically, the
+    picture first. Never raises."""
+    try:
+        os.makedirs(folder, exist_ok=True)
+        rec = dict(record)
+        if picture:
+            png = os.path.join(folder, key + ".png")
+            with open(png + ".tmp", "wb") as fh:
+                fh.write(picture)
+            os.replace(png + ".tmp", png)
+            rec["picture"] = key + ".png"
+        path = os.path.join(folder, key + ".json")
+        with open(path + ".tmp", "w", encoding="utf-8") as fh:
+            json.dump(rec, fh, ensure_ascii=False, indent=1)
+        os.replace(path + ".tmp", path)
+        return True
+    except (OSError, TypeError, ValueError):
+        return False
+
+
+def read_plates(folder: str) -> dict:
+    """{key: record} of every printer's last sent plate."""
+    out = {}
+    try:
+        names = [n for n in os.listdir(folder) if n.lower().endswith(".json")]
+    except OSError:
+        return out
+    for n in names:
+        try:
+            with open(os.path.join(folder, n), encoding="utf-8") as fh:
+                rec = json.load(fh)
+            if isinstance(rec, dict):
+                out[n[:-5]] = rec
+        except (OSError, ValueError):
+            pass
+    return out
+
+
 def cams_dir(agent_file: str) -> str:
     return os.path.join(os.path.dirname(agent_file), "cam")
 
@@ -281,6 +331,7 @@ class Runner:
             if cfg is None:
                 return None
             self.publisher = remote_status.Publisher(cfg, self.folder, self.settings.get("name") or DEFAULT_NAME)
+            self.publisher.plates_folder = plates_dir(self.settings["fleet_file"])
         return self.publisher
 
     def once(self, now: float | None = None) -> list:

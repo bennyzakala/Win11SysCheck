@@ -16353,3 +16353,99 @@ def test_zoe_board_moves_models_and_plates_deletes_and_clears(tmp_path):
     env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def test_a_sent_plate_is_kept_for_zoe_and_go_with_its_picture(tmp_path):
+    """Benny 14.12: each printer's last sent plate - its cases (order number, models, teeth) and a picture
+    from above - in the lab's shared fleet\\plates (for ZOE) and, once per new plate, in UniSlicer Go."""
+    import time
+    from PySide6.QtGui import QGuiApplication
+    from shapely.geometry import box
+    from unislicer import agent, fleet, remote_status
+    from unislicer.gui.plate_picture import render
+    QGuiApplication.instance() or QGuiApplication([])
+    png = render([("SOD260050587", "#4F8CFF", [box(10, 10, 60, 50)]), ("SOD260052767", "#F5B14C", [box(80, 20, 150, 90)])],
+                 (0, 0, 200, 125))
+    assert png[:8] == b"\x89PNG\r\n\x1a\n"
+    folder = agent.plates_dir(str(tmp_path / "fleet" / "agent.json"))
+    assert folder == str(tmp_path / "fleet" / "plates")
+    key = agent.plate_key("192.168.10.27", "Sonic XL 4K PLUS/XL4")
+    assert key == "192.168.10.27" and agent.plate_key("", "Form 4B / 2") == "Form_4B_2"
+    now = time.time()
+    rec = {"printer": "Sonic XL 4K PLUS/XL4", "host": "192.168.10.27", "at": now, "computer": "BENNYRAVE",
+           "cases": [{"sod": "SOD260050587", "label": "SOD260050587", "colour": "#4F8CFF", "teeth": "47",
+                      "models": ["a_Antag_fixed.stl", "a_LowerJaw_fixed.stl"]},
+                     {"sod": "", "label": "upload_1.stl", "colour": "#F5B14C", "models": ["upload_1.stl"]}]}
+    assert agent.write_plate(folder, key, rec, png)
+    got = agent.read_plates(folder)
+    assert got[key]["picture"] == key + ".png" and os.path.isfile(os.path.join(folder, key + ".png"))
+    # Go: the card says a plate is there (how many cases); its picture and cases go up once
+    cards = [fleet.Card(key="p1", name="Sonic XL 4K PLUS/XL4", where="192.168.10.27", kind="printing"),
+             fleet.Card(key="p2", name="Sonic LS+", where="192.168.10.93", kind="idle")]
+    plates = remote_status.card_plates(cards, folder, now)
+    assert list(plates) == ["p1"]
+    rows = remote_status.rows(cards, now, plates)
+    assert rows["p1"]["plate"] == {"n": 2, "at": int(now * 1000)} and "plate" not in rows["p2"]
+    doc = remote_status.plate_doc(plates["p1"])
+    assert doc["jpg"] and [c.get("sod", "") for c in doc["cases"]] == ["SOD260050587", ""]
+    assert doc["cases"][0]["models"] == ["a_Antag_fixed.stl", "a_LowerJaw_fixed.stl"]
+    puts = []
+
+    class Fb:
+        uid = "u1"
+        def put(self, path, value): puts.append((path, value))
+        def patch(self, path, value): pass
+        def get(self, path): return None
+        def token(self): return "t"
+    pub = remote_status.Publisher({"x": 1}, str(tmp_path / "go"), "Lab")
+    pub._firebase = lambda: Fb()
+    pub.last_owner_check = now + 10 ** 6
+    pub.plates_folder = folder
+    pub.publish(cards, now)
+    assert [p for p, _ in puts if "/plates/" in p] == ["agents/u1/plates/p1"]
+    puts.clear()
+    pub.publish(cards, now + 30)                       # the same plate: not sent again
+    assert not [p for p, _ in puts if "/plates/" in p]
+    assert remote_status.card_plates(cards, folder, now + remote_status.PLATE_MAX_AGE_S + 60) == {}
+    pub.publish(cards, now + remote_status.PLATE_MAX_AGE_S + 60)   # three days on: taken off the phone
+    assert ("agents/u1/plates/p1", None) in puts
+
+
+def _share_plate_check() -> None:
+    """In the real program: a send to a printer leaves its plate in fleet\\plates (cases from the file names
+    when they did not come from ZOE) with its picture."""
+    import json
+    from PySide6.QtWidgets import QApplication
+    from unislicer import agent, primitives
+    from unislicer.gui.main_window import MainWindow
+    from unislicer.gui.zoe_dialog import roots
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow()
+    w.store.setValue("zoe_status", os.path.join(os.path.expanduser("~"), "_unislicer", "status"))
+    names = ["ABX-SOD260051231-R047-P-12-22-4-D4-_Antag.stl", "ABX-SOD260051231-R047-P-12-22-4-D4-_UpperJaw.stl",
+             "upload_123.stl"]
+    for n in names:
+        w.add_mesh(primitives.box(20, 15, 10))
+    objs = list(w.objects)
+    assert len(objs) == 3, len(objs)
+    for o, n in zip(objs, names):
+        o.name = n
+    w._share_plate("network", "Sonic XL 4K PLUS/XL4", "192.168.10.27", objs, "plate.ctb", 3600.0)
+    w._last_plate_thread.join(20)
+    folder = agent.plates_dir(agent.file_from_status_root(roots(w.store)[1]))
+    rec = json.load(open(os.path.join(folder, "192.168.10.27.json"), encoding="utf-8"))
+    assert [c["label"] for c in rec["cases"]] == ["SOD260051231", "upload_123.stl"]
+    assert rec["cases"][0]["sod"] == "SOD260051231" and len(rec["cases"][0]["models"]) == 2
+    assert rec["cases"][0]["teeth"] == "12-22" and rec["file"] == "plate.ctb" and rec["time_s"] == 3600.0
+    assert os.path.getsize(os.path.join(folder, rec["picture"])) > 1000
+    w.close()
+
+
+def test_a_send_leaves_the_plate_in_the_shared_folder(tmp_path):
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
+            "import test_slicer; test_slicer._share_plate_check(); print('ok')")
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]

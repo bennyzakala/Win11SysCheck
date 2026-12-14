@@ -19,6 +19,7 @@ Standard library only; the tests feed it made-up cards and a stand-in database."
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 
@@ -40,7 +41,57 @@ def safe_key(key: str) -> str:
     return k[:120] or "printer"
 
 
-def card_row(c: fleet.Card, now: float | None = None) -> dict:
+PLATE_MAX_AGE_S = 3 * 24 * 3600               # a printer's last sent plate is shown for three days
+
+
+def card_plates(cards, folder: str, now: float | None = None) -> dict:
+    """{card key as in rows(): the plate last sent to that printer} from the lab's shared plates folder
+    (fleet\\plates, written by every UniSlicer on a send), matched by the printer's address, else its name."""
+    from . import agent
+    if not folder:
+        return {}
+    now = time.time() if now is None else now
+    recs = agent.read_plates(folder)
+    out, seen = {}, set()
+    for c in cards or []:
+        if c.kind == fleet.INFO:
+            continue
+        k = safe_key(c.key)
+        while k in seen:
+            k += "_"
+        seen.add(k)
+        rec = recs.get(agent.plate_key(c.where or "", c.name or ""))
+        if rec and now - float(rec.get("at", 0) or 0) <= PLATE_MAX_AGE_S:
+            out[k] = dict(rec, _folder=folder)
+    return out
+
+
+def plate_doc(rec: dict, width: int = 560) -> dict:
+    """What the phone's plate screen reads: the picture (a small JPEG) and the cases on it."""
+    import base64
+    import io
+    doc = {"at": int(float(rec.get("at", 0) or 0) * 1000), "printer": rec.get("printer", ""),
+           "file": rec.get("file", ""), "computer": rec.get("computer", ""),
+           "cases": [{k: v for k, v in {"sod": c.get("sod", ""), "label": c.get("label", ""),
+                                         "colour": c.get("colour", ""), "teeth": c.get("teeth", ""),
+                                         "models": list(c.get("models") or [])[:40]}.items() if v not in ("", [])}
+                     for c in rec.get("cases") or [] if isinstance(c, dict)][:60]}
+    pic = os.path.join(rec.get("_folder", ""), rec.get("picture", "")) if rec.get("picture") else ""
+    if pic and os.path.isfile(pic):
+        try:
+            from PIL import Image
+            img = Image.open(pic).convert("RGB")
+            if img.width > width:
+                img = img.resize((width, max(1, int(img.height * width / img.width))))
+            buf = io.BytesIO()
+            img.save(buf, "JPEG", quality=72)
+            doc["jpg"] = base64.b64encode(buf.getvalue()).decode("ascii")
+        except Exception:
+            pass
+    return doc
+
+
+def card_row(c: fleet.Card, now: float | None = None, plate: dict | None = None) -> dict:
     """What the phone needs for one card - names, state and progress only (no address of anything but the
     printer's last digits, no password, no API key)."""
     now = time.time() if now is None else now
@@ -53,11 +104,13 @@ def card_row(c: fleet.Card, now: float | None = None) -> dict:
            "remaining_s": None if c.remaining_s is None else int(c.remaining_s),
            "ends_at": None if c.remaining_s is None else int((now + c.remaining_s) * 1000),
            "resin": c.resin, "error": (c.error or "")[:160], "queue": c.queue or None,
-           "camera": True if getattr(c, "camera", False) else None}     # the phone may ask for its camera
+           "camera": True if getattr(c, "camera", False) else None,     # the phone may ask for its camera
+           "plate": {"n": len(plate.get("cases") or []), "at": int(float(plate.get("at", 0) or 0) * 1000)}
+           if plate else None}                                       # its last sent plate (plates/<key>)
     return {k: v for k, v in row.items() if v not in (None, "")}
 
 
-def rows(cards, now: float | None = None) -> dict:
+def rows(cards, now: float | None = None, plates: dict | None = None) -> dict:
     out = {}
     for c in cards or []:
         if c.kind == fleet.INFO:                       # "PreForm Server is starting": not a printer
@@ -65,7 +118,7 @@ def rows(cards, now: float | None = None) -> dict:
         k = safe_key(c.key)
         while k in out:
             k += "_"
-        out[k] = card_row(c, now)
+        out[k] = card_row(c, now, (plates or {}).get(k))
     return out
 
 
@@ -125,6 +178,8 @@ class Publisher:
         self.last_beat = 0.0
         self.last_owner_check = 0.0
         self.sent: list[dict] = []                     # the notifications handed to the site (last ones)
+        self.plates_folder = ""                        # the lab's shared plates folder (fleet\\plates)
+        self.plates_sent: dict = {}                    # card key -> the plate time put in the cloud
         self.error = ""
 
     def _firebase(self) -> remote.Firebase:
@@ -155,10 +210,18 @@ class Publisher:
                 remote.save_state(st, self.folder)
                 self.last = {}
                 raise remote.RemoteError("not_linked")
-        cur = rows(cards, now)
+        plates = card_plates(cards, self.plates_folder, now)
+        cur = rows(cards, now, plates)
         evs = events(self.last, cur, self.soon_sent)
         if cur != self.last:
             fb.put(f"agents/{fb.uid}/printers", cur or None)
+        for k, rec in plates.items():                  # a plate's picture goes up once, when it is new
+            if self.plates_sent.get(k) != rec.get("at"):
+                fb.put(f"agents/{fb.uid}/plates/{k}", plate_doc(rec))
+                self.plates_sent[k] = rec.get("at")
+        for k in [k for k in self.plates_sent if k not in plates]:
+            fb.put(f"agents/{fb.uid}/plates/{k}", None)
+            self.plates_sent.pop(k)
         if cur != self.last or now - self.last_beat >= HEARTBEAT_EVERY:
             fb.patch(f"agents/{fb.uid}/info", {"name": self.name, "online": True, "closed": False,
                                                "seen": remote.SERVER_TIME, "app": "UniSlicer", "view_only": True,

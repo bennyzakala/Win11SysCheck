@@ -97,6 +97,14 @@ a { color: var(--accent); }
   align-items: center; justify-content: center; color: #c9cdd4; text-align: center; font-size: 14px; position: relative; padding: 0; }
 .camview img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .camview #cam_msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; }
+/* a printer's last sent plate: its picture from above and its cases */
+.plateview { margin: 14px 0 8px; border-radius: 14px; overflow: hidden; background: #161a22; min-height: 120px; display: flex;
+  align-items: center; justify-content: center; color: #c9cdd4; text-align: center; font-size: 14px; }
+.plateview img { width: 100%; display: block; }
+.pcase { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+.pcase:last-child { border-bottom: 0; }
+.pcase .sw2 { width: 14px; height: 14px; border-radius: 4px; margin-top: 3px; flex: none; }
+.pcase .md { font-size: 12px; opacity: .75; word-break: break-all; margin-top: 3px; }
 .livetag { position: absolute; top: 10px; inset-inline-end: 10px; background: #ff3b3b; color: #fff; font-size: 12px; font-weight: 700;
   padding: 2px 9px; border-radius: 10px; }
 #camera { max-width: 760px; margin: 0 auto; }
@@ -162,6 +170,13 @@ a { color: var(--accent); }
     <div style="text-align:center"><button id="cam_again" class="btn primary hidden" type="button" data-t="cam_again" style="margin-top:10px"></button></div>
     <div id="cam_card" class="grid" style="margin-top:14px"></div>
     <div class="note" data-t="cam_note"></div>
+  </div>
+
+  <div id="plate" class="hidden">
+    <div class="plateview"><img id="plate_img" alt="" class="hidden"><div id="plate_msg"></div></div>
+    <div id="plate_info" class="faint" style="text-align:center"></div>
+    <div id="plate_list" class="card" style="margin-top:12px;padding:0"></div>
+    <div class="note" data-t="plate_note"></div>
   </div>
 
   <div id="settings" class="sheet hidden">
@@ -278,6 +293,13 @@ const T = {
   settings: ["הגדרות התראות", "Notification settings"],
   c_camera: ["📷 מצלמה", "📷 Camera"],
   cam_title: ["{} · מצלמה", "{} · Camera"],
+  c_plate: ["🧩 הפלטה ({})", "🧩 Plate ({})"],
+  plate_title: ["{} · הפלטה", "{} · Plate"],
+  plate_wait: ["טוען את הפלטה…", "Loading the plate…"],
+  plate_none: ["אין פלטה שמורה למדפסת הזו.", "No plate kept for this printer."],
+  plate_info: ["נשלחה {} · מהמחשב {}", "Sent {} · from {}"],
+  plate_teeth: ["שיניים {}", "Teeth {}"],
+  plate_note: ["הפלטה האחרונה שנשלחה למדפסת הזו מ-UniSlicer: כל תיק בצבע שלו, עם מספר ההזמנה והמודלים.", "The last plate sent to this printer from UniSlicer: each case in its colour, with its order number and models."],
   cam_wait: ["מבקש מהמחשב במעבדה להפעיל את המצלמה…", "Asking the lab computer to turn the camera on…"],
   cam_live: ["● חי", "● Live"],
   cam_info: ["תמונה אחרונה {} · נעצר לבד בעוד {}", "Last picture {} · stops by itself in {}"],
@@ -417,22 +439,25 @@ $("signout").onclick = () => { A.signOut(auth); show("none"); };
 $("bell").onclick = () => show("settings");
 $("menu").onclick = () => show("settings");
 $("back").onclick = () => show("printers");
-window.addEventListener("popstate", () => { if (view === "settings" || view === "camera") show("printers", true); });
+window.addEventListener("popstate", () => { if (view === "settings" || view === "camera" || view === "plate") show("printers", true); });
 
 function show(v, fromHistory) {
-  const sub = x => x === "settings" || x === "camera";     // screens the phone's back button closes
+  const sub = x => x === "settings" || x === "camera" || x === "plate";     // screens the phone's back button closes
   if (sub(v) && !sub(view) && !fromHistory) history.pushState({ s: 1 }, "");
   if (v === "printers" && sub(view) && !fromHistory) { try { history.back(); } catch (e) {} }
   if (view === "camera" && v !== "camera") stopCam();
+  if (view === "plate" && v !== "plate") stopPlate();
   view = v === "none" ? view : v;
   const s = sub(v);
   $("app").classList.toggle("hidden", v !== "printers");
   pushCard();
   $("settings").classList.toggle("hidden", v !== "settings");
   $("camera").classList.toggle("hidden", v !== "camera");
+  $("plate").classList.toggle("hidden", v !== "plate");
   $("back").classList.toggle("hidden", !s);
   $("logo").classList.toggle("hidden", s);
-  $("htitle").textContent = v === "settings" ? t("settings") : v === "camera" && cam ? t("cam_title", cam.name) : "UniSlicer Go";
+  $("htitle").textContent = v === "settings" ? t("settings") : v === "camera" && cam ? t("cam_title", cam.name)
+    : v === "plate" && plate ? t("plate_title", plate.name) : "UniSlicer Go";
   window.scrollTo(0, 0);
   renderAll(); renderSettings();
 }
@@ -556,7 +581,8 @@ function printerCard(p) {
       sub.length ? el("div", { class: "f", dir: "auto" }, sub.join(" · ")) : null,
       k === "printing" && pct != null ? el("div", { class: "bar" }, el("div", { style: `width:${pct}%` })) : null,
       ends ? el("div", { class: "tm" }, el("span", {}, t("left", dur(Math.max(0, left)))), el("span", {}, t("ends", clock(ends)))) : null,
-      p.camera && p._agent && view !== "camera" ? el("button", { class: "cambtn", type: "button", onclick: () => openCam(p) }, t("c_camera")) : null));
+      p.camera && p._agent && view !== "camera" ? el("button", { class: "cambtn", type: "button", onclick: () => openCam(p) }, t("c_camera")) : null,
+      p.plate && p.plate.n && p._agent && view !== "plate" ? el("button", { class: "cambtn", type: "button", onclick: () => openPlate(p) }, t("c_plate", p.plate.n)) : null));
 }
 
 // one page of every printer: each linked computer reports what it sees, a printer two computers see shows once
@@ -686,6 +712,36 @@ function endCam() {
 }
 function stopCam() { endCam(); cam = null; $("cam_img").removeAttribute("src"); }
 $("cam_again").onclick = () => startCam();
+
+// ---------------------------------------------------------------- a printer's last sent plate
+// Every UniSlicer in the lab keeps the plate it sent to each printer; the computer linked here puts its picture
+// and its cases in plates/<printer> once, when a new one is sent. Read only while this screen is open.
+let plate = null;
+function plateMsg(text) { $("plate_msg").textContent = text || ""; $("plate_msg").classList.toggle("hidden", !text); }
+function openPlate(p) {
+  plate = { agent: p._agent, key: p._key, name: p.name || "" };
+  show("plate");
+  $("plate_img").classList.add("hidden"); $("plate_list").replaceChildren(); $("plate_info").textContent = "";
+  plateMsg(t("plate_wait"));
+  plate.unsub = D.onValue(D.ref(db, `agents/${plate.agent}/plates/${plate.key}`), s => {
+    const v = s.val();
+    if (!plate) return;
+    if (!v) { plateMsg(t("plate_none")); return; }
+    if (v.jpg) { $("plate_img").src = "data:image/jpeg;base64," + v.jpg; $("plate_img").classList.remove("hidden"); plateMsg(""); }
+    else plateMsg("");
+    $("plate_info").textContent = t("plate_info", v.at ? ago(v.at) : "", v.computer || "");
+    $("plate_list").replaceChildren(...(v.cases || []).map(c => el("div", { class: "pcase" },
+      el("span", { class: "sw2", style: `background:${/^#[0-9a-fA-F]{3,8}$/.test(c.colour || "") ? c.colour : "#888"}` }),
+      el("div", { class: "grow" },
+        el("b", { dir: "ltr" }, c.sod || c.label || ""),
+        c.teeth ? el("span", { class: "faint" }, "  ·  " + t("plate_teeth", c.teeth)) : null,
+        (c.models || []).length ? el("div", { class: "md", dir: "ltr" }, (c.models || []).join(" · ")) : null))));
+  }, () => plateMsg(t("denied")));
+}
+function stopPlate() {
+  if (plate && plate.unsub) plate.unsub();
+  plate = null; $("plate_img").removeAttribute("src");
+}
 
 // ---------------------------------------------------------------- notification settings
 const OPTS = ["done", "attention", "soon", "offline", "started"];

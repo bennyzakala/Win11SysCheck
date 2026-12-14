@@ -9035,6 +9035,7 @@ class MainWindow(QMainWindow):
         from .. import agent
         from .zoe_dialog import roots
         agent_file = agent.file_from_status_root(roots(self.store)[1])
+        pub.plates_folder = agent.plates_dir(agent_file)        # each printer's last sent plate, for its card
 
         def work(progress, cancelled):
             try:
@@ -9185,6 +9186,62 @@ class MainWindow(QMainWindow):
             self._zoe_sent(objs, rows, via, info["printer"], ip, file, float(t or 0))
         except Exception:
             pass
+        if via != "file":
+            try:
+                self._share_plate(via, printer or "", ip or "", objs, file, float(est_s or getattr(job, "time_s", 0) or 0))
+            except Exception:
+                pass
+
+    def _share_plate(self, via: str, printer: str, host: str, objs, file: str, time_s: float) -> None:
+        """The plate just sent, for ZOE's and UniSlicer Go's printer cards: <fleet folder>\\plates\\<printer>.json
+        - its cases (order number, models, teeth) - and a picture from above, each case in its colour with its
+        number. Written on a thread: a slow network share never holds the send."""
+        import datetime as _dtm
+        import threading
+        from .. import agent, history, layout, zoe
+        from ..scene import plate_area
+        from .plate_picture import render
+        from .zoe_board import plate_bounds
+        from .zoe_dialog import roots
+        known = self.__dict__.get("_zoe_case", {})
+        colours = self.__dict__.get("_zoe_colour", {})
+        groups = {}
+        for o in objs:
+            case, teeth = known.get(o.uid, ("", ""))
+            case = case or history.case_of(o.name or "")
+            label = case or (o.name or "?")
+            g = groups.setdefault(label, {"sod": case, "models": [], "teeth": str(teeth or ""), "shapes": []})
+            if (o.name or "") not in g["models"]:
+                g["models"].append(o.name or "")
+            if not g["teeth"]:
+                g["teeth"] = history.teeth_of(o.name or "")
+            try:
+                g["shapes"].append(layout.footprint(o))
+            except Exception:
+                pass
+        if not groups:
+            return
+        for i, (label, g) in enumerate(groups.items()):
+            g["colour"] = colours.get(label) or zoe.case_colour(i)
+        bounds = plate_bounds(plate_area(self.settings.config()))
+        now = time.time()
+        record = {"version": 1, "printer": printer, "host": host, "via": via, "file": file,
+                  "at": now, "sent_at": _dtm.datetime.now().isoformat(timespec="seconds"), "time_s": time_s,
+                  "computer": history.computer(), "user": history.user(),
+                  "cases": [{"sod": g["sod"], "label": label, "colour": g["colour"], "teeth": g["teeth"],
+                             "models": g["models"]} for label, g in groups.items()]}
+        pic = [(label, g["colour"], g["shapes"]) for label, g in groups.items()]
+        folder = agent.plates_dir(agent.file_from_status_root(roots(self.store)[1]))
+        key = agent.plate_key(host, printer)
+
+        def work():
+            try:
+                picture = render(pic, bounds)
+            except Exception:
+                picture = b""
+            agent.write_plate(folder, key, record, picture)
+        self._last_plate_thread = threading.Thread(target=work, name="share-plate", daemon=True)
+        self._last_plate_thread.start()
 
     def _zoe_sent(self, objs, rows, via: str, printer: str, host: str = "", file: str = "", est_s: float = 0.0) -> None:
         """Cases that came from ZOE's list and just reached a printer (or a print file): "sent" in this
