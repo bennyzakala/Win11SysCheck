@@ -197,7 +197,9 @@ def spread_to_gap(shapes: list, gap: float, bounds=None, iters: int = 400):
 
 
 def _rotations(kind: str) -> list[float]:
-    return {"none": [0.0], "90": [0.0, 90.0], "free": [float(a) for a in range(0, 180, 15)]}.get(kind, [0.0])
+    # a full turn (Benny 14.12): an arch turned 180 deg nests into another one; half a turn missed that
+    return {"none": [0.0], "90": [0.0, 90.0, 180.0, 270.0],
+            "free": [float(a) for a in range(0, 360, 15)]}.get(kind, [0.0])
 
 
 def _scan_order(rect, anchor: str, step: float, w: float, h: float) -> np.ndarray:
@@ -266,13 +268,38 @@ def with_raft_tab(o: SceneObject, shape, turn: float = 0.0):
         return shape
 
 
+CROWN_GAP = 4.0     # mm between two crowns / bridges (Benny 14.12, an iron rule); models keep the user's own gap
+
+
+def part_gap(o, spacing: float) -> float:
+    """The gap one part wants around it: crowns and bridges (Supports > Model type, or their file name) 4 mm
+    apart, every other part - models, dies, antagonists, gingiva - the user's own spacing."""
+    own = o.__dict__.get("layout_gap")
+    if own is not None:
+        return float(own)
+    t = (getattr(o, "settings", None) or {}).get("sla_model_type")
+    if t in (None, "", "auto"):
+        try:
+            from . import dental_cad
+            t = dental_cad.model_type_of(o.name or "", o.mesh)
+        except Exception:
+            t = ""
+    return max(spacing, CROWN_GAP) if t == "cb" else spacing
+
+
 def _place_contour(objs, fixed, rect, opt: LayoutOptions, region=None) -> list[SceneObject]:
     """Placement of the parts' real outlines (each grown by half the gap) on a fine grid: for every turn about Z
     all free positions are found at once (FFT correlation of the plate's occupancy with the part's shape), and
     the one nearest the anchor wins. Returns the parts that did not fit (left where they were).
     ``region`` limits placement to a round plate or a ring tray."""
-    half = opt.spacing / 2
-    x0, y0, x1, y1 = rect
+    def half(o):                                   # each part grown by half its own gap
+        return part_gap(o, opt.spacing) / 2
+    rx0, ry0, rx1, ry1 = rect
+    # the gap is between parts only: at the plate's edge the margin alone counts (Benny 14.12: what is printed
+    # 0.5 mm from the edge), so the grid reaches half the largest gap past the margin, and each part may use
+    # the band up to its own half gap
+    g = max([half(o) for o in list(objs) + list(fixed)] or [0.0])
+    x0, y0, x1, y1 = rx0 - g, ry0 - g, rx1 + g, ry1 + g
     res = max(0.25, min(opt.step if opt.step > 0 else 0.5, 1.0))
     W, H = int(math.floor((x1 - x0) / res)), int(math.floor((y1 - y0) / res))
     if W < 2 or H < 2:
@@ -281,18 +308,25 @@ def _place_contour(objs, fixed, rect, opt: LayoutOptions, region=None) -> list[S
     if region is not None:                         # cells outside a round / ring plate are taken
         occ |= ~_mask(region.buffer(-1e-3), x0, y0, res, W, H)[:H, :W]
     for o in fixed:
-        occ |= _mask(with_raft_tab(o, footprint(o)).buffer(half, quad_segs=4), x0, y0, res, W, H)[:H, :W]
-    target = {"center": ((x0 + x1) / 2, (y0 + y1) / 2), "front_left": (x0, y0), "back_left": (x0, y1),
-              "front_right": (x1, y0), "back_right": (x1, y1)}.get(opt.anchor, ((x0 + x1) / 2, (y0 + y1) / 2))
+        occ |= _mask(with_raft_tab(o, footprint(o)).buffer(half(o), quad_segs=4), x0, y0, res, W, H)[:H, :W]
+
+    def edge(h):                                   # the cells past the margin grown by half this part's gap
+        out = np.ones((H, W), dtype=bool)
+        lo = int(math.ceil((g - h) / res - 1e-6))
+        cx1, cy1 = int(math.floor((g + (rx1 - rx0) + h) / res + 1e-6)), int(math.floor((g + (ry1 - ry0) + h) / res + 1e-6))
+        out[max(0, lo):min(H, cy1), max(0, lo):min(W, cx1)] = False
+        return out
+    target = {"center": ((rx0 + rx1) / 2, (ry0 + ry1) / 2), "front_left": (rx0, ry0), "back_left": (rx0, ry1),
+              "front_right": (rx1, ry0), "back_right": (rx1, ry1)}.get(opt.anchor, ((rx0 + rx1) / 2, (ry0 + ry1) / 2))
     prints = {o.uid: footprint(o) for o in objs}
     failed = []
     for o in _order(objs, opt.sort, prints):
         base = prints[o.uid]
         c = tuple(np.asarray(base.centroid.coords[0]))
-        occ_f = np.fft.rfft2(occ.astype(np.float32))
+        occ_f = np.fft.rfft2((occ | edge(half(o))).astype(np.float32))
         best = None
         for ang in _rotations(opt.rotation):
-            shape = with_raft_tab(o, affinity.rotate(base, ang, origin=c), ang).buffer(half, quad_segs=4)
+            shape = with_raft_tab(o, affinity.rotate(base, ang, origin=c), ang).buffer(half(o), quad_segs=4)
             sx0, sy0, sx1, sy1 = shape.bounds
             mw, mh = int(math.ceil((sx1 - sx0) / res)) + 1, int(math.ceil((sy1 - sy0) / res)) + 1
             if mw > W or mh > H:
@@ -320,11 +354,11 @@ def _place_contour(objs, fixed, rect, opt: LayoutOptions, region=None) -> list[S
         _, ang, (tx, ty) = best
         if ang:
             o.apply_world_rotation(_z_rotation(ang))
-        now = with_raft_tab(o, footprint(o)).buffer(half, quad_segs=4)   # move so the box centre lands on the chosen spot
+        now = with_raft_tab(o, footprint(o)).buffer(half(o), quad_segs=4)   # move so the box centre lands on the chosen spot
         nx, ny = (now.bounds[0] + now.bounds[2]) / 2, (now.bounds[1] + now.bounds[3]) / 2
         o.x += tx - nx
         o.y += ty - ny
-        occ |= _mask(with_raft_tab(o, footprint(o)).buffer(half, quad_segs=4), x0, y0, res, W, H)[:H, :W]
+        occ |= _mask(with_raft_tab(o, footprint(o)).buffer(half(o), quad_segs=4), x0, y0, res, W, H)[:H, :W]
     return failed
 
 
@@ -337,7 +371,7 @@ def _z_rotation(deg: float) -> np.ndarray:
 def _place_grid(objs, rect, opt: LayoutOptions) -> list[SceneObject]:
     """Equal cells sized for the largest part (good for many copies of one part)."""
     sizes = np.array([o.world_size()[:2] for o in objs])
-    cw, ch = sizes.max(axis=0) + opt.spacing
+    cw, ch = sizes.max(axis=0) + max(part_gap(o, opt.spacing) for o in objs)
     if any(o.__dict__.get("raft_tab") for o in objs):     # room for a "raft & label" tab at either end
         from .sla_supports import LABEL_RAFT_MARGIN, MOON_WIDTH
         cw, ch = cw + 2 * (LABEL_RAFT_MARGIN + MOON_WIDTH), ch + 2 * (LABEL_RAFT_MARGIN + MOON_WIDTH)
@@ -401,7 +435,7 @@ def auto_layout(objects: list[SceneObject], plate, opt: LayoutOptions,
                 s = o.world_size()
                 if s[1] > s[0] * 1.15:
                     o.apply_world_rotation(_z_rotation(90))
-        ok = arrange(movable, x1 - x0, y1 - y0, opt.spacing, rect=rect)
+        ok = arrange(movable, x1 - x0, y1 - y0, max(part_gap(o, opt.spacing) for o in movable), rect=rect)
         failed = [] if ok else [o for o in movable if not box(*plate).contains(footprint(o))]
     else:
         failed = _place_with_fallback(movable, fixed, rect, opt)

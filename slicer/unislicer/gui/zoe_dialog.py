@@ -509,8 +509,8 @@ class ZoeDialog(QDialog):
         from ..scene import plate_area
         cfg = self.mw.settings.config()
         opts = self.mw._layout_defaults()
-        options = layout.LayoutOptions(**{k: opts[k] for k in ("strategy", "spacing", "margin", "rotation", "anchor",
-                                                               "sort")})
+        options = layout.LayoutOptions(**{k: opts[k] for k in ("strategy", "spacing", "rotation", "anchor", "sort")},
+                                       margin=zoe.EDGE_GAP)        # the raft 0.5 mm from the plate's edge
         border, lift = zoe.raft_allowance(cfg)
         tab = cfg.get("technology") == "sla" and bool(cfg.get("support_enable")) and \
             cfg.get("sla_raft_type") == "raft_label"

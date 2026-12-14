@@ -15584,14 +15584,14 @@ def test_zoe_board_moves_cases_between_plates_only_when_they_fit_and_leaves_room
     assert zoe.raft_allowance({**cfg, "support_enable": False}) == (0.0, 0.0)
     opts = layout.LayoutOptions(spacing=2.0, margin=2.0)
     plate = (0.0, 0.0, 130.0, 110.0)
-    snug = (0.0, 0.0, 136.0, 112.0)
+    snug = (0.0, 0.0, 128.0, 108.0)
     four = [case(n) for n in "ABCD"]
     assert len(zoe.plan_plates(four, snug, opts)) == 1                                        # 2 x 2 fit bare
     roomy = zoe.with_allowance(opts, 2.0)
-    assert (roomy.spacing, roomy.margin) == (6.0, 4.0)
+    assert (roomy.spacing, roomy.margin) == (2.0, 4.0)     # Benny 14.12: the gap is his own, rafts may touch
     four = [case(n) for n in "ABCD"]
     with_rafts = zoe.plan_plates(four, snug, roomy)
-    assert len(with_rafts) == 2                                     # the rafts take the room of the fourth
+    assert len(with_rafts) == 2                       # the rafts at the plate's edge take the room of the fourth
     tall = zoe.plan_plates([case("T", (40, 30, 172))], plate, opts, lift=6.0, max_z=175.0)
     assert tall[0]["too_tall"] == ["T"]
     # the board: move a case to a full plate - refused, nothing changes; to a plate with room - moved
@@ -16612,3 +16612,32 @@ def test_go_a_tap_on_the_printer_opens_its_plate_and_every_model_has_its_number(
     finally:
         pp.QPainter.drawText = real
     assert drawn.count("SOD1") == 3 and drawn.count("SOD2") == 2           # each model + the legend
+
+
+def test_plate_gaps_iron_rule_models_1mm_crowns_4mm_raft_half_mm_from_the_edge():
+    """Benny 14.12 (an iron rule): models, dies, antagonists 1 mm apart; crowns / bridges 4 mm apart; what is
+    printed (the raft) 0.5 mm from the plate's edge - also in the plans for jobs from ZOE."""
+    from unislicer import layout, primitives, settings as st, zoe
+    from unislicer.scene import SceneObject
+    defaults = st.defaults()
+    assert defaults["arrange_spacing"] == 1.0 and defaults["arrange_margin"] == 0.5
+    assert zoe.EDGE_GAP == 0.5
+    roomy = zoe.with_allowance(layout.LayoutOptions(spacing=1.0, margin=zoe.EDGE_GAP), 2.0)
+    assert (roomy.spacing, roomy.margin) == (1.0, 2.5)              # the raft's 2 mm only at the edge
+
+    def part(name):
+        o = SceneObject.from_mesh(primitives.box(10, 10, 8))
+        o.name = name
+        return o
+    die, crown = part("SOD260050000-die_11"), part("crown")
+    crown.settings["sla_model_type"] = "cb"
+    assert layout.part_gap(die, 1.0) == 1.0 and layout.part_gap(crown, 1.0) == 4.0
+    # three crowns in a row need 10 + 4 + 10 + 4 + 10 = 38 mm (the grid is 0.5 mm): 41 fits, 36 does not
+    crowns = [part(f"c{i}") for i in range(3)]
+    for c in crowns:
+        c.settings["sla_model_type"] = "cb"
+    opts = layout.LayoutOptions(spacing=1.0, margin=0.0, rotation="none", strategy="contour")
+    assert not layout.auto_layout(crowns, (0.0, 0.0, 41.0, 11.0), opts)
+    assert layout.auto_layout(crowns, (0.0, 0.0, 36.0, 11.0), opts)
+    dies = [part(f"SOD1-die_{i}") for i in range(3)]                  # dies: 1 mm apart
+    assert not layout.auto_layout(dies, (0.0, 0.0, 35.0, 11.0), opts)

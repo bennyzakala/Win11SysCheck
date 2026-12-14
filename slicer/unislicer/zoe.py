@@ -471,12 +471,17 @@ def raft_allowance(cfg: dict) -> tuple[float, float]:
     return border, lift
 
 
+EDGE_GAP = 0.5      # mm from the plate's edge to what is printed (the raft), Benny 14.12
+
+
 def with_allowance(options, border: float):
-    """Layout options that leave room for each part's raft: every part grows by ``border`` on all sides."""
+    """Layout options that keep each part's raft on the plate: the edge margin grows by ``border``. The gap
+    between parts stays the user's own (as in the main window's layout): rafts that follow the outline may
+    touch between two models - Benny prints that way every day (14.12: 1 mm between models)."""
     import dataclasses
     if border <= 0:
         return options
-    return dataclasses.replace(options, spacing=options.spacing + 2 * border, margin=options.margin + border)
+    return dataclasses.replace(options, margin=options.margin + border)
 
 
 def too_tall(items, lift: float, max_z: float) -> bool:
@@ -494,15 +499,15 @@ def _usable_area(plate, options) -> float:
 
 def fits(objs: list, plate, options, thorough: bool = True) -> bool:
     """Do these parts fit on one plate? A quick sum of their outlines first (too much is "no" at once), then
-    rows, then true outlines turned in quarter turns, then the user's own layout (free turning takes ~10 s
-    for a full plate, so it is tried only when ``thorough`` and the quarter turns left one part over). What
+    rows, then true outlines turned in quarter turns, then the user's own layout (free turning, ~10-18 s
+    for a full plate; ``thorough`` is kept for callers but the real layout is always tried before "no"). What
     one of them places is a plate the window can lay out too; the parts are left where it put them."""
     import dataclasses
 
     from . import layout
     if not objs:
         return True
-    need = sum(layout.footprint(o).buffer(options.spacing / 2.0).area for o in objs)
+    need = sum(layout.footprint(o).buffer(layout.part_gap(o, options.spacing) / 2.0).area for o in objs)
     if need > _usable_area(plate, options) * 1.02:
         return False
     if not layout.auto_layout(objs, plate, dataclasses.replace(options, strategy="box")):
@@ -514,10 +519,12 @@ def fits(objs: list, plate, options, thorough: bool = True) -> bool:
         left = layout.auto_layout(objs, plate, quarter)
         if not left:
             return True
-        if quarter == options or not thorough or len(left) > 1:
+        if quarter == options:
             return False
     elif options.strategy == "box":
         return False
+    # never "no room" before the real layout was tried (14.12: two cases at 40% of the plate were refused
+    # although the user's own layout put every part on it)
     return not layout.auto_layout(objs, plate, options)
 
 
