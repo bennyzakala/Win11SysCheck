@@ -63,6 +63,7 @@ class ZoeDialog(QDialog):
         self.mw = window
         self.store = window.store
         self.setWindowTitle(tr("zoe_title"))
+        self.setWindowFlags(Qt.Window | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint)
         self.resize(1240, 700)
         self.rows: list[dict] = []
         self.pristine: dict = {}
@@ -646,6 +647,17 @@ class ZoeDialog(QDialog):
             data = {}
         return data if isinstance(data, dict) else {}
 
+    def reopen_board(self):
+        """The day's board again, as it was left (File › The day's plates, after it was closed): on the
+        printer it was planned for. None when there is no board for the day yet."""
+        saved = self.saved_plan()
+        if not saved.get("plates"):
+            return None
+        i = self.printer.findData(saved.get("printer", ""))
+        if i >= 0 and i != self.printer.currentIndex():
+            self.printer.setCurrentIndex(i)
+        return self.open_board()
+
     def save_plan(self, plates: list):
         self.store.setValue(self._plan_key(), json.dumps({
             "printer": self.printer.currentData() or "", "material": self.material.currentText(),
@@ -708,6 +720,11 @@ class ZoeDialog(QDialog):
         self.result.setText(tr("zoe_board_sum").format(len(by_case), len(plates), len(unplaced)))
         from .zoe_board import ZoeBoard
         title = tr("zoe_board_bar").format(self.printer.currentText(), self.material.currentText())
+        old = self.__dict__.get("board")
+        if old is not None and old.isVisible():
+            # already open (a second request from ZOE): one board, shown again with the new plan
+            old.replan(plates, unplaced, plate, options, border, lift, max_z, title)
+            return old
         board = ZoeBoard(self, plates, unplaced, plate, options, border, lift, max_z, title)
         self.board = board
         if show:

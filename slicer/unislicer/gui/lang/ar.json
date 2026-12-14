@@ -1853,5 +1853,8 @@
  "Deletes every plate not sent and \"Not placed\"; sent plates stay": "يحذف كل اللوحات غير المرسلة و\"غير موضوعة\"؛ اللوحات المرسلة تبقى",
  "Clear the board? {} cases will be taken off it and unticked in the list. Sent plates stay.": "تنظيف اللوحة؟ ستُزال {} حالات منها ويُلغى تحديدها في القائمة. اللوحات المرسلة تبقى.",
  "The board was cleared - {} cases taken off.": "تم تنظيف اللوحة - أُزيلت {} حالات.",
- "Tick every job shown / clear them all": "تحديد كل الأعمال المعروضة / إلغاء كل التحديدات"
+ "Tick every job shown / clear them all": "تحديد كل الأعمال المعروضة / إلغاء كل التحديدات",
+ "Previous plate": "اللوحة السابقة",
+ "Next plate": "اللوحة التالية",
+ "There is no board for today yet. Pick cases and click \"Plan the whole day\".": "لا توجد لوحة لليوم بعد. اختر الحالات واضغط \"خطّط اليوم كله\"."
 }

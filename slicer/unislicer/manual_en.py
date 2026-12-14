@@ -214,6 +214,7 @@ printer, resin, batch (LOT, an optional field in the send window), settings, dat
 the doctor when the order file names one (no patient names). Search by case code, doctor or LOT, mark good / failed with a
 note, export to CSV. Choose the log folder once on each computer - a shared folder on the lab's server, so every computer
 sees one log; while the server is off the rows wait on the computer and move by themselves.</li>
+<li>{t:zoe_board_title} (Ctrl+Shift+J) - the day's board again after it was closed, as it was left and on the printer it was planned for. On the board: arrows (or the mouse wheel) from plate to plate, and full screen / minimise like any window. A new request from ZOE goes to the window and board already open.</li>
 <li>{t:zoe_menu} (Ctrl+J) - the day's jobs from the list ZOE writes in the production folder: pick a department (only
 MODEL when it opens), tick cases, choose the printer and resin (when ZOE suggests one printer for all of them it is
 picked for you) and click "Check what fits"; with supports the check counts the raft margin and the lift. "Plan the whole

@@ -16122,7 +16122,7 @@ def _zoe_request_check() -> None:
             {"path": loose, "day": zoe.day_name(day)}, {"path": outside, "day": zoe.day_name(day)}]}, fh)
     got = w.open_zoe_request("unislicer://open?req=r-7")
     app.processEvents()
-    assert got["loaded"] == ["SOD260050564", "SOD260053131", "upload_1.stl"]
+    assert got["loaded"] == ["SOD260050564", "SOD260053131", "upload_1.stl"], got
     dlg = got["dialogs"][0]
     assert dlg.current_day() == day and dlg.dept_checks["E"].isChecked()
     assert dlg.dept_checks[zoe.FILE_DEPARTMENT].isChecked()                # a file with no order number: by its path
@@ -16131,6 +16131,43 @@ def _zoe_request_check() -> None:
     assert done["loaded"] == got["loaded"] and done["skipped"] == [
         {"sod": "SOD999", "reason": "not_in_manifest"},
         {"sod": "other.stl", "path": outside, "reason": "path_outside"}]
+    # one window and one board (Benny 14.12): a second request goes to the window and board already open
+    dlg._report_bad = lambda bad: None                                       # the empty test file: no message box
+    board = dlg.open_board(show=False)
+    board.show()
+    app.processEvents()
+    with open(os.path.join(req, "r-8.json"), "w", encoding="utf-8") as fh:
+        json.dump({"version": 1, "id": "r-8", "mode": "plan_day", "jobs": [
+            {"sod": "SOD260050975", "day": zoe.day_name(day)}]}, fh)
+    os.environ.pop("UNISLICER_ZOE_REQUEST_NO_BOARD", None)
+    again = w.open_zoe_request("unislicer://open?req=r-8")
+    app.processEvents()
+    assert again["dialogs"] == [dlg] and dlg.board is board and board.isVisible()
+    on_board = {c for p in board.plates for c in p["cases"]} | {c for c, _p, _i in board.unplaced}
+    assert {"SOD260050564", "SOD260050975"} <= on_board, (on_board, again)    # added to the same board
+    w.zoe_dialog()                                                           # Ctrl+J: the same window again
+    from unislicer.gui.zoe_dialog import ZoeDialog
+    assert [x for x in app.topLevelWidgets() if isinstance(x, ZoeDialog) and x.isVisible()] == [dlg]
+    assert w.zoe_board_dialog() is board                                    # open: brought to the front
+    before = [sorted(p["cases"]) for p in board.plates]
+    board.close()
+    app.processEvents()
+    from PySide6.QtCore import QTimer
+    seen = {}
+
+    def look():                                                              # File › The day's plates, after closing
+        b = dlg.board
+        if b is board or not b.isVisible():
+            return                                                           # not open yet
+        seen["cases"] = [sorted(p["cases"]) for p in b.plates]
+        timer.stop()
+        b.close()
+    timer = QTimer()
+    timer.timeout.connect(look)
+    timer.start(50)
+    w.zoe_board_dialog()
+    timer.stop()
+    assert seen["cases"] == before
     assert w.open_zoe_request("unislicer://open?req=../x") is None            # a bad link opens nothing
     import inspect                                                           # links pass the hand-off as they are
     assert 'startswith("unislicer:")' in inspect.getsource(app_mod._hand_to_running)
@@ -16322,6 +16359,19 @@ def _zoe_board_edit_check() -> None:
     board = dlg.open_board(show=False)
     cases = {c for p in board.plates for c in p["cases"]}
     assert len(cases) == 3
+    # a window of its own (full screen / minimise), and plate to plate with the arrows (Benny 14.12)
+    from PySide6.QtCore import Qt as _Qt
+    assert board.windowFlags() & _Qt.WindowMaximizeButtonHint and board.windowFlags() & _Qt.WindowMinimizeButtonHint
+    assert dlg.windowFlags() & _Qt.WindowMaximizeButtonHint
+    board.resize(420, 600)
+    board.show()
+    app.processEvents()
+    bar = board.scroll.horizontalScrollBar()
+    assert len(board.cards) == len(board.plates)
+    if len(board.plates) > 1:
+        assert bar.maximum() > 0 and board.step(1) == 1 and bar.value() > 0
+    assert board.step(-5) == 0 and bar.value() == 0
+    board.hide()
     # one model of a case to a new plate: the rest of the case stays
     src, row = max(((i, k) for i, p in enumerate(board.plates) for k in range(len(p["entries"]))),
                    key=lambda ik: len(zoe.part_paths(board.plates[ik[0]]["entries"][ik[1]][2])))

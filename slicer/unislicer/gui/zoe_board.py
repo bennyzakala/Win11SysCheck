@@ -154,16 +154,14 @@ class ZoeBoard(QDialog):
         self.border, self.lift, self.max_z = border, lift, max_z
         self.area = plate_size(plate)
         self._colours: dict[str, str] = {}
-        for p in plates:
-            for c in p["cases"]:
-                self.colour(c)
-        for c, _, _ in unplaced:
-            self.colour(c)
+        self._colour_all()
         self.setWindowTitle(tr("zoe_board_title"))
+        # a window of its own: full screen and minimise like any other (Benny 14.12)
+        self.setWindowFlags(Qt.Window | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint)
         self.resize(1280, 760)
         lay = QVBoxLayout(self)
         top = QHBoxLayout()
-        bar = QLabel(title)
+        self.bar = bar = QLabel(title)
         bar.setTextFormat(Qt.RichText)
         top.addWidget(bar)
         top.addStretch(1)
@@ -171,7 +169,7 @@ class ZoeBoard(QDialog):
         self.summary.setObjectName("Faint")
         top.addWidget(self.summary)
         lay.addLayout(top)
-        hint = QLabel(tr("zoe_board_hint").format(f"{border:g}", f"{lift:g}") if (border or lift)
+        self.hint = hint = QLabel(tr("zoe_board_hint").format(f"{border:g}", f"{lift:g}") if (border or lift)
                       else tr("zoe_board_hint_none"))
         hint.setObjectName("Faint")
         hint.setWordWrap(True)
@@ -181,12 +179,24 @@ class ZoeBoard(QDialog):
         lay.addWidget(self.message)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
+        self.scroll.viewport().installEventFilter(self)     # the mouse wheel goes from plate to plate
         lay.addWidget(self.scroll, 1)
         bot = QHBoxLayout()
         self.clear_btn = QPushButton(theme.icon("trash", theme.DANGER, 16), tr("zoe_board_clear"))
         self.clear_btn.setToolTip(tr("zoe_board_clear_tip"))
         self.clear_btn.clicked.connect(lambda: self.clear(ask=True))
         bot.addWidget(self.clear_btn)
+        bot.addStretch(1)
+        rtl = self.layoutDirection() == Qt.RightToLeft
+        self.cards: list[QFrame] = []
+        self._at = 0
+        self.prev_btn = QPushButton(theme.icon("chevron" if rtl else "chevron_left", theme.TEXT, 16), "")
+        self.next_btn = QPushButton(theme.icon("chevron_left" if rtl else "chevron", theme.TEXT, 16), "")
+        for b, step, tip in ((self.prev_btn, -1, "zoe_board_prev"), (self.next_btn, 1, "zoe_board_next")):
+            b.setFixedSize(QSize(36, 30))
+            b.setToolTip(tr(tip))
+            b.clicked.connect(lambda _=False, step=step: self.step(step))
+            bot.addWidget(b)
         bot.addStretch(1)
         close = QPushButton(tr("close"))
         close.clicked.connect(self.accept)
@@ -196,6 +206,55 @@ class ZoeBoard(QDialog):
         self.load_buttons: list[QPushButton] = []
         self.drop_buttons: list[QPushButton] = []
         self.build()
+
+    def step(self, k: int) -> int:
+        """Show the next (k=1) or previous (k=-1) plate; returns the plate now first in view."""
+        if not self.cards:
+            return 0
+        self._at = max(0, min(len(self.cards) - 1, self._at + k))
+        bar = self.scroll.horizontalScrollBar()
+        card = self.cards[self._at]
+        x = card.mapTo(self.scroll.widget(), card.rect().topLeft()).x()
+        if self.layoutDirection() == Qt.RightToLeft:
+            x = self.scroll.widget().width() - x - card.width()
+        bar.setValue(min(bar.maximum(), x - 6))
+        return self._at
+
+    def eventFilter(self, obj, ev):
+        from PySide6.QtCore import QEvent
+        if ev.type() == QEvent.Wheel and obj is self.scroll.viewport():
+            bar = self.scroll.horizontalScrollBar()
+            if bar.maximum() > 0:
+                d = ev.angleDelta()
+                delta = d.x() or d.y()
+                bar.setValue(bar.value() - delta)
+                return True
+        return super().eventFilter(obj, ev)
+
+    def _colour_all(self):
+        for p in self.plates:
+            for c in p["cases"]:
+                self.colour(c)
+        for c, _, _ in self.unplaced:
+            self.colour(c)
+
+    def replan(self, plates: list, unplaced: list, plate, options, border: float, lift: float, max_z: float,
+               title: str):
+        """A new request from ZOE while the board is open: the same window shows the new plan (no second
+        board - Benny 14.12)."""
+        self.plates, self.unplaced = plates, unplaced
+        self.plate, self.options = plate, options
+        self.border, self.lift, self.max_z = border, lift, max_z
+        self.area = plate_size(plate)
+        self._colour_all()
+        self.bar.setText(title)
+        self.hint.setText(tr("zoe_board_hint").format(f"{border:g}", f"{lift:g}") if (border or lift)
+                          else tr("zoe_board_hint_none"))
+        self.message.setText("")
+        self.build()
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
 
     def colour(self, case: str) -> str:
         if case not in self._colours:
@@ -225,12 +284,14 @@ class ZoeBoard(QDialog):
         if old is not None:
             old.deleteLater()
         self.lists, self.load_buttons, self.drop_buttons, self.thumbs = [], [], [], []
+        self.cards, self._at = [], 0
         host = QWidget()
         row = QHBoxLayout(host)
         row.setAlignment(Qt.AlignTop)
         n = len(self.plates)
         for i, plate in enumerate(self.plates):
             col = QFrame()
+            self.cards.append(col)
             col.setObjectName("Card")
             col.setMinimumWidth(300)
             cl = QVBoxLayout(col)

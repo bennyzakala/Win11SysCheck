@@ -28,6 +28,7 @@ SHORTCUTS = (
     ("export", ("Ctrl+E",), "file", "ייצוא קובץ ההדפסה", "Export the print file"),
     ("history", ("Ctrl+H",), "file", "יומן ההדפסות", "The print log"),
     ("zoe", ("Ctrl+J",), "file", "העבודות מזואי", "Jobs from ZOE"),
+    ("zoe_board", ("Ctrl+Shift+J",), "file", "הפלטות של היום (שוב, אחרי שנסגר)", "The day's plates (again, after closing)"),
     ("undo", ("Undo",), "edit", "ביטול הפעולה האחרונה", "Undo"),
     ("redo", ("Ctrl+Y", "Redo"), "edit", "ביצוע שוב", "Redo"),
     ("delete", ("Delete",), "edit", "מחיקת המודלים הנבחרים", "Delete the selected models"),

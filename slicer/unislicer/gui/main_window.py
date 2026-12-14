@@ -503,6 +503,7 @@ class MainWindow(QMainWindow):
         add(f, tr("fleet_title") + "…", self.fleet_dialog, "", "wifi")
         add(f, tr("hist_menu") + "…", self.history_dialog, "Ctrl+H", "clock")
         add(f, tr("zoe_menu") + "…", self.zoe_dialog, "Ctrl+J", "download")
+        add(f, tr("zoe_board_title") + "…", self.zoe_board_dialog, "Ctrl+Shift+J", "layers")
         f.addSeparator()
         add(f, tr("menu_exit"), self.close, "Alt+F4", "x")
 
@@ -1595,6 +1596,7 @@ class MainWindow(QMainWindow):
             "panel_left": lambda: self.toggle_panel("left"), "panel_right": lambda: self.toggle_panel("right"),
             "manual": self.open_manual,
             "history": lambda: self.history_dialog(), "zoe": lambda: self.zoe_dialog(),
+            "zoe_board": lambda: self.zoe_board_dialog(),
         }
         for name, seqs, _group, _he, _en in SHORTCUTS:
             for seq in seqs:
@@ -9345,8 +9347,12 @@ class MainWindow(QMainWindow):
         self.activateWindow()
         loaded, skipped, boards = [], [{"sod": c, "reason": "not_in_manifest"} for c in req["bad"]], []
         missing = []
+        reuse = self._open_zoe_window()
         for day_text in sorted(req["days"], key=lambda d: (d[4:], d[2:4], d[:2])):
-            dlg = ZoeDialog(self)
+            # the open window takes the request (one window, not one more per request - Benny 14.12)
+            dlg, reuse = (reuse, None) if reuse is not None else (ZoeDialog(self), None)
+            if self._open_zoe_window() is None:
+                self._zoe_window = dlg
             dlg.select_day(_dtm.datetime.strptime(day_text, "%d%m%Y").date())
             take, skip = dlg.take_request(req["days"][day_text], req.get("files"), (req.get("paths") or {}).get(day_text))
             missing += dlg.missing_files
@@ -9354,7 +9360,7 @@ class MainWindow(QMainWindow):
             skipped += skip
             if take:
                 boards.append(dlg)
-            else:
+            elif dlg is not self._open_zoe_window():
                 dlg.deleteLater()
         zoe.write_done(folder, rid, loaded, skipped, missing_files=missing)
         if skipped:
@@ -9366,6 +9372,7 @@ class MainWindow(QMainWindow):
                 self.status.setText(tr("zoe_req_skipped").format(len(loaded), len(skipped)))
         for dlg in boards:
             dlg.show()
+            dlg.raise_()
             if os.environ.get("UNISLICER_ZOE_REQUEST_NO_BOARD"):      # tests: the board's own tests show it
                 continue
             dlg.open_board()
@@ -9374,7 +9381,48 @@ class MainWindow(QMainWindow):
     def zoe_dialog(self):
         """File › Jobs from ZOE: the day's cases from ZOE's list, loaded straight from the server."""
         from .zoe_dialog import ZoeDialog
-        ZoeDialog(self).exec()
+        open_now = self._open_zoe_window()
+        if open_now is not None:
+            # one window: Ctrl+J again (or the menu) brings back the one that is open
+            board = open_now.__dict__.get("board")
+            for w in (open_now, board if board is not None and board.isVisible() else None):
+                if w is not None:
+                    w.showNormal()
+                    w.raise_()
+                    w.activateWindow()
+            return
+        dlg = ZoeDialog(self)
+        self._zoe_window = dlg
+        dlg.exec()
+
+    def zoe_board_dialog(self):
+        """File › The day's plates: today's board again after it was closed (Benny 14.12) - the one open, or
+        the saved one; with none yet, the "Jobs from ZOE" window to make it."""
+        from .zoe_dialog import ZoeDialog
+        dlg = self._open_zoe_window()
+        board = dlg.__dict__.get("board") if dlg is not None else None
+        if board is not None and board.isVisible():
+            board.showNormal()
+            board.raise_()
+            board.activateWindow()
+            return board
+        if dlg is None:
+            dlg = ZoeDialog(self)
+            self._zoe_window = dlg
+            dlg.show()
+        dlg.raise_()
+        board = dlg.reopen_board()
+        if board is None:
+            QMessageBox.information(dlg, tr("zoe_board_title"), tr("zoe_board_none"))
+        return board
+
+    def _open_zoe_window(self):
+        """The "Jobs from ZOE" window if it is open (there is only ever one)."""
+        dlg = self.__dict__.get("_zoe_window")
+        try:
+            return dlg if dlg is not None and dlg.isVisible() else None
+        except RuntimeError:                 # deleted by Qt
+            return None
 
     def load_from_zoe(self, paths: list, info: dict, day, label: str, printer: str, colours: dict | None = None,
                       arrange: tuple | None = None) -> None:
