@@ -26,6 +26,8 @@ SHORTCUTS = (
     ("open", ("Open",), "file", "פתיחת קובצי מודל (STL / OBJ / 3MF / PLY / AMF / ZIP)", "Open model files"),
     ("save_project", ("Save",), "file", "שמירת הפרויקט", "Save the project"),
     ("export", ("Ctrl+E",), "file", "ייצוא קובץ ההדפסה", "Export the print file"),
+    ("history", ("Ctrl+H",), "file", "יומן ההדפסות", "The print log"),
+    ("zoe", ("Ctrl+J",), "file", "העבודות מזואי", "Jobs from ZOE"),
     ("undo", ("Undo",), "edit", "ביטול הפעולה האחרונה", "Undo"),
     ("redo", ("Ctrl+Y", "Redo"), "edit", "ביצוע שוב", "Redo"),
     ("delete", ("Delete",), "edit", "מחיקת המודלים הנבחרים", "Delete the selected models"),

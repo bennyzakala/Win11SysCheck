@@ -16481,3 +16481,22 @@ def test_a_send_leaves_the_plate_in_the_shared_folder(tmp_path):
     env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def test_every_key_shown_in_the_menus_really_works():
+    """A key written next to a menu item is only a hint: the window's shortcut table runs it. Ctrl+J
+    (Jobs from ZOE) and Ctrl+H (print log) were shown but did nothing (Benny 14.12)."""
+    import re
+    from unislicer.gui import main_window
+    from unislicer.gui.shortcuts import SHORTCUTS
+    src = open(main_window.__file__, encoding="utf-8").read()
+    start = src.index("def _build_menu_bar")
+    menu = src[start:src.index("\n    def ", start)]
+    shown = set(re.findall(r'"((?:Ctrl|Shift|Alt)\+[^"]+|F\d+)"', menu)) - {"Alt+F4"}   # Alt+F4: Windows closes it
+    standard = {"New": "Ctrl+N", "Open": "Ctrl+O", "Save": "Ctrl+S", "Undo": "Ctrl+Z", "SelectAll": "Ctrl+A",
+                "Redo": "Ctrl+Shift+Z", "Delete": "Del"}
+    table = {standard.get(k, k) for _n, seqs, *_ in SHORTCUTS for k in seqs}
+    assert {"Ctrl+J", "Ctrl+H"} <= shown
+    assert shown <= table, sorted(shown - table)
+    inst = src[src.index("def _install_shortcuts"):src.index("def _start_perf_log")]
+    assert all('"%s":' % n in inst for n, *_ in SHORTCUTS)

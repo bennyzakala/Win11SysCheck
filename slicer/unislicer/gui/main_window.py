@@ -1594,6 +1594,7 @@ class MainWindow(QMainWindow):
             "layer_up": lambda: self._step_layer(1), "layer_down": lambda: self._step_layer(-1),
             "panel_left": lambda: self.toggle_panel("left"), "panel_right": lambda: self.toggle_panel("right"),
             "manual": self.open_manual,
+            "history": lambda: self.history_dialog(), "zoe": lambda: self.zoe_dialog(),
         }
         for name, seqs, _group, _he, _en in SHORTCUTS:
             for seq in seqs:
