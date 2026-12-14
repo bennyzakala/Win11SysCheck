@@ -3308,6 +3308,10 @@ def test_long_collision_warning_does_not_widen_the_window():
         a.name, b.name = name, name + "-copy"
         b.x, b.y = a.x + 5, a.y
         w._check_collisions(); w.wait_supports(); app.processEvents()   # collision maps build in the background
+        import time
+        t0 = time.time()
+        while not w.collision_wrap.isVisible() and time.time() - t0 < 10:   # the check runs again when they are
+            app.processEvents(); time.sleep(0.05)                           # ready
         assert w.collision_wrap.isVisible()
         assert w.minimumSizeHint().width() <= base + 5, (base, w.minimumSizeHint().width())
         assert name in w.collision_label.toolTip()
@@ -16099,7 +16103,6 @@ def _zoe_request_check() -> None:
     from unislicer.gui import app as app_mod
     from unislicer.gui.main_window import MainWindow
     app = QApplication.instance() or QApplication([])
-    os.environ["UNISLICER_ZOE_REQUEST_NO_BOARD"] = "1"
     w = MainWindow()
     home = os.path.expanduser("~")
     day = dt.date.today()
@@ -16122,58 +16125,63 @@ def _zoe_request_check() -> None:
             {"path": loose, "day": zoe.day_name(day)}, {"path": outside, "day": zoe.day_name(day)}]}, fh)
     got = w.open_zoe_request("unislicer://open?req=r-7")
     app.processEvents()
-    assert got["loaded"] == ["SOD260050564", "SOD260053131", "upload_1.stl"], got
-    dlg = got["dialogs"][0]
-    assert dlg.current_day() == day and dlg.dept_checks["E"].isChecked()
-    assert dlg.dept_checks[zoe.FILE_DEPARTMENT].isChecked()                # a file with no order number: by its path
-    assert [r["sod"] for r in dlg.chosen()] == ["SOD260050564", "SOD260053131", "upload_1.stl"]
+    from unislicer.gui.zoe_dialog import ZoeDialog
+    from unislicer.gui.zoe_board import ZoeBoard
+    # straight onto the main window's plates, no window opens (Benny 14.12)
+    assert not [x for x in app.topLevelWidgets() if isinstance(x, (ZoeDialog, ZoeBoard)) and x.isVisible()]
+    assert got["loaded"] == ["SOD260050564", "SOD260053131"] and got["dialogs"] == [], got
+    on = {w._zoe_case.get(o.uid, ("",))[0] for k in range(w.plate_count()) for o in w.plate_objects(k)}
+    assert {"SOD260050564", "SOD260053131"} <= on, on
     done = json.load(open(os.path.join(req, "r-7.done.json"), encoding="utf-8"))
     assert done["loaded"] == got["loaded"] and done["skipped"] == [
         {"sod": "SOD999", "reason": "not_in_manifest"},
-        {"sod": "other.stl", "path": outside, "reason": "path_outside"}]
-    # one window and one board (Benny 14.12): a second request goes to the window and board already open
-    dlg._report_bad = lambda bad: None                                       # the empty test file: no message box
-    board = dlg.open_board(show=False)
-    board.show()
-    app.processEvents()
+        {"sod": "other.stl", "path": outside, "reason": "path_outside"},
+        {"sod": "upload_1.stl", "reason": "file_check_failed"}], done["skipped"]       # the empty test file
+    assert "ZOE" in w.status.text() or "זואי" in w.status.text()
+    # a second request: onto the plate shown while it has room, then the next plate (a new one when needed)
     with open(os.path.join(req, "r-8.json"), "w", encoding="utf-8") as fh:
         json.dump({"version": 1, "id": "r-8", "mode": "plan_day", "jobs": [
             {"sod": "SOD260050975", "day": zoe.day_name(day)}]}, fh)
-    os.environ.pop("UNISLICER_ZOE_REQUEST_NO_BOARD", None)
+    n_before = w.plate_count()
     again = w.open_zoe_request("unislicer://open?req=r-8")
     app.processEvents()
-    assert again["dialogs"] == [dlg] and dlg.board is board and board.isVisible()
-    on_board = {c for p in board.plates for c in p["cases"]} | {c for c, _p, _i in board.unplaced}
-    assert {"SOD260050564", "SOD260050975"} <= on_board, (on_board, again)    # added to the same board
-    w.zoe_dialog()                                                           # Ctrl+J: the same window again
-    from unislicer.gui.zoe_dialog import ZoeDialog
-    assert [x for x in app.topLevelWidgets() if isinstance(x, ZoeDialog) and x.isVisible()] == [dlg]
-    assert w.zoe_board_dialog() is board                                    # open: brought to the front
-    before = [sorted(p["cases"]) for p in board.plates]
-    board.close()
-    app.processEvents()
-    from PySide6.QtCore import QTimer
-    seen = {}
-
-    def look():                                                              # File › The day's plates, after closing
-        b = dlg.board
-        if b is board or not b.isVisible():
-            return                                                           # not open yet
-        seen["cases"] = [sorted(p["cases"]) for p in b.plates]
-        timer.stop()
-        b.close()
-    timer = QTimer()
-    timer.timeout.connect(look)
-    timer.start(50)
-    w.zoe_board_dialog()
-    timer.stop()
-    assert seen["cases"] == before
+    assert again["loaded"] == ["SOD260050975"], again
+    (k,) = again["plates"]
+    assert k >= w.plate_index() and w.plate_count() >= n_before
+    assert not [x for x in app.topLevelWidgets() if isinstance(x, (ZoeDialog, ZoeBoard)) and x.isVisible()]
+    # the plates: arrows from plate to plate keep each plate's parts; + makes an empty one
+    seen = {i: sorted(o.uid for o in w.plate_objects(i)) for i in range(w.plate_count())}
+    for i in list(range(w.plate_count())) + [0]:
+        assert w.switch_plate(i) or w.plate_index() == i
+        assert sorted(o.uid for o in w.objects) == seen[i]
+        assert w.plate_badge.number == i + 1 and w.plate_badge.total == w.plate_count()
+    total = w.plate_count()
+    w.add_plate()
+    assert w.plate_count() == total + 1 and w.plate_index() == total and not w.objects
+    assert w.plates_card.index == total and not w.plates_card.next.isEnabled()
+    w.switch_plate(0)
+    # the board's "To the main window": each plate of the day on a plate of its own
+    dlg = ZoeDialog(w)
+    dlg._report_bad = lambda bad: None
+    dlg._ambiguous_choice = lambda rows: True                               # two versions of a file: no question
+    dlg.select_day(day)
+    for r in dlg.rows:
+        r["checked"] = r["sod"] in ("SOD260052673",)
+    for c in dlg.dept_checks.values():
+        c.setChecked(True)
+    dlg._fill()
+    board = dlg.open_board(show=False)
+    if board is not None and board.plates:
+        n = w.plate_count()
+        went = board.to_main()
+        assert went and w.plate_count() >= n and w.plate_index() == went[0]
+        assert "SOD260052673" in {w._zoe_case.get(o.uid, ("",))[0] for o in w.objects}
+    dlg.close()
     assert w.open_zoe_request("unislicer://open?req=../x") is None            # a bad link opens nothing
     import inspect                                                           # links pass the hand-off as they are
     assert 'startswith("unislicer:")' in inspect.getsource(app_mod._hand_to_running)
     assert "open_zoe_request" in inspect.getsource(app_mod._listen_for_files)
     assert "open_zoe_request" in inspect.getsource(app_mod.run)
-    dlg.close()
     w.close()
 
 

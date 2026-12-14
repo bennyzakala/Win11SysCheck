@@ -198,6 +198,10 @@ class ZoeBoard(QDialog):
             b.clicked.connect(lambda _=False, step=step: self.step(step))
             bot.addWidget(b)
         bot.addStretch(1)
+        self.to_main_btn = QPushButton(theme.icon("layers", theme.TEXT, 16), tr("zoe_to_main"))
+        self.to_main_btn.setToolTip(tr("zoe_to_main_tip"))
+        self.to_main_btn.clicked.connect(self.to_main)
+        bot.addWidget(self.to_main_btn)
         close = QPushButton(tr("close"))
         close.clicked.connect(self.accept)
         bot.addWidget(close)
@@ -575,6 +579,28 @@ class ZoeBoard(QDialog):
             self.dlg.lock_sent(self.plates)
             self.save()
             self.build()
+
+    def to_main(self) -> list:
+        """Every plate of the day not loaded yet goes to the main window's plates, each on a plate of its own
+        (the plate shown first when it is empty); the board then closes. The main window's plate indexes."""
+        mw = self.dlg.mw
+        went = []
+        for i, plate in enumerate(self.plates):
+            if plate.get("loaded") or plate.get("locked") or not plate.get("entries"):
+                continue
+            here = [o for o in mw.objects if o.role != "cutter"]
+            k = mw.plate_index() if not here and not went else mw.add_plate(show=False)
+            mw.switch_plate(k)
+            label = f"{i + 1}/{len(self.plates)}"
+            if self.dlg.load_entries([(e[0], zoe.entry_key(e)) for e in plate["entries"]], label):
+                plate["loaded"] = _dt.datetime.now().strftime("%H:%M")
+                went.append(k)
+        if went:
+            self.dlg.lock_sent(self.plates)
+            self.save()
+            mw.switch_plate(went[0])
+            self.accept()
+        return went
 
     def save(self):
         self.dlg.save_plan(self.plates)

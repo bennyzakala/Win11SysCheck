@@ -1858,5 +1858,18 @@
  "Next plate": "Следующая пластина",
  "There is no board for today yet. Pick cases and click \"Plan the whole day\".": "Для сегодняшнего дня ещё нет доски. Выберите случаи и нажмите \"Спланировать весь день\".",
  "Fold into a button": "Свернуть в кнопку",
- "Click to open the card": "Нажмите, чтобы открыть карточку"
+ "Click to open the card": "Нажмите, чтобы открыть карточку",
+ "Plates": "Платформы",
+ "The plate before": "Предыдущая платформа",
+ "The next plate": "Следующая платформа",
+ "A new empty plate": "Новая пустая платформа",
+ "plate {} / {}": "платформа {} / {}",
+ "Slicing - the plate can change when it is done": "Идёт нарезка - платформу можно сменить после неё",
+ "A new project removes all {} plates. Go on?": "Новый проект удалит все {} платформы. Продолжить?",
+ "From ZOE: {} cases loaded onto plates {}": "Из ZOE: {} заказов загружено на платформы {}",
+ " · {} not taken: {}": " · {} не взято: {}",
+ "files that did not load: {}": "не загрузились файлы: {}",
+ "From ZOE: loading {} cases onto the plates…": "Из ZOE: загрузка {} заказов на платформы…",
+ "To the main window": "В главное окно",
+ "Every plate of the day goes to the main window's plates (the arrows on the left), each on a plate of its own": "Все платформы дня переходят на платформы главного окна (стрелки слева), каждая на свою платформу"
 }

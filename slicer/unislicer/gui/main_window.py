@@ -311,6 +311,7 @@ class MainWindow(QMainWindow):
         self._start_perf_log()
         if carry:
             self._take_over(carry)
+        self._plates_changed(now=True)
 
     def handover(self) -> dict:
         """What a new window needs to carry on where this one is (language / theme switch): the supports
@@ -328,7 +329,8 @@ class MainWindow(QMainWindow):
                 "geometry": self.saveGeometry(), "maximized": self.isMaximized(),
                 # models whose holes are being closed: this window's closing is dropped with it, the new one
                 # starts it again (they stayed open after a language switch right after loading)
-                "closing": [t._uid for t in getattr(self, "_close_tasks", []) if t.isRunning()]}
+                "closing": [t._uid for t in getattr(self, "_close_tasks", []) if t.isRunning()],
+                "plates": self._plates_handover()}
 
     def release(self):
         """A window replaced by a language / theme switch drops what it held - the plate, its supports, the
@@ -354,6 +356,10 @@ class MainWindow(QMainWindow):
         self.objects = []
 
     def _take_over(self, carry: dict):
+        if carry.get("plates"):
+            book, i = carry["plates"]
+            self.__dict__["_plates"] = book
+            self._plate_i = i
         if carry.get("geometry") is not None:
             self.restoreGeometry(carry["geometry"])
         if carry.get("result") is not None:            # building the window cleared it: the slice comes back
@@ -804,9 +810,17 @@ class MainWindow(QMainWindow):
         self.zoe_legend_lay = QVBoxLayout(self.zoe_legend)
         self.zoe_legend_lay.setContentsMargins(0, 0, 0, 4)
         self.zoe_legend_lay.setSpacing(2)
-        ol.addWidget(self.zoe_legend)
+        from PySide6.QtWidgets import QScrollArea
+        self._legend_scroll = QScrollArea()              # many cases: the list scrolls, the cards below stay whole
+        self._legend_scroll.setWidget(self.zoe_legend)
+        self._legend_scroll.setWidgetResizable(True)
+        self._legend_scroll.setFrameShape(QFrame.NoFrame)
+        self._legend_scroll.setMaximumHeight(92)
+        self._legend_scroll.setVisible(False)
+        self._legend_scroll.setStyleSheet("QScrollArea { background: transparent; }")
+        ol.addWidget(self._legend_scroll)
         self.object_list = QListWidget()
-        self.object_list.setMinimumHeight(110)
+        self.object_list.setMinimumHeight(60)
         self.object_list.setSelectionMode(QListWidget.ExtendedSelection)
         self.object_list.setToolTip(tr("multi_select_tip"))
         self.object_list.currentItemChanged.connect(self._on_list_selection)
@@ -817,6 +831,18 @@ class MainWindow(QMainWindow):
         self.object_info.setWordWrap(True)
         ol.addWidget(self.object_info)
         lay.addWidget(objects, 1)
+
+        from .plates_panel import PlatesCard        # the plates (Benny 14.12): picture, arrows, + a plate
+        plates = _card()
+        pcl = QVBoxLayout(plates)
+        pcl.setContentsMargins(10, 10, 10, 8)       # compact: it is pinned, a short screen must still fit
+        self.plates_card = PlatesCard()
+        self.plates_card.setToolTip(tr("plates"))
+        self.plates_card.goto.connect(self.switch_plate)
+        self.plates_card.add.connect(self.add_plate)
+        pcl.addWidget(self.plates_card)
+        plates.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)  # only its picture shrinks on a short screen
+        self._plates_box = plates                   # pinned under the scrolling cards, over Supports
 
         tr_card = _card()
         g = QGridLayout(tr_card)
@@ -995,11 +1021,13 @@ class MainWindow(QMainWindow):
         pinned = QWidget()
         pl = QVBoxLayout(pinned)
         pl.setContentsMargins(12, 0, 12 + 10, 12)
+        pl.setSpacing(8)
+        pl.addWidget(self._plates_box)              # always whole on screen (Benny 14.12: it was scrolled away)
         pl.addWidget(sup)
         # its full height always: on a short window the scrolling part gives way, never the card (it was
         # squashed on a short screen)
         sup.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-        pinned.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
+        pinned.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)   # the plates' picture may shrink
         scroll.setMinimumHeight(60)
         outer.addWidget(pinned)
         self.left_scroll = scroll
@@ -1156,6 +1184,16 @@ class MainWindow(QMainWindow):
         self.empty_hint.setStyleSheet(f"color: {theme.TEXT_FAINT}; font-size: 15px; background: transparent;")
         self.empty_hint.setAttribute(Qt.WA_TransparentForMouseEvents)
         grid.addWidget(self.empty_hint, 0, 0, Qt.AlignCenter)
+
+        from .plates_panel import PlateBadge
+        bwrap = QWidget()
+        bwrap.setObjectName("Overlay")
+        bwrap.setAttribute(Qt.WA_TransparentForMouseEvents)
+        bwl = QVBoxLayout(bwrap)
+        bwl.setContentsMargins(0, 0, 0, 34)
+        self.plate_badge = PlateBadge()
+        bwl.addWidget(self.plate_badge, 0, Qt.AlignHCenter)
+        grid.addWidget(bwrap, 0, 0, Qt.AlignBottom | Qt.AlignHCenter)
 
         nav = QLabel(tr("hint_nav_chitubox"))
         self._nav_label = nav
@@ -2535,6 +2573,10 @@ class MainWindow(QMainWindow):
         except model_rescue.RescueFailed as fail:
             QApplication.restoreOverrideCursor()
             self.assistant.learn_rescue(getattr(fail, "signature", data_sig or ""), None)
+            quiet = self.__dict__.get("_quiet_load")
+            if quiet is not None:                    # loading from ZOE: no message box, told in the status line
+                quiet.append(name)
+                return []
             QMessageBox.warning(self, tr("load_error"), tr("rs_failed").format(name) + "\n\n" +
                                 tr("rs_why_" + (fail.reason if fail.reason in model_rescue.REASONS else "unknown")) +
                                 (f"\n\n({fail.detail})" if fail.detail else "") + f"\n\n{type(error).__name__}: {error}")
@@ -2677,12 +2719,124 @@ class MainWindow(QMainWindow):
             memory.forget_plate_caches()
         self._later(300, memory.give_back)
 
+    # ================================================================ plates (Benny 14.12)
+    # The window holds several plates; the one shown is self.objects (with its slice, undo and redo), the others
+    # wait in self._plates. A part's supports and outlines stay cached while it waits on another plate.
+    def _book(self) -> list:
+        book = self.__dict__.get("_plates")
+        if book is None:
+            book = self.__dict__["_plates"] = [{}]
+            self._plate_i = 0
+        return book
+
+    def plate_count(self) -> int:
+        return len(self._book())
+
+    def plate_index(self) -> int:
+        self._book()
+        return self._plate_i
+
+    def _other_plate_objects(self) -> list:
+        book = self.__dict__.get("_plates") or []
+        i = self.__dict__.get("_plate_i", 0)
+        return [o for k, st in enumerate(book) if k != i for o in (st.get("objects") or [])]
+
+    def _stash_plate(self):
+        self._book()[self._plate_i] = {
+            "objects": list(self.objects), "result": self.result, "result_cfg": self.result_cfg,
+            "undo": list(self._undo), "redo": list(self._redo), "last": self.__dict__.get("_last_result")}
+
+    def plate_objects(self, k: int) -> list:
+        """The parts on plate ``k`` (the one shown: as they are now)."""
+        if k == self.plate_index():
+            return list(self.objects)
+        return list(self._book()[k].get("objects") or [])
+
+    def _plates_handover(self):
+        if self.plate_count() < 2:
+            return None
+        self._stash_plate()
+        return [dict(st) for st in self._book()], self._plate_i
+
+    def switch_plate(self, k: int) -> bool:
+        """Show plate ``k``: the plate shown waits as it is (its slice, undo and supports kept)."""
+        book = self._book()
+        if not (0 <= k < len(book)) or k == self._plate_i:
+            return False
+        if self.task is not None and self.task.isRunning() and self.task is not self.__dict__.get("_pre_task"):
+            self.status.setText(tr("plates_busy"))
+            return False
+        if self.preview_btn.isChecked():
+            self.set_mode("prepare")
+        self._stash_plate()
+        st = book[k]
+        for o in self.objects:
+            self.viewer.remove_object(o.uid)
+        self.objects = list(st.get("objects") or [])
+        self.result, self.result_cfg = st.get("result"), st.get("result_cfg")
+        self._undo, self._redo = list(st.get("undo") or []), list(st.get("redo") or [])
+        if st.get("last") is not None:
+            self.__dict__["_last_result"] = st["last"]
+        else:
+            self.__dict__.pop("_last_result", None)
+        self._plate_i = k
+        self._keep_result = True                    # coming back to a sliced plate: its slice holds
+        try:
+            self._refresh_objects(select=None)
+        finally:
+            self._keep_result = False
+        self.viewer.set_toolpaths(None, 0.4)
+        self._update_export()
+        self._plates_changed(now=True)
+        return True
+
+    def add_plate(self, show: bool = True) -> int:
+        """A new empty plate at the end (shown when ``show``); its index."""
+        book = self._book()
+        book.append({})
+        if show:
+            self.switch_plate(len(book) - 1)
+        else:
+            self._plates_changed(now=True)
+        return len(book) - 1
+
+    def _plates_later(self):
+        t = self.__dict__.get("_plates_timer")
+        if t is None:
+            from .plates_panel import debounce
+            t = self.__dict__["_plates_timer"] = debounce(self, 350, self._plates_changed)
+        t.start()
+
+    def _plates_changed(self, now: bool = False):
+        if not hasattr(self, "plates_card"):
+            return
+        n, i = self.plate_count(), self.plate_index()
+        self.plate_badge.set_plate(i + 1, n)
+        png = None
+        try:
+            from .plates_panel import plate_thumb
+            png = plate_thumb(self.objects, self.settings.config(), 280,
+                              colour_of=lambda o: self._zoe_case_colour(o) or None)
+        except Exception:
+            pass
+        self.plates_card.show_state(i, n, png)
+
     def new_project(self):
         """File > New project (Ctrl+N): an empty plate - every model goes; the printer, the material and the
         settings stay. One Ctrl+Z brings the whole plate back."""
         # a fresh project returns to full speed: the safe (fewer-cores) mode is only a temporary net after a crash
         if getattr(self, "safe_mode_act", None) is not None and not self.safe_mode_act.isChecked():
             self.safe_mode_act.setChecked(True)
+        others = self._other_plate_objects()
+        if others and QMessageBox.question(self, tr("new_project"), tr("plates_new_project").format(
+                self.plate_count())) != QMessageBox.Yes:
+            return
+        if self.plate_count() > 1:                     # one plate again: the others go with the project
+            for o in others:
+                self.viewer.remove_object(o.uid)
+            self.__dict__["_plates"] = [{}]
+            self._plate_i = 0
+            self._plates_changed(now=True)
         if not self.objects:
             self.status.setText(tr("new_project_empty"))
             return
@@ -3920,6 +4074,7 @@ class MainWindow(QMainWindow):
                 w.deleteLater()
         cases = self.zoe_cases_on_plate()
         self.zoe_legend.setVisible(bool(cases))
+        self._legend_scroll.setVisible(bool(cases))
         if not cases:
             return
         head = QLabel(tr("zoe_cases_on_plate").format(len(cases)))
@@ -4295,12 +4450,14 @@ class MainWindow(QMainWindow):
         """Parts that left the plate (deleted, replaced, undone): their cached previews go, and the meshes
         kept only for undo drop their worked-out data. Before, a day's plates stayed in memory: ~350 MB more
         after every plate, 9 GB after 25."""
+        others = self._other_plate_objects()        # the other plates' parts keep theirs: no supports built
+        uids = set(uids) | {o.uid for o in others}  # again on coming back to a plate
         for name in self.PER_PART_CACHES:
             cache = self.__dict__.get(name)
             if cache:
                 for uid in [u for u in cache if u not in uids]:
                     del cache[uid]
-        on_plate = {id(o.mesh) for o in self.objects}
+        on_plate = {id(o.mesh) for o in list(self.objects) + others}
         for snap in list(getattr(self, "_undo", [])) + list(getattr(self, "_redo", [])):
             for o, st in snap:
                 for m in (o.mesh, st[15] if len(st) > 15 else None):
@@ -4358,6 +4515,7 @@ class MainWindow(QMainWindow):
         self.viewer.set_selected(sel.uid if sel else None, [o.uid for o in self.selected_objects()])
         self.empty_hint.setVisible(not self.objects or getattr(self, "_gl_failed", False))
         self._transform_enabled(sel is not None)
+        self._plates_later()
         self._sync_transform()
         self._invalidate()
         self._schedule_suggestions()
@@ -9352,38 +9510,96 @@ class MainWindow(QMainWindow):
         self.showNormal()
         self.raise_()
         self.activateWindow()
-        loaded, skipped, boards = [], [{"sod": c, "reason": "not_in_manifest"} for c in req["bad"]], []
-        missing = []
-        reuse = self._open_zoe_window()
+        # straight onto the plates of the main window, no window opens (Benny 14.12): the plate shown fills up,
+        # what does not fit goes on to the next plates; "Jobs from ZOE" and the board stay closed
+        loaded, skipped, missing, placed = [], [{"sod": c, "reason": "not_in_manifest"} for c in req["bad"]], [], {}
         for day_text in sorted(req["days"], key=lambda d: (d[4:], d[2:4], d[:2])):
-            # the open window takes the request (one window, not one more per request - Benny 14.12)
-            dlg, reuse = (reuse, None) if reuse is not None else (ZoeDialog(self), None)
-            if self._open_zoe_window() is None:
-                self._zoe_window = dlg
+            dlg = ZoeDialog(self)
             dlg.select_day(_dtm.datetime.strptime(day_text, "%d%m%Y").date())
             take, skip = dlg.take_request(req["days"][day_text], req.get("files"), (req.get("paths") or {}).get(day_text))
             missing += dlg.missing_files
-            loaded += take
             skipped += skip
             if take:
-                boards.append(dlg)
-            elif dlg is not self._open_zoe_window():
-                dlg.deleteLater()
+                got = self.zoe_to_plates(dlg, take)
+                loaded += [c for k in got for c in got[k]]
+                gone = {c for k in got for c in got[k]}
+                skipped += [{"sod": c, "reason": "file_check_failed"} for c in take if c not in gone]
+                for k, cs in got.items():
+                    placed.setdefault(k, []).extend(cs)
+            dlg.deleteLater()
         zoe.write_done(folder, rid, loaded, skipped, missing_files=missing)
+        text = tr("plates_zoe_loaded").format(len(loaded), ", ".join(str(k + 1) for k in sorted(placed)) or "-")
+        bad = self.__dict__.get("_zoe_bad_files") or []
+        if bad:
+            text += " · " + tr("plates_zoe_bad").format(", ".join(os.path.basename(str(b[1])) for b in bad[:4]))
         if skipped:
-            lines = [f"{s['sod']}: {tr('zoe_req_why_' + s['reason'])}" for s in skipped]
-            text = tr("zoe_req_skipped").format(len(loaded), len(skipped)) + "\n\n" + "\n".join(lines[:30])
-            if not boards:
-                QMessageBox.information(self, tr("zoe_title"), text)
-            else:
-                self.status.setText(tr("zoe_req_skipped").format(len(loaded), len(skipped)))
-        for dlg in boards:
-            dlg.show()
-            dlg.raise_()
-            if os.environ.get("UNISLICER_ZOE_REQUEST_NO_BOARD"):      # tests: the board's own tests show it
-                continue
-            dlg.open_board()
-        return {"loaded": loaded, "skipped": skipped, "dialogs": boards}
+            text += tr("plates_zoe_skipped").format(len(skipped), ", ".join(
+                f"{s['sod']} ({tr('zoe_req_why_' + s['reason'])})" for s in skipped[:6]))
+        self.status.setText(text)
+        return {"loaded": loaded, "skipped": skipped, "dialogs": [], "plates": placed}
+
+    def zoe_to_plates(self, dlg, cases: list) -> dict:
+        """Cases of ZOE's list (``dlg`` a "Jobs from ZOE" window, not shown) onto the plates: the plate shown
+        first, each case whole, with the parts already there left where they are; a case that does not fit goes
+        on to the next plate (a new one at the end when needed). {plate index: [cases]}."""
+        from .. import zoe
+        from .zoe_dialog import _area
+        rows = [r for r in (dlg.row_of(c) for c in cases) if r is not None]
+        if not rows:
+            return {}
+        self.status.setText(tr("plates_zoe_loading").format(len(rows)))
+        QApplication.processEvents()
+        bad_files = self.__dict__["_zoe_bad_files"] = []
+        dlg._report_bad = bad_files.extend                  # no message box: told in the status line and to ZOE
+        groups, bad = dlg._read_groups(rows)
+        bad_files.extend(bad)
+        if not groups:
+            return {}
+        plate, options, _border, _lift, _max_z = dlg._fit_setup(groups)
+        groups.sort(key=_area)                                       # the big cases first pack best
+        first = self.plate_index()
+
+        def place():
+            out, k, cur = {}, first, []
+            for case, items in groups:
+                objs = [o for o, _ in items]
+                while True:
+                    base = [o for o in (self.plate_objects(k) if k < self.plate_count() else []) if o.role != "cutter"]
+                    held = [(o, o.locked) for o in base]
+                    for o, _ in held:
+                        o.locked = True                              # what is on the plate stays where it is
+                    try:
+                        ok = zoe.fits(base + cur + objs, plate, options)
+                    finally:
+                        for o, was in held:
+                            o.locked = was
+                    if ok or not (base or cur):                       # too big alone: still its own plate
+                        out.setdefault(k, []).append(case)
+                        cur += objs
+                        break
+                    k, cur = k + 1, []
+            return out
+
+        out = self._in_background(place) or {}
+        self.__dict__["_quiet_load"] = failed = []
+        try:
+            for k in sorted(out):
+                while k >= self.plate_count():
+                    self.add_plate(show=False)
+                self.switch_plate(k)
+                dlg.load_entries([(c, "all") for c in out[k]], str(k + 1))
+        finally:
+            self.__dict__.pop("_quiet_load", None)
+        cases_of = self.__dict__.get("_zoe_case", {})                   # what really came onto a plate
+        present = {cases_of[o.uid][0] for k in range(self.plate_count()) for o in self.plate_objects(k)
+                   if o.uid in cases_of}
+        out = {k: [c for c in cs if c in present] for k, cs in out.items()}
+        out = {k: cs for k, cs in out.items() if cs}
+        if out:
+            self.switch_plate(min(out))
+        if failed:
+            self.__dict__.setdefault("_zoe_bad_files", []).extend(("", f, "read") for f in failed)
+        return out
 
     def zoe_dialog(self):
         """File › Jobs from ZOE: the day's cases from ZOE's list, loaded straight from the server."""
@@ -9455,11 +9671,19 @@ class MainWindow(QMainWindow):
             if path in info:
                 cases[o.uid] = info[path]
                 days[o.uid] = day
-        if arrange is not None and new and not [o for o in self.objects if o.uid in before and o.role != "cutter"]:
-            # an empty plate gets the planned plate: laid out the way the fit check placed it
+        if arrange is not None and new:
+            # laid out the way the fit check placed them; parts already on the plate stay where they are
             plate, options = arrange
-            if self._in_background(lambda: zoe.fits([o for o in new if o.role != "cutter"], plate, options, False)):
-                self._refresh_objects()
+            old = [o for o in self.objects if o.uid in before and o.role != "cutter"]
+            held = [(o, o.locked) for o in old]
+            for o, _ in held:
+                o.locked = True
+            try:
+                if self._in_background(lambda: zoe.fits(old + [o for o in new if o.role != "cutter"], plate, options)):
+                    self._refresh_objects()
+            finally:
+                for o, was in held:
+                    o.locked = was
         cfg = self.settings.config()
         off = out_of_bounds(new, cfg["bed_x"], cfg["bed_y"], cfg.get("max_z", 1e9), rect=plate_rect(cfg),
                             region=plate_region(cfg))

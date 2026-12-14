@@ -10,7 +10,8 @@ PLATE = "#222834"
 EDGE = "#3a4252"
 
 
-def render(groups: list, bounds: tuple, width: int = 720, fmt: str = "PNG", quality: int = -1) -> bytes:
+def render(groups: list, bounds: tuple, width: int = 720, fmt: str = "PNG", quality: int = -1,
+           legend: bool = True) -> bytes:
     """``groups`` = [(label, colour, [shapely polygons in plate mm])], ``bounds`` = (x0, y0, x1, y1) of the
     plate. The plate's front is at the bottom (as on the board)."""
     x0, y0, x1, y1 = (float(v) for v in bounds)
@@ -22,7 +23,7 @@ def render(groups: list, bounds: tuple, width: int = 720, fmt: str = "PNG", qual
     font.setBold(True)
     line = font.pixelSize() + 10
     cols = 2 if width >= 480 else 1
-    legend_h = ((len(groups) + cols - 1) // cols) * line + 8 if groups else 0
+    legend_h = ((len(groups) + cols - 1) // cols) * line + 8 if groups and legend else 0
     height = plate_h + legend_h
     img = QImage(width, height, QImage.Format_ARGB32)
     img.fill(QColor(BACK))
@@ -55,7 +56,7 @@ def render(groups: list, bounds: tuple, width: int = 720, fmt: str = "PNG", qual
                 p.drawPath(path)
                 if biggest is None or poly.area > biggest.area:
                     biggest = poly
-            if biggest is not None:              # the order number on every model (Benny 14.12), inside it
+            if biggest is not None and label:    # the order number on every model (Benny 14.12), inside it
                 c = biggest.representative_point()
                 bx0, by0, bx1, by1 = biggest.bounds
                 labels.append((label, pt(c.x, c.y), (bx1 - bx0) * s))
@@ -87,7 +88,7 @@ def render(groups: list, bounds: tuple, width: int = 720, fmt: str = "PNG", qual
     p.setFont(font)
     fm = p.fontMetrics()
     col_w = (width - 2 * pad) / cols                 # the legend: each case's colour and number
-    for i, (label, colour, _shapes) in enumerate(groups):
+    for i, (label, colour, _shapes) in enumerate(groups if legend else []):
         x = pad + (i % cols) * col_w
         y = plate_h + 4 + (i // cols) * line
         p.setPen(Qt.NoPen)

@@ -1858,5 +1858,18 @@
  "Next plate": "اللوحة التالية",
  "There is no board for today yet. Pick cases and click \"Plan the whole day\".": "لا توجد لوحة لليوم بعد. اختر الحالات واضغط \"خطّط اليوم كله\".",
  "Fold into a button": "طيّ إلى زر",
- "Click to open the card": "انقر لفتح البطاقة"
+ "Click to open the card": "انقر لفتح البطاقة",
+ "Plates": "الصفائح",
+ "The plate before": "الصفيحة السابقة",
+ "The next plate": "الصفيحة التالية",
+ "A new empty plate": "صفيحة جديدة فارغة",
+ "plate {} / {}": "صفيحة {} / {}",
+ "Slicing - the plate can change when it is done": "جارٍ التقطيع - يمكن تغيير الصفيحة عند انتهائه",
+ "A new project removes all {} plates. Go on?": "مشروع جديد يزيل كل الصفائح الـ {}. متابعة؟",
+ "From ZOE: {} cases loaded onto plates {}": "من ZOE: تم تحميل {} حالات على الصفائح {}",
+ " · {} not taken: {}": " · {} لم تُؤخذ: {}",
+ "files that did not load: {}": "ملفات لم تُحمَّل: {}",
+ "From ZOE: loading {} cases onto the plates…": "من ZOE: جارٍ تحميل {} حالات على الصفائح…",
+ "To the main window": "إلى النافذة الرئيسية",
+ "Every plate of the day goes to the main window's plates (the arrows on the left), each on a plate of its own": "كل صفائح اليوم تنتقل إلى صفائح النافذة الرئيسية (الأسهم على اليسار)، كل واحدة على صفيحة خاصة بها"
 }
