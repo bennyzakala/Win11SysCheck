@@ -1856,5 +1856,7 @@
  "Tick every job shown / clear them all": "Отметить все показанные работы / снять все отметки",
  "Previous plate": "Предыдущая пластина",
  "Next plate": "Следующая пластина",
- "There is no board for today yet. Pick cases and click \"Plan the whole day\".": "Для сегодняшнего дня ещё нет доски. Выберите случаи и нажмите \"Спланировать весь день\"."
+ "There is no board for today yet. Pick cases and click \"Plan the whole day\".": "Для сегодняшнего дня ещё нет доски. Выберите случаи и нажмите \"Спланировать весь день\".",
+ "Fold into a button": "Свернуть в кнопку",
+ "Click to open the card": "Нажмите, чтобы открыть карточку"
 }

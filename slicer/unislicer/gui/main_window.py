@@ -823,7 +823,10 @@ class MainWindow(QMainWindow):
         g.setContentsMargins(12, 12, 12, 12)
         g.setHorizontalSpacing(6)
         g.setVerticalSpacing(8)
-        g.addWidget(_title(tr("transform")), 0, 0, 1, 4)
+        tr_head = QHBoxLayout()
+        tr_head.addWidget(_title(tr("transform")))
+        tr_head.addStretch(1)
+        g.addLayout(tr_head, 0, 0, 1, 4)
         axes = ["X", "Y", "Z"]
         for i, a in enumerate(axes):
             h = QLabel(a)
@@ -896,6 +899,10 @@ class MainWindow(QMainWindow):
         g.addWidget(self.cutter_box, 10, 0, 1, 4)
         self.transform_card = tr_card
         lay.addWidget(tr_card)
+        # folds into a floating button in its place (Benny 14.12)
+        from .fold import Fold
+        self.transform_fold = Fold(tr_card, lay, tr_head, "move", lambda: tr("transform"), "fold_transform_card",
+                                   self.store)
 
         sup = _card()
         sl = QVBoxLayout(sup)
@@ -4350,7 +4357,7 @@ class MainWindow(QMainWindow):
         self._update_support_info()
         self.viewer.set_selected(sel.uid if sel else None, [o.uid for o in self.selected_objects()])
         self.empty_hint.setVisible(not self.objects or getattr(self, "_gl_failed", False))
-        self.transform_card.setEnabled(sel is not None)
+        self._transform_enabled(sel is not None)
         self._sync_transform()
         self._invalidate()
         self._schedule_suggestions()
@@ -4451,7 +4458,7 @@ class MainWindow(QMainWindow):
             return
         sel = self.selected()
         self.viewer.set_selected(sel.uid if sel else None, [o.uid for o in self.selected_objects()])
-        self.transform_card.setEnabled(sel is not None)
+        self._transform_enabled(sel is not None)
         self._sync_transform()
         self.settings.show_scope()                   # supports / raft rows: the selected models' values
 
@@ -9394,6 +9401,13 @@ class MainWindow(QMainWindow):
         dlg = ZoeDialog(self)
         self._zoe_window = dlg
         dlg.exec()
+
+    def _transform_enabled(self, on: bool):
+        """The Transform card's fields work only with a model chosen - its fold button always works."""
+        keep = getattr(getattr(self, "transform_fold", None), "button", None)
+        for c in self.transform_card.findChildren(QWidget, options=Qt.FindDirectChildrenOnly):
+            if c is not keep:
+                c.setEnabled(on)
 
     def zoe_board_dialog(self):
         """File › The day's plates: today's board again after it was closed (Benny 14.12) - the one open, or

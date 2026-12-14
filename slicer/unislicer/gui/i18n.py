@@ -222,6 +222,8 @@ STRINGS = {
     "zoe_department": ("מחלקה:", "Department:"),
     "zoe_state": ("מצב:", "State:"),
     "zoe_state_ready": ("מוכן להדפסה", "Ready to print"),
+    "fold_tip": ("סגור לכפתור", "Fold into a button"),
+    "fold_open_tip": ("לחיצה פותחת את הכרטיס", "Click to open the card"),
     "zoe_board_none": ("אין עדיין לוח פלטות להיום. בוחרים תיקים ולוחצים \"הכן את כל היום\".",
                        "There is no board for today yet. Pick cases and click \"Plan the whole day\"."),
     "zoe_board_prev": ("הפלטה הקודמת", "Previous plate"),

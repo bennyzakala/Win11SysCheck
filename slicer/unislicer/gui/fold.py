@@ -1,0 +1,83 @@
+"""A card that folds into a floating button in its own place (Benny 14.12): the printer / resin / quality card and
+the Transform card. Folded, the card is hidden and a round coloured button with the card's short summary stands
+where it was; a click opens the card there again. Each card's state is kept between runs."""
+from __future__ import annotations
+
+from typing import Callable
+
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QColor, QFontMetrics
+from PySide6.QtWidgets import QGraphicsDropShadowEffect, QPushButton, QToolButton
+
+from . import theme
+from .i18n import tr
+
+PILL_STYLE = ("QPushButton#FoldPill {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {a}, "
+              "stop:0.5 #9a5cff, stop:1 {b}); color: white; border: none; border-radius: 22px; padding: 0 16px; "
+              "font-weight: 600; min-height: 44px; }}"
+              "QPushButton#FoldPill:hover {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #6fe4ff, "
+              "stop:0.5 #b07cff, stop:1 {b}); }}")
+PILL_MAX = 270                 # px of text on the button (longer names end in "…")
+
+
+class Fold:
+    """``card`` (in ``layout``) folds into a button; ``header`` is the layout the "fold" button goes into
+    (at ``header_index``, at its end when None); ``summary`` gives the button's text."""
+
+    def __init__(self, card, layout, header, icon: str, summary: Callable[[], str], key: str, store,
+                 header_index: int | None = None):
+        self.card, self.layout, self.summary, self.key, self.store = card, layout, summary, key, store
+        parent = card.parentWidget()
+        self.pill = QPushButton(theme.icon(icon, "#ffffff", 18), "", parent)
+        self.pill.setObjectName("FoldPill")
+        self.pill.setStyleSheet(PILL_STYLE.format(a=getattr(theme, "GLOW", "#3fd7ff"), b=theme.ACCENT))
+        self.pill.setCursor(Qt.PointingHandCursor)
+        self.pill.setToolTip(tr("fold_open_tip"))
+        shadow = QGraphicsDropShadowEffect(self.pill)
+        shadow.setBlurRadius(18)
+        shadow.setOffset(0, 3)
+        shadow.setColor(QColor(0, 0, 0, 150))
+        self.pill.setGraphicsEffect(shadow)
+        self.pill.clicked.connect(self.unfold)
+        self.pill.hide()
+        layout.insertWidget(layout.indexOf(card), self.pill, 0, Qt.AlignLeading)
+        self.button = QToolButton()
+        self.button.setObjectName("FoldButton")
+        self.button.setIcon(theme.icon("chevron_up", theme.TEXT_DIM, 16))
+        self.button.setIconSize(QSize(16, 16))
+        self.button.setToolTip(tr("fold_tip"))
+        self.button.setCursor(Qt.PointingHandCursor)
+        self.button.clicked.connect(self.fold)
+        if header_index is None:
+            header.addWidget(self.button)
+        else:
+            header.insertWidget(header_index, self.button)
+        if str(store.value(key, "false")) == "true":
+            self.fold(save=False)
+
+    folded = False
+
+    def refresh(self, *_):
+        """The button's text: the card's summary, shortened to fit."""
+        text = self.summary() or ""
+        font = self.pill.font()
+        font.setBold(True)
+        short = QFontMetrics(font).elidedText(text, Qt.ElideRight, PILL_MAX)
+        # printer and resin names are Latin: kept left-to-right also in a Hebrew window (the "…" at their end)
+        self.pill.setText("  \u2066" + short + "\u2069" if short.isascii() or short[:1].isascii() else "  " + short)
+        self.pill.setToolTip(text + "\n" + tr("fold_open_tip") if text else tr("fold_open_tip"))
+
+    def fold(self, _=False, save: bool = True):
+        self.refresh()
+        self.card.hide()
+        self.pill.show()
+        self.folded = True
+        if save:
+            self.store.setValue(self.key, "true")
+
+    def unfold(self, _=False, save: bool = True):
+        self.pill.hide()
+        self.card.show()
+        self.folded = False
+        if save:
+            self.store.setValue(self.key, "false")

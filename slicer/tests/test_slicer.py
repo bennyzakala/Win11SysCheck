@@ -16550,3 +16550,42 @@ def test_every_key_shown_in_the_menus_really_works():
     assert shown <= table, sorted(shown - table)
     inst = src[src.index("def _install_shortcuts"):src.index("def _start_perf_log")]
     assert all('"%s":' % n in inst for n, *_ in SHORTCUTS)
+
+
+def test_printer_and_transform_cards_fold_into_a_button_in_their_place(tmp_path):
+    """Benny 14.12: the printer / resin card and the Transform card fold into a floating button where they are;
+    a click opens the card there again; the choice is kept after the program is closed."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer.gui.main_window import MainWindow
+        w = MainWindow()
+        w.settings.select_printer("phrozen_sonic_xl_4k_plus")
+        w.resize(1400, 860); w.show(); app.processEvents()
+        f, t = w.settings.fold, w.transform_fold
+        assert not f.folded and not t.folded and w.settings.top_card.isVisible() and not f.pill.isVisible()
+        lay = f.layout
+        assert lay.indexOf(f.pill) == lay.indexOf(w.settings.top_card) - 1          # in the card's own place
+        f.button.click(); t.button.click(); app.processEvents()
+        assert f.folded and f.pill.isVisible() and not w.settings.top_card.isVisible()
+        assert t.folded and t.pill.isVisible() and not w.transform_card.isVisible()
+        assert "XL 4K Plus" in f.pill.text() and "Phrozen" not in f.pill.text()   # short: no maker
+        w.settings.select_printer("phrozen_sonic_cs_plus"); app.processEvents()
+        assert "XL" not in f.pill.text()                                             # follows the printer
+        w.close()
+        w2 = MainWindow(); w2.show(); app.processEvents()                             # kept after a restart
+        assert w2.settings.fold.folded and w2.transform_fold.folded
+        w2.settings.fold.pill.click(); app.processEvents()
+        assert not w2.settings.fold.folded and w2.settings.top_card.isVisible()
+        w2.close()
+        w3 = MainWindow()
+        assert not w3.settings.fold.folded and w3.transform_fold.folded
+        print("ok")
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=240, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-2000:]

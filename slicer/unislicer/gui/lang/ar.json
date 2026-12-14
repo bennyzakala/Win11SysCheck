@@ -1856,5 +1856,7 @@
  "Tick every job shown / clear them all": "تحديد كل الأعمال المعروضة / إلغاء كل التحديدات",
  "Previous plate": "اللوحة السابقة",
  "Next plate": "اللوحة التالية",
- "There is no board for today yet. Pick cases and click \"Plan the whole day\".": "لا توجد لوحة لليوم بعد. اختر الحالات واضغط \"خطّط اليوم كله\"."
+ "There is no board for today yet. Pick cases and click \"Plan the whole day\".": "لا توجد لوحة لليوم بعد. اختر الحالات واضغط \"خطّط اليوم كله\".",
+ "Fold into a button": "طيّ إلى زر",
+ "Click to open the card": "انقر لفتح البطاقة"
 }

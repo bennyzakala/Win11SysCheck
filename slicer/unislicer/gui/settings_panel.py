@@ -522,6 +522,7 @@ class SettingsPanel(QWidget):
                 self.material_default_btn.clicked.connect(self.ask_material_default)
                 row.addWidget(self.material_default_btn)
             if key == "printer":
+                printer_row = row
                 # favorites: star the printers you use; the filter switches between favorites and all printers
                 self.fav_btn = QToolButton()
                 self.fav_btn.setCursor(Qt.PointingHandCursor)
@@ -591,6 +592,12 @@ class SettingsPanel(QWidget):
                 prow.addWidget(self.plate_combo, 1)
                 cl.addLayout(prow)
         lay.addWidget(card)
+        # the whole card folds into a floating button in its place (Benny 14.12)
+        from .fold import Fold
+        self.top_card = card
+        self.fold = Fold(card, lay, printer_row, "printer", self.fold_summary, "fold_printer_card", self._prefs())
+        self.printer_combo.currentIndexChanged.connect(self.fold.refresh)
+        self.material_combo.currentIndexChanged.connect(self.fold.refresh)
 
         from .filament_panel import FilamentPanel
         self.filament_panel = FilamentPanel()
@@ -837,6 +844,19 @@ class SettingsPanel(QWidget):
             self.set_value(k, v)
         self._refresh_filament_panel()
         self.changed.emit()
+
+    def fold_summary(self) -> str:
+        """The folded card's button: the printer and the resin, short."""
+        def short(text: str, last: bool) -> str:
+            parts = [x.strip() for x in str(text or "").replace("\u2605", "").split("\u00b7") if x.strip()]
+            return (parts[-1] if last else parts[0]) if parts else ""
+        import re
+        printer = re.sub(r"\s*\([^)]*\)", "", short(self.printer_combo.currentText(), False)).strip()
+        words = printer.split()
+        if len(words) >= 3:
+            printer = " ".join(words[1:])          # without the maker: "Sonic XL 4K Plus", "MAX 2"
+        material = short(self.material_combo.currentText(), True)
+        return " \u00b7 ".join(x for x in (printer, material) if x)
 
     def _sync_printer_button(self, *_):
         """Show the chosen printer on the button, and rebuild the vendor menu from the combo's items."""
