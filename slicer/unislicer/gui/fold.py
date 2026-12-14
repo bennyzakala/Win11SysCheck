@@ -17,6 +17,7 @@ PILL_STYLE = ("QPushButton#FoldPill {{ background: qlineargradient(x1:0, y1:0, x
               "font-weight: 600; min-height: 44px; }}"
               "QPushButton#FoldPill:hover {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #6fe4ff, "
               "stop:0.5 #b07cff, stop:1 {b}); }}")
+PICTURE = 34                   # px: the printer's picture on the button
 PILL_MAX = 270                 # px of text on the button (longer names end in "…")
 
 
@@ -25,8 +26,9 @@ class Fold:
     (at ``header_index``, at its end when None); ``summary`` gives the button's text."""
 
     def __init__(self, card, layout, header, icon: str, summary: Callable[[], str], key: str, store,
-                 header_index: int | None = None):
+                 header_index: int | None = None, picture: Callable | None = None):
         self.card, self.layout, self.summary, self.key, self.store = card, layout, summary, key, store
+        self.picture = picture          # the button's picture instead of the icon (the printer's own picture)
         parent = card.parentWidget()
         self.pill = QPushButton(theme.icon(icon, "#ffffff", 18), "", parent)
         self.pill.setObjectName("FoldPill")
@@ -58,7 +60,11 @@ class Fold:
     folded = False
 
     def refresh(self, *_):
-        """The button's text: the card's summary, shortened to fit."""
+        """The button's text: the card's summary, shortened to fit (and the picture, when the card has one)."""
+        pic = self.picture() if self.picture else None
+        if pic is not None and not pic.isNull():
+            self.pill.setIcon(pic)
+            self.pill.setIconSize(QSize(PICTURE, PICTURE))
         text = self.summary() or ""
         font = self.pill.font()
         font.setBold(True)

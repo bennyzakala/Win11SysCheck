@@ -595,7 +595,8 @@ class SettingsPanel(QWidget):
         # the whole card folds into a floating button in its place (Benny 14.12)
         from .fold import Fold
         self.top_card = card
-        self.fold = Fold(card, lay, printer_row, "printer", self.fold_summary, "fold_printer_card", self._prefs())
+        self.fold = Fold(card, lay, printer_row, "printer", self.fold_summary, "fold_printer_card", self._prefs(),
+                         picture=lambda: self.printer_button.icon())
         self.printer_combo.currentIndexChanged.connect(self.fold.refresh)
         self.material_combo.currentIndexChanged.connect(self.fold.refresh)
 
