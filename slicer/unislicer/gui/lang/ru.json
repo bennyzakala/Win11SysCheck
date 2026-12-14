@@ -1837,5 +1837,20 @@
  "Open the printer in a web browser (Access printer via web)": "Открыть принтер в веб-браузере (Access printer via web)",
  "the file is not inside the Design Finish folder": "файл не в папке Design Finish",
  "not a file to print (STL / OBJ / 3MF / PLY)": "это не файл для печати (STL / OBJ / 3MF / PLY)",
- "Files with no order number": "Файлы без номера заказа"
+ "Files with no order number": "Файлы без номера заказа",
+ "Remove from the board": "Убрать с доски",
+ "Move chosen models": "Перенести выбранные модели",
+ "Which models of {} to move, and where:": "Какие модели {} перенести и куда:",
+ "{} models of {} moved to plate {}.": "{} моделей {} перенесено на пластину {}.",
+ "Move the whole plate onto another plate": "Перенести всю пластину на другую пластину",
+ "Move the whole plate to plate {}": "Перенести всю пластину на пластину {}",
+ "All of plate {} moved to plate {}.": "Вся пластина {} перенесена на пластину {}.",
+ "Plate {} does not all fit on plate {} - nothing was moved.": "Пластина {} не помещается целиком на пластину {} - ничего не перенесено.",
+ "{} was taken off the board (and unticked in the list).": "{} убран с доски (и снят в списке).",
+ "Delete the plate - its cases go to \"Not placed\"": "Удалить пластину - её случаи переходят в \"Не размещены\"",
+ "Plate {} was deleted - {} cases went to \"Not placed\".": "Пластина {} удалена - {} случаев перешли в \"Не размещены\".",
+ "Clear the board": "Очистить доску",
+ "Deletes every plate not sent and \"Not placed\"; sent plates stay": "Удаляет все неотправленные пластины и \"Не размещены\"; отправленные пластины остаются",
+ "Clear the board? {} cases will be taken off it and unticked in the list. Sent plates stay.": "Очистить доску? {} случаев будут убраны с неё и сняты в списке. Отправленные пластины остаются.",
+ "The board was cleared - {} cases taken off.": "Доска очищена - убрано случаев: {}."
 }

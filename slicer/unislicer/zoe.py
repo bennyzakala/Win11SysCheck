@@ -665,6 +665,51 @@ def move_entry(plates: list, src: int, row: int, dst: int, plate, options, lift:
     return True
 
 
+def move_files(plates: list, src: int, row: int, paths, dst: int, plate, options, lift: float = 0.0,
+               max_z: float = 0.0) -> bool:
+    """Move only some files of a case (a model chosen on the board) to plate ``dst``; the rest of the case
+    stays. All its files: the whole case moves. False leaves everything as it was."""
+    if not (0 <= src < len(plates)) or not (0 <= row < len(plates[src]["entries"])):
+        return False
+    case, part, items = plates[src]["entries"][row]
+    want = set(paths or ())
+    moving = [(o, k) for o, k in items if str(o.__dict__.get("zoe_path", "")) in want]
+    if not moving:
+        return False
+    if len(moving) == len(items):
+        return move_entry(plates, src, row, dst, plate, options, lift, max_z)
+    staying = [(o, k) for o, k in items if (o, k) not in moving]
+    entries = plates[src]["entries"]
+    entries[row] = (case, "some", staying)
+    entries.insert(row + 1, (case, "some", moving))
+    if move_entry(plates, src, row + 1, dst, plate, options, lift, max_z):
+        return True
+    entries.pop(row + 1)                                   # did not fit: as it was
+    entries[row] = (case, part, items)
+    refresh_plate(plates[src], lift, max_z)
+    return False
+
+
+def move_plate(plates: list, src: int, dst: int, plate, options, lift: float = 0.0, max_z: float = 0.0) -> bool:
+    """Move a whole plate onto another one (both open): only when everything fits there together. The
+    emptied plate goes. False leaves everything as it was."""
+    if not (0 <= src < len(plates)) or not (0 <= dst < len(plates)) or src == dst:
+        return False
+    if plates[src].get("locked") or plates[dst].get("locked"):
+        return False
+    if not fits(plate_objects(plates[dst]) + plate_objects(plates[src]), plate, options, False):
+        for i in (src, dst):
+            fits(plate_objects(plates[i]), plate, options, False)
+        return False
+    source, target = plates[src], plates[dst]
+    while any(p is source for p in plates) and source["entries"]:   # the emptied source is removed
+        i = next(k for k, p in enumerate(plates) if p is source)
+        if not move_entry(plates, i, 0, plates.index(target), plate, options, lift, max_z):
+            return False                                   # cannot happen after the check above; stop safely
+    fits(plate_objects(target), plate, options, False)
+    return True
+
+
 def place_rest(plates: list, entries: list, plate, options, lift: float = 0.0, max_z: float = 0.0) -> list:
     """Put cases not on any plate yet ([(case, part, items)]) on the first open plate they fit, else on new
     plates. Returns the entries that fit nowhere (too big even for an empty plate)."""

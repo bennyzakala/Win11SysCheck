@@ -1837,5 +1837,20 @@
  "Open the printer in a web browser (Access printer via web)": "فتح الطابعة في متصفح الويب (Access printer via web)",
  "the file is not inside the Design Finish folder": "الملف ليس داخل مجلد Design Finish",
  "not a file to print (STL / OBJ / 3MF / PLY)": "ليس ملفًا للطباعة (STL / OBJ / 3MF / PLY)",
- "Files with no order number": "ملفات بدون رقم طلب"
+ "Files with no order number": "ملفات بدون رقم طلب",
+ "Remove from the board": "إزالة من اللوحة",
+ "Move chosen models": "نقل النماذج المختارة",
+ "Which models of {} to move, and where:": "أي نماذج {} تنقل، وإلى أين:",
+ "{} models of {} moved to plate {}.": "تم نقل {} نماذج من {} إلى اللوحة {}.",
+ "Move the whole plate onto another plate": "نقل اللوحة كاملة إلى لوحة أخرى",
+ "Move the whole plate to plate {}": "نقل اللوحة كاملة إلى اللوحة {}",
+ "All of plate {} moved to plate {}.": "تم نقل اللوحة {} كاملة إلى اللوحة {}.",
+ "Plate {} does not all fit on plate {} - nothing was moved.": "اللوحة {} لا تتسع كاملة على اللوحة {} - لم يُنقل شيء.",
+ "{} was taken off the board (and unticked in the list).": "تمت إزالة {} من اللوحة (وإلغاء تحديدها في القائمة).",
+ "Delete the plate - its cases go to \"Not placed\"": "حذف اللوحة - تنتقل حالاتها إلى \"غير موضوعة\"",
+ "Plate {} was deleted - {} cases went to \"Not placed\".": "تم حذف اللوحة {} - انتقلت {} حالات إلى \"غير موضوعة\".",
+ "Clear the board": "تنظيف اللوحة",
+ "Deletes every plate not sent and \"Not placed\"; sent plates stay": "يحذف كل اللوحات غير المرسلة و\"غير موضوعة\"؛ اللوحات المرسلة تبقى",
+ "Clear the board? {} cases will be taken off it and unticked in the list. Sent plates stay.": "تنظيف اللوحة؟ ستُزال {} حالات منها ويُلغى تحديدها في القائمة. اللوحات المرسلة تبقى.",
+ "The board was cleared - {} cases taken off.": "تم تنظيف اللوحة - أُزيلت {} حالات."
 }

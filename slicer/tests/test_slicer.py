@@ -16280,3 +16280,76 @@ def test_zoe_case_in_two_departments_and_a_file_with_no_order_number(tmp_path):
     assert zoe.file_row(os.path.join(root, "notes.txt"), root) == (None, "not_printable")
     assert zoe.file_row(os.path.join(root, "gone.stl"), root) == (None, "file_check_failed")
     assert {"path_outside", "not_printable"} <= set(zoe.SKIP_REASONS)
+
+
+def _zoe_board_edit_check() -> None:
+    """The board's own edits (Benny 14.12): chosen models of a case to another plate, a whole plate onto
+    another, a plate deleted (its cases wait in "not placed"), a case taken off (unticked) and the board
+    cleared - kept for the day as they are."""
+    import datetime as dt
+    from PySide6.QtWidgets import QApplication
+    from unislicer import zoe
+    from unislicer.gui.main_window import MainWindow
+    from unislicer.gui.zoe_dialog import ZoeDialog
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow()
+    home = os.path.expanduser("~")
+    day = dt.date.today()
+    root, status = os.path.join(home, "Design Finish"), os.path.join(home, "_unislicer", "status")
+    _zoe_day(root, day)
+    w.store.setValue("zoe_root", root)
+    w.store.setValue("zoe_status", status)
+    w.settings.select_printer("phrozen_sonic_xl_4k_plus")
+    dlg = ZoeDialog(w)
+    for c in dlg.dept_checks.values():
+        c.setChecked(True)
+    for r in dlg.rows:
+        r["checked"] = bool(r["resin"] and r["parts"] and "ambiguous" not in r["warnings"])
+    dlg._fill()
+    board = dlg.open_board(show=False)
+    cases = {c for p in board.plates for c in p["cases"]}
+    assert len(cases) == 3
+    # one model of a case to a new plate: the rest of the case stays
+    src, row = max(((i, k) for i, p in enumerate(board.plates) for k in range(len(p["entries"]))),
+                   key=lambda ik: len(zoe.part_paths(board.plates[ik[0]]["entries"][ik[1]][2])))
+    case, _part, items = board.plates[src]["entries"][row]
+    paths = zoe.part_paths(items)
+    assert len(paths) > 1
+    n = len(board.plates)
+    assert board.move_files(src, row, [paths[0]], n)
+    assert len(board.plates) == n + 1 and zoe.part_paths(board.plates[-1]["entries"][0][2]) == [paths[0]]
+    left = [e for e in board.plates[src]["entries"] if e[0] == case]
+    assert left and zoe.part_paths(left[0][2]) == paths[1:]
+    # that new plate back onto its first plate: the case whole again
+    assert board.move_plate(len(board.plates) - 1, src)
+    assert len(board.plates) == n
+    back = [e for e in board.plates[src]["entries"] if e[0] == case]
+    assert len(back) == 1 and zoe.part_paths(back[0][2]) == paths
+    # a plate deleted: its cases wait in "not placed", nothing lost
+    gone = list(board.plates[0]["cases"])
+    assert board.remove_plate(0)
+    assert len(board.plates) == n - 1 and [c for c, _, _ in board.unplaced] == gone
+    # a case taken off the board: unticked in the list, not on the board
+    off = board.unplaced[0][0]
+    assert board.remove_case(-1, 0) and dlg.row_of(off)["checked"] is False
+    assert off not in {c for p in board.plates for c in p["cases"]} | {c for c, _, _ in board.unplaced}
+    # a sent (locked) plate is never deleted, moved or cleared
+    if board.plates:
+        board.plates[0]["locked"] = True
+        assert not board.remove_plate(0)
+        board.plates[0]["locked"] = False
+    assert board.clear() and board.plates == [] and board.unplaced == []
+    assert dlg.chosen() == [] and dlg.open_board(show=False) is None       # nothing comes back
+    board.close()
+    dlg.close()
+    w.close()
+
+
+def test_zoe_board_moves_models_and_plates_deletes_and_clears(tmp_path):
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
+            "import test_slicer; test_slicer._zoe_board_edit_check(); print('ok')")
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]

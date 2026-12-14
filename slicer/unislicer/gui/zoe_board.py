@@ -10,7 +10,7 @@ import datetime as _dt
 from PySide6.QtCore import QPointF, QSize, Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFrame, QHBoxLayout, QLabel, QListWidget,
-                               QListWidgetItem, QMenu, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout,
+                               QListWidgetItem, QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout,
                                QWidget)
 
 from .. import zoe
@@ -121,6 +121,12 @@ class CaseList(QListWidget):
                 m.addAction(tr("zoe_board_to").format(k + 1), lambda k=k: self.board.move(self.index, row, k))
         if self.index >= 0:
             m.addAction(tr("zoe_board_to_new"), lambda: self.board.move(self.index, row, n))
+            if len(zoe.part_paths(self.board.plates[self.index]["entries"][row][2])) > 1:
+                m.addAction(theme.icon("move", theme.TEXT, 16), tr("zoe_board_move_files") + "…",
+                            lambda: self.board.ask_move_files(self.index, row))
+        m.addSeparator()
+        m.addAction(theme.icon("x", theme.DANGER, 16), tr("zoe_board_remove_case"),
+                    lambda: self.board.remove_case(self.index, row))
         m.exec(self.mapToGlobal(pos))
 
 
@@ -163,6 +169,10 @@ class ZoeBoard(QDialog):
         self.scroll.setWidgetResizable(True)
         lay.addWidget(self.scroll, 1)
         bot = QHBoxLayout()
+        self.clear_btn = QPushButton(theme.icon("trash", theme.DANGER, 16), tr("zoe_board_clear"))
+        self.clear_btn.setToolTip(tr("zoe_board_clear_tip"))
+        self.clear_btn.clicked.connect(lambda: self.clear(ask=True))
+        bot.addWidget(self.clear_btn)
         bot.addStretch(1)
         close = QPushButton(tr("close"))
         close.clicked.connect(self.accept)
@@ -170,6 +180,7 @@ class ZoeBoard(QDialog):
         lay.addLayout(bot)
         self.lists: list[CaseList] = []
         self.load_buttons: list[QPushButton] = []
+        self.drop_buttons: list[QPushButton] = []
         self.build()
 
     def colour(self, case: str) -> str:
@@ -199,7 +210,7 @@ class ZoeBoard(QDialog):
         old = self.scroll.takeWidget()
         if old is not None:
             old.deleteLater()
-        self.lists, self.load_buttons = [], []
+        self.lists, self.load_buttons, self.drop_buttons = [], [], []
         host = QWidget()
         row = QHBoxLayout(host)
         row.setAlignment(Qt.AlignTop)
@@ -213,7 +224,28 @@ class ZoeBoard(QDialog):
             head = QLabel(tr("zoe_board_plate").format(i + 1, n, len(plate["cases"]), pct))
             if plate.get("too_big"):
                 head.setText(head.text() + " · ⚠ " + tr("zoe_board_too_big"))
-            cl.addWidget(head)
+            hl = QHBoxLayout()
+            hl.addWidget(head, 1)
+            drop = QPushButton(theme.icon("trash", theme.DANGER, 16), "")
+            drop.setObjectName("Flat")
+            drop.setFixedSize(QSize(28, 28))
+            drop.setToolTip(tr("zoe_board_remove_plate_tip"))
+            drop.setEnabled(not plate.get("locked"))
+            drop.clicked.connect(lambda _=False, i=i: self.remove_plate(i))
+            others = [k for k in range(n) if k != i and not self.plates[k].get("locked")]
+            shift = QPushButton(theme.icon("move", theme.TEXT, 16), "")
+            shift.setObjectName("Flat")
+            shift.setFixedSize(QSize(28, 28))
+            shift.setToolTip(tr("zoe_board_move_plate_tip"))
+            shift.setEnabled(bool(others) and not plate.get("locked"))
+            menu = QMenu(shift)
+            for k in others:
+                menu.addAction(tr("zoe_board_move_plate_to").format(k + 1), lambda i=i, k=k: self.move_plate(i, k))
+            shift.setMenu(menu)
+            hl.addWidget(shift)
+            hl.addWidget(drop)
+            self.drop_buttons.append(drop)
+            cl.addLayout(hl)
             cl.addWidget(PlateThumb(self, i), 0, Qt.AlignHCenter)
             lst = CaseList(self, i)
             for k, (case, part, items) in enumerate(plate["entries"]):
@@ -252,6 +284,7 @@ class ZoeBoard(QDialog):
         self.scroll.setWidget(host)
         cases = {c for p in self.plates for c in p["cases"]} | {c for c, _, _ in self.unplaced}
         self.summary.setText(tr("zoe_board_sum").format(len(cases), n, len(self.unplaced)))
+        self.clear_btn.setEnabled(any(not p.get("locked") for p in self.plates) or bool(self.unplaced))
 
     def _tag(self, plate: dict) -> str:
         if plate.get("locked"):
@@ -300,6 +333,136 @@ class ZoeBoard(QDialog):
         self.save()
         self.build()
         return ok
+
+    def move_files(self, src: int, row: int, paths, dst: int) -> bool:
+        """Move the chosen models (files) of a case to another plate; the rest of the case stays."""
+        if not (0 <= src < len(self.plates)) or not (0 <= row < len(self.plates[src]["entries"])):
+            return False
+        case = self.plates[src]["entries"][row][0]
+        if not zoe.move_files(self.plates, src, row, paths, dst, self.plate, self.options, self.lift, self.max_z):
+            self._say(tr("zoe_board_no_fit").format(case, dst + 1), False)
+            return False
+        self._say(tr("zoe_board_files_moved").format(len(paths), case, dst + 1), True)
+        self.save()
+        self.build()
+        return True
+
+    def ask_move_files(self, src: int, row: int):
+        """Which models of the case, to which plate."""
+        from PySide6.QtWidgets import QCheckBox, QComboBox, QDialogButtonBox
+        case, _part, items = self.plates[src]["entries"][row]
+        d = QDialog(self)
+        d.setWindowTitle(tr("zoe_board_move_files"))
+        lay = QVBoxLayout(d)
+        lay.addWidget(QLabel(tr("zoe_board_pick_files").format(case)))
+        boxes = []
+        for path in zoe.part_paths(items):
+            b = QCheckBox("\u2066" + path.replace("\\", "/").rsplit("/", 1)[-1] + "\u2069")
+            b.setProperty("path", path)
+            lay.addWidget(b)
+            boxes.append(b)
+        to = QComboBox()
+        for k in range(len(self.plates)):
+            if k != src and not self.plates[k].get("locked"):
+                to.addItem(tr("zoe_board_to").format(k + 1), k)
+        to.addItem(tr("zoe_board_to_new"), len(self.plates))
+        lay.addWidget(to)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(d.accept)
+        bb.rejected.connect(d.reject)
+        lay.addWidget(bb)
+        self._files_dialog = d
+        if d.exec() != QDialog.Accepted:
+            return False
+        chosen = [b.property("path") for b in boxes if b.isChecked()]
+        return bool(chosen) and self.move_files(src, row, chosen, to.currentData())
+
+    def move_plate(self, src: int, dst: int) -> bool:
+        """Everything on plate ``src`` onto plate ``dst`` (only when it all fits there)."""
+        if not zoe.move_plate(self.plates, src, dst, self.plate, self.options, self.lift, self.max_z):
+            self._say(tr("zoe_board_plate_no_fit").format(src + 1, dst + 1), False)
+            return False
+        self._say(tr("zoe_board_plate_moved").format(src + 1, dst + 1), True)
+        self.save()
+        self.build()
+        return True
+
+    def _untick(self, cases):
+        """Cases taken off the board are no longer chosen in ZOE's list (else they would come back)."""
+        for c in cases:
+            r = self.dlg.row_of(c)
+            if r is not None:
+                r["checked"] = False
+        if hasattr(self.dlg, "_fill"):
+            self.dlg._fill()
+
+    def remove_case(self, src: int, row: int) -> bool:
+        """Take a case off the board - all of it, also its dies on another plate; a plate left empty goes.
+        Never from a locked (sent) plate."""
+        if src == -1:
+            if not (0 <= row < len(self.unplaced)):
+                return False
+            case = self.unplaced[row][0]
+        else:
+            if not (0 <= src < len(self.plates)) or not (0 <= row < len(self.plates[src]["entries"])):
+                return False
+            if self.plates[src].get("locked"):
+                return False
+            case = self.plates[src]["entries"][row][0]
+        self.unplaced = [e for e in self.unplaced if e[0] != case]
+        for p in self.plates:
+            if not p.get("locked") and any(e[0] == case for e in p["entries"]):
+                p["entries"] = [e for e in p["entries"] if e[0] != case]
+                zoe.refresh_plate(p, self.lift, self.max_z)
+        self.plates[:] = [p for p in self.plates if p["entries"] or p.get("locked")]
+        self._untick([case])
+        self._say(tr("zoe_board_removed").format(case), True)
+        self.save()
+        self.build()
+        return True
+
+    def remove_plate(self, i: int) -> bool:
+        """Delete a plate: its cases go to "not placed" (nothing is lost). Never a locked (sent) plate."""
+        if not (0 <= i < len(self.plates)) or self.plates[i].get("locked"):
+            return False
+        plate = self.plates.pop(i)
+        cases = list(dict.fromkeys(e[0] for e in plate["entries"]))
+        items = {c: [] for c in cases}
+        for e in plate["entries"]:
+            items[e[0]] += list(e[2])
+        for p in self.plates:                      # a case split over plates (its dies): all of it waits
+            if p.get("locked"):
+                continue
+            mine = [e for e in p["entries"] if e[0] in items]
+            if mine:
+                for e in mine:
+                    items[e[0]] += list(e[2])
+                p["entries"] = [e for e in p["entries"] if e[0] not in items]
+                zoe.refresh_plate(p, self.lift, self.max_z)
+        have = {e[0] for e in self.unplaced}
+        self.unplaced += [(c, "all", items[c]) for c in cases if c not in have]
+        self.plates[:] = [p for p in self.plates if p["entries"] or p.get("locked")]
+        self._say(tr("zoe_board_plate_removed").format(i + 1, len(plate["cases"])), True)
+        self.save()
+        self.build()
+        return True
+
+    def clear(self, ask: bool = False) -> bool:
+        """Clear the board: every plate not yet sent, and "not placed", go; their cases are no longer chosen.
+        Sent (locked) plates stay."""
+        gone = [e[0] for p in self.plates if not p.get("locked") for e in p["entries"]] + [e[0] for e in self.unplaced]
+        if not gone:
+            return False
+        if ask and QMessageBox.question(self, tr("zoe_board_clear"),
+                                        tr("zoe_board_clear_ask").format(len(set(gone)))) != QMessageBox.Yes:
+            return False
+        self.plates[:] = [p for p in self.plates if p.get("locked")]
+        self.unplaced = []
+        self._untick(dict.fromkeys(gone))
+        self._say(tr("zoe_board_cleared").format(len(set(gone))), True)
+        self.save()
+        self.build()
+        return True
 
     def place(self):
         left = zoe.place_rest(self.plates, list(self.unplaced), self.plate, self.options, self.lift, self.max_z)
