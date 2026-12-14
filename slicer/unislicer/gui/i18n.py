@@ -222,6 +222,7 @@ STRINGS = {
     "zoe_department": ("מחלקה:", "Department:"),
     "zoe_state": ("מצב:", "State:"),
     "zoe_state_ready": ("מוכן להדפסה", "Ready to print"),
+    "zoe_tick_all": ("סמן את כל העבודות המוצגות / הסר את כל הסימונים", "Tick every job shown / clear them all"),
     "zoe_search": ("חיפוש לפי קוד תיק או שן", "Search by case code or tooth"),
     "zoe_c_department": ("מחלקה", "Department"),
     "zoe_c_teeth": ("שיניים", "Teeth"),

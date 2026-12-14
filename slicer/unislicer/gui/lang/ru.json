@@ -1852,5 +1852,6 @@
  "Clear the board": "Очистить доску",
  "Deletes every plate not sent and \"Not placed\"; sent plates stay": "Удаляет все неотправленные пластины и \"Не размещены\"; отправленные пластины остаются",
  "Clear the board? {} cases will be taken off it and unticked in the list. Sent plates stay.": "Очистить доску? {} случаев будут убраны с неё и сняты в списке. Отправленные пластины остаются.",
- "The board was cleared - {} cases taken off.": "Доска очищена - убрано случаев: {}."
+ "The board was cleared - {} cases taken off.": "Доска очищена - убрано случаев: {}.",
+ "Tick every job shown / clear them all": "Отметить все показанные работы / снять все отметки"
 }

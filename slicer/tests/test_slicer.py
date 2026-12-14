@@ -16287,6 +16287,7 @@ def _zoe_board_edit_check() -> None:
     another, a plate deleted (its cases wait in "not placed"), a case taken off (unticked) and the board
     cleared - kept for the day as they are."""
     import datetime as dt
+    from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
     from unislicer import zoe
     from unislicer.gui.main_window import MainWindow
@@ -16303,6 +16304,18 @@ def _zoe_board_edit_check() -> None:
     dlg = ZoeDialog(w)
     for c in dlg.dept_checks.values():
         c.setChecked(True)
+    # the first column's header ticks every job shown, and clears them all (Benny 14.12)
+    shown = [r for r in dlg.visible() if r["parts"]]
+    dlg.tick_all(True)
+    assert dlg.tick_state() == "all" and len(dlg.chosen()) == len(shown)
+    assert dlg.table.horizontalHeaderItem(0).text() == dlg.ALL_MARKS["all"]
+    dlg._tick_all_clicked(0)
+    assert dlg.tick_state() == "none" and not dlg.chosen()
+    assert dlg.table.horizontalHeaderItem(0).text() == dlg.ALL_MARKS["none"]
+    dlg.table.item(0, 0).setCheckState(Qt.Checked)
+    assert dlg.tick_state() == "some" and dlg.table.horizontalHeaderItem(0).text() == dlg.ALL_MARKS["some"]
+    dlg._tick_all_clicked(0)
+    assert dlg.tick_state() == "all"
     for r in dlg.rows:
         r["checked"] = bool(r["resin"] and r["parts"] and "ambiguous" not in r["warnings"])
     dlg._fill()

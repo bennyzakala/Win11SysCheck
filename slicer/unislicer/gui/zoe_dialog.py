@@ -121,6 +121,13 @@ class ZoeDialog(QDialog):
             self.table.setColumnWidth(c, w)
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.itemChanged.connect(self._ticked)
+        # the first column's header ticks every job shown, or clears them all (Benny 14.12)
+        self.table.horizontalHeader().sectionClicked.connect(self._tick_all_clicked)
+        head = self.table.horizontalHeaderItem(0)
+        head.setToolTip(tr("zoe_tick_all"))
+        big = head.font()
+        big.setPointSizeF(max(big.pointSizeF(), 9) * 1.7)
+        head.setFont(big)
         lay.addWidget(self.table, 1)
 
         card = QFrame()
@@ -359,6 +366,25 @@ class ZoeDialog(QDialog):
         self.table.blockSignals(False)
         self._count()
 
+    ALL_MARKS = {"all": "\u2611", "some": "\u229f", "none": "\u2610"}
+
+    def tick_state(self) -> str:
+        """"all", "some" or "none" of the jobs shown are ticked (those with parts to print)."""
+        rows = [r for r in self.visible() if r["parts"]]
+        n = sum(1 for r in rows if r.get("checked"))
+        return "none" if not n else ("all" if n == len(rows) else "some")
+
+    def tick_all(self, on: bool):
+        """Tick every job shown (with parts to print), or clear every one."""
+        for r in self.visible():
+            r["checked"] = bool(on and r["parts"])
+        self._forget_plan()
+        self._fill()
+
+    def _tick_all_clicked(self, section: int):
+        if section == 0:
+            self.tick_all(self.tick_state() != "all")
+
     def _ticked(self, item):
         if item.column() != 0:
             return
@@ -373,6 +399,9 @@ class ZoeDialog(QDialog):
         return [r for r in self.visible() if r.get("checked") and r["parts"]]
 
     def _count(self):
+        head = self.table.horizontalHeaderItem(0)
+        if head is not None:
+            head.setText(self.ALL_MARKS[self.tick_state()])
         ch = self.chosen()
         self.count.setText(tr("zoe_count").format(len(ch), sum(len(r["parts"]) for r in ch)))
         self.load_btn.setEnabled(bool(ch))

@@ -1852,5 +1852,6 @@
  "Clear the board": "تنظيف اللوحة",
  "Deletes every plate not sent and \"Not placed\"; sent plates stay": "يحذف كل اللوحات غير المرسلة و\"غير موضوعة\"؛ اللوحات المرسلة تبقى",
  "Clear the board? {} cases will be taken off it and unticked in the list. Sent plates stay.": "تنظيف اللوحة؟ ستُزال {} حالات منها ويُلغى تحديدها في القائمة. اللوحات المرسلة تبقى.",
- "The board was cleared - {} cases taken off.": "تم تنظيف اللوحة - أُزيلت {} حالات."
+ "The board was cleared - {} cases taken off.": "تم تنظيف اللوحة - أُزيلت {} حالات.",
+ "Tick every job shown / clear them all": "تحديد كل الأعمال المعروضة / إلغاء كل التحديدات"
 }
