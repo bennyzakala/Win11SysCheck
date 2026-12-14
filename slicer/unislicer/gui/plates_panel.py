@@ -101,6 +101,14 @@ class PlatesCard(QWidget):
         row.addWidget(self.next)
         row.addWidget(self.plus)
         lay.addLayout(row)
+        from PySide6.QtWidgets import QPushButton
+        self.move_btn = QPushButton("")             # "Move N chosen to a plate…" - only with models chosen
+        self.move_btn.setCursor(Qt.PointingHandCursor)
+        self.move_btn.setStyleSheet(f"QPushButton {{ border: 1px solid {PINK}; border-radius: 8px; padding: 5px;"
+                                    f" color: #ffffff; font-weight: 700; background: #e8399a; }}"
+                                    f" QPushButton::menu-indicator {{ width: 0; }}")
+        self.move_btn.setVisible(False)
+        lay.addWidget(self.move_btn)
         self.index, self.total = 0, 1
         self.prev.clicked.connect(lambda: self.goto.emit(self.index - 1))
         self.next.clicked.connect(lambda: self.goto.emit(self.index + 1))

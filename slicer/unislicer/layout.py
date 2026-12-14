@@ -271,6 +271,19 @@ def with_raft_tab(o: SceneObject, shape, turn: float = 0.0):
 CROWN_GAP = 4.0     # mm between two crowns / bridges (Benny 14.12, an iron rule); models keep the user's own gap
 
 
+def grown_area(o, d: float) -> float:
+    """Area of the part's outline grown by ``d`` mm (kept per part: the plates window asks it again on every
+    redraw, and growing a dental outline costs up to a second on the window's thread)."""
+    key = (tuple(np.round(o.world_matrix()[:3, :3], 6).ravel()), id(o.mesh.vertices), round(d, 4))
+    got = o.__dict__.get("_grown_area")       # the area does not change when the part only moves
+    if got is not None and got[0] == key:
+        return got[1]
+    shape = footprint(o)
+    a = shape.simplify(0.05).buffer(d, quad_segs=4).area if d > 0 else shape.area
+    o.__dict__["_grown_area"] = (key, a)
+    return a
+
+
 def part_gap(o, spacing: float) -> float:
     """The gap one part wants around it: crowns and bridges (Supports > Model type, or their file name) 4 mm
     apart, every other part - models, dies, antagonists, gingiva - the user's own spacing."""
@@ -279,11 +292,17 @@ def part_gap(o, spacing: float) -> float:
         return float(own)
     t = (getattr(o, "settings", None) or {}).get("sla_model_type")
     if t in (None, "", "auto"):
-        try:
-            from . import dental_cad
-            t = dental_cad.model_type_of(o.name or "", o.mesh)
-        except Exception:
-            t = ""
+        key = (o.name or "", id(o.mesh))           # the guess from the shape is slow: once per part and mesh
+        got = o.__dict__.get("_gap_type")
+        if got is not None and got[0] == key:
+            t = got[1]
+        else:
+            try:
+                from . import dental_cad
+                t = dental_cad.model_type_of(o.name or "", o.mesh)
+            except Exception:
+                t = ""
+            o.__dict__["_gap_type"] = (key, t)
     return max(spacing, CROWN_GAP) if t == "cb" else spacing
 
 
@@ -325,8 +344,9 @@ def _place_contour(objs, fixed, rect, opt: LayoutOptions, region=None) -> list[S
         c = tuple(np.asarray(base.centroid.coords[0]))
         occ_f = np.fft.rfft2((occ | edge(half(o))).astype(np.float32))
         best = None
+        grown = with_raft_tab(o, base, 0.0).buffer(half(o), quad_segs=4)   # grown once; a turn of it is the same
         for ang in _rotations(opt.rotation):
-            shape = with_raft_tab(o, affinity.rotate(base, ang, origin=c), ang).buffer(half(o), quad_segs=4)
+            shape = affinity.rotate(grown, ang, origin=c) if ang else grown
             sx0, sy0, sx1, sy1 = shape.bounds
             mw, mh = int(math.ceil((sx1 - sx0) / res)) + 1, int(math.ceil((sy1 - sy0) / res)) + 1
             if mw > W or mh > H:

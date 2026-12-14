@@ -507,7 +507,7 @@ def fits(objs: list, plate, options, thorough: bool = True) -> bool:
     from . import layout
     if not objs:
         return True
-    need = sum(layout.footprint(o).buffer(layout.part_gap(o, options.spacing) / 2.0).area for o in objs)
+    need = sum(layout.grown_area(o, layout.part_gap(o, options.spacing) / 2.0) for o in objs)
     if need > _usable_area(plate, options) * 1.02:
         return False
     if not layout.auto_layout(objs, plate, dataclasses.replace(options, strategy="box")):
@@ -746,8 +746,7 @@ def fill_ratio(plate: dict, area: float, border: float = 0.0) -> float:
         return 0.0
     total = 0.0
     for o in plate_objects(plate):
-        shape = layout.footprint(o)
-        total += (shape.buffer(border).area if border > 0 else shape.area)
+        total += layout.grown_area(o, border)
     return min(1.0, total / area)
 
 

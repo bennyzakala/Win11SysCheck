@@ -1871,5 +1871,12 @@
  "files that did not load: {}": "не загрузились файлы: {}",
  "From ZOE: loading {} cases onto the plates…": "Из ZOE: загрузка {} заказов на платформы…",
  "To the main window": "В главное окно",
- "Every plate of the day goes to the main window's plates (the arrows on the left), each on a plate of its own": "Все платформы дня переходят на платформы главного окна (стрелки слева), каждая на свою платформу"
+ "Every plate of the day goes to the main window's plates (the arrows on the left), each on a plate of its own": "Все платформы дня переходят на платформы главного окна (стрелки слева), каждая на свою платформу",
+ "Move to plate": "Перенести на платформу",
+ "Plate {}": "Платформа {}",
+ "here": "здесь",
+ "A new plate": "Новая платформа",
+ "{} models moved to plate {}": "{} моделей перенесено на платформу {}",
+ "Move what is outside to the next plate": "Перенести то, что снаружи, на следующую платформу",
+ "Move {} chosen to a plate…": "Перенести {} выбранных на платформу…"
 }

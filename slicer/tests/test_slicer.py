@@ -16649,3 +16649,47 @@ def test_plate_gaps_iron_rule_models_1mm_crowns_4mm_raft_half_mm_from_the_edge()
     assert layout.auto_layout(crowns, (0.0, 0.0, 36.0, 11.0), opts)
     dies = [part(f"SOD1-die_{i}") for i in range(3)]                  # dies: 1 mm apart
     assert not layout.auto_layout(dies, (0.0, 0.0, 35.0, 11.0), opts)
+
+
+def test_chosen_models_and_those_outside_move_to_another_plate():
+    """Benny 14.12: models opened by hand are put beside the plate when it is full - chosen models (right click
+    or the Plates card) go to the plate he picks, and "Move what is outside to the next plate" sends every part
+    off the plate on; each lands by the iron rule around what is there, and what does not fit goes on."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication, QMenu
+        app = QApplication([])
+        from unislicer import primitives
+        from unislicer.gui.main_window import MainWindow
+        from unislicer.scene import out_of_bounds, plate_rect
+        w = MainWindow(); w.show(); app.processEvents()
+        a = w.add_mesh(primitives.box(20, 20, 5)); b = w.add_mesh(primitives.box(20, 20, 5))
+        c = w.add_mesh(primitives.box(20, 20, 5))
+        w._select_uid(b.uid); app.processEvents()
+        assert w.plates_card.move_btn.isVisibleTo(w.plates_card)
+        menu = w.fill_move_menu(QMenu(w))
+        names = [x.text() for x in menu.actions() if x.text()]
+        assert len(names) == 2 and not menu.actions()[0].isEnabled()      # plate 1 (here), a new plate
+        got = w.move_to_plate([b], w.plate_count())                          # to a new plate
+        assert list(got) == [1] and w.plate_count() == 2 and b not in w.objects
+        assert b in w.plate_objects(1) and w.plate_index() == 0
+        cfg = w.settings.config()
+        assert not out_of_bounds(w.plate_objects(1), cfg["bed_x"], cfg["bed_y"], 1e9, rect=plate_rect(cfg))
+        # parts off the plate: the link shows; one click sends them to the next plate, laid out there
+        c.x = cfg["bed_x"] + 80
+        w._objects_changed(); app.processEvents()
+        assert w.outside_btn.isVisibleTo(w)
+        moved = w.outside_to_next_plate()
+        assert list(moved) == [1] and c in w.plate_objects(1) and c not in w.objects
+        assert not w.outside_btn.isVisibleTo(w)
+        on1 = w.plate_objects(1)
+        assert not out_of_bounds(on1, cfg["bed_x"], cfg["bed_y"], 1e9, rect=plate_rect(cfg))
+        w.switch_plate(1); app.processEvents()
+        assert sorted(o.uid for o in w.objects) == sorted([b.uid, c.uid])
+        print("OK")
+    ''')
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300,
+                         cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    assert "OK" in out.stdout, out.stdout + out.stderr[-3000:]

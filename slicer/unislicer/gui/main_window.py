@@ -266,6 +266,14 @@ class MainWindow(QMainWindow):
         self.status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.status.setMinimumWidth(0)
         self.statusBar().addWidget(self.status, 1)
+        self.outside_btn = QPushButton(tr("plates_outside_next"))   # parts off the plate -> the next plate
+        self.outside_btn.setFlat(True)
+        self.outside_btn.setCursor(Qt.PointingHandCursor)
+        self.outside_btn.setStyleSheet("QPushButton { color: #ff7fcf; font-weight: 700; text-decoration: underline;"
+                                       " border: none; padding: 0 8px; }")
+        self.outside_btn.setVisible(False)
+        self.outside_btn.clicked.connect(self.outside_to_next_plate)
+        self.statusBar().addWidget(self.outside_btn)
         if os.environ.get("UNISLICER_SOFTWARE_GL"):
             sw = QLabel("⚠ " + tr("software_gl"))
             sw.setObjectName("Warning")
@@ -840,6 +848,10 @@ class MainWindow(QMainWindow):
         self.plates_card.setToolTip(tr("plates"))
         self.plates_card.goto.connect(self.switch_plate)
         self.plates_card.add.connect(self.add_plate)
+        from PySide6.QtWidgets import QMenu as _QMenu
+        self._move_menu = _QMenu(self)
+        self._move_menu.aboutToShow.connect(lambda: self.fill_move_menu(self._move_menu))
+        self.plates_card.move_btn.setMenu(self._move_menu)
         pcl.addWidget(self.plates_card)
         plates.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)  # only its picture shrinks on a short screen
         self._plates_box = plates                   # pinned under the scrolling cards, over Supports
@@ -2275,8 +2287,20 @@ class MainWindow(QMainWindow):
     def _on_closed(self, o, original, res):
         from ..mesh import Mesh
         v, f, ok = res
-        if o not in self.objects or o.mesh is not original:
-            return                            # removed or changed meanwhile: leave it alone
+        if o.mesh is not original:
+            return                            # changed meanwhile: leave it alone
+        if o not in self.objects:
+            # moved to another plate meanwhile: closed there all the same (quietly - no undo step, not drawn)
+            if any(o in (st.get("objects") or []) for st in self._book()) and (ok or len(f) != len(original.faces)):
+                o.mesh = Mesh(v, f, original.name)
+                for memo in ("_horseshoe", "_kind"):
+                    hit = original.__dict__.get(memo)
+                    if hit is not None and hit[0] is original.vertices:
+                        o.mesh.__dict__[memo] = (o.mesh.vertices, hit[1])
+                o.__dict__.pop("_bounds_cache", None)
+                o.regions = []
+                o.filament_parts = []
+            return
         if not ok and len(f) == len(original.faces):
             self.status.setText(tr("holes_not_closed").format(o.name or "model"))
             return
@@ -2307,7 +2331,10 @@ class MainWindow(QMainWindow):
         self._later(0, go)
 
     def _closing_holes(self) -> bool:
-        return any(t.isRunning() for t in getattr(self, "_close_tasks", []))
+        """Holes still being closed in a model of the plate shown (models of the other plates are closed in
+        the background too, but a slice of this plate does not wait for them)."""
+        here = {o.uid for o in self.objects}
+        return any(t.isRunning() and getattr(t, "_uid", None) in here for t in getattr(self, "_close_tasks", []))
 
     def _check_learned_repair(self, o):
         """A model that loaded with problems like ones the user repaired before: repair it the same way
@@ -2800,6 +2827,96 @@ class MainWindow(QMainWindow):
             self._plates_changed(now=True)
         return len(book) - 1
 
+    def _plate_fit(self):
+        """(plate, layout options) by the iron rule: the user's gap (crowns / bridges 4 mm), the raft 0.5 mm
+        from the plate's edge - as for jobs from ZOE."""
+        from .. import layout, zoe
+        from ..scene import plate_area
+        cfg = self.settings.config()
+        opts = self._layout_defaults()
+        options = layout.LayoutOptions(**{k: opts[k] for k in ("strategy", "spacing", "rotation", "anchor", "sort")},
+                                       margin=zoe.EDGE_GAP)
+        border, _lift = zoe.raft_allowance(cfg)
+        return plate_area(cfg), zoe.with_allowance(options, border)
+
+    def fill_move_menu(self, menu, objs=None):
+        """"Move to plate": every plate (this one greyed), and a new plate."""
+        menu.clear()
+        here = self.plate_index()
+        for k in range(self.plate_count()):
+            a = menu.addAction(tr("plates_n_short").format(k + 1) + (f"  ({tr('plates_here')})" if k == here else ""),
+                               lambda k=k: self.move_to_plate(objs or self.selected_objects(), k))
+            a.setEnabled(k != here)
+        menu.addSeparator()
+        menu.addAction(theme.icon("plus"), tr("plates_new"),
+                       lambda: self.move_to_plate(objs or self.selected_objects(), self.plate_count()))
+        return menu
+
+    def outside_to_next_plate(self):
+        cfg = self.settings.config()
+        off = [o for o in out_of_bounds(self.objects, cfg["bed_x"], cfg["bed_y"], cfg.get("max_z", 1e9),
+                                        rect=plate_rect(cfg), region=plate_region(cfg)) if o.role != "cutter"]
+        return self.move_to_plate(off, self.plate_index() + 1)
+
+    def move_to_plate(self, objs, k: int) -> dict:
+        """Parts of the plate shown go to plate ``k`` (the plate count = a new plate), laid out there by the
+        iron rule around what is on it (that stays where it is); what does not fit goes on to the plates after
+        it. {plate index: [parts]}. The move between plates is not undone with Ctrl+Z (both plates' history
+        starts again)."""
+        from .. import layout
+        here = self.plate_index()
+        objs = [o for o in objs if o in self.objects and o.role != "cutter"]
+        if not objs or k == here or k < 0:
+            return {}
+        if self.task is not None and self.task.isRunning() and self.task is not self.__dict__.get("_pre_task"):
+            self.status.setText(tr("plates_busy"))
+            return {}
+        if self.preview_btn.isChecked():
+            self.set_mode("prepare")
+        plate, options = self._plate_fit()
+        for o in objs:
+            self.viewer.remove_object(o.uid)
+        self.objects = [o for o in self.objects if o not in objs]
+        self._undo, self._redo = [], []
+        self._invalidate()
+        self._stash_plate()
+
+        def place():
+            out, left, kk = {}, list(objs), k
+            while left:
+                if kk == here:
+                    kk += 1
+                    continue
+                base = [o for o in (self.plate_objects(kk) if kk < self.plate_count() else []) if o.role != "cutter"]
+                held = [(o, o.locked) for o in base]
+                for o, _ in held:
+                    o.locked = True                  # what is on that plate stays where it is
+                try:
+                    failed = layout.auto_layout(base + left, plate, options)
+                finally:
+                    for o, was in held:
+                        o.locked = was
+                placed = [o for o in left if o not in failed]
+                if not placed and not base:          # too big even alone: on a plate of its own all the same
+                    placed, failed = left[:1], left[1:]
+                if placed:
+                    out[kk] = placed
+                left, kk = [o for o in left if o not in placed], kk + 1
+            return out
+
+        out = self._in_background(place) or {}
+        book = self._book()
+        for kk in sorted(out):
+            while kk >= len(book):
+                book.append({})
+            st = book[kk]
+            st["objects"] = list(st.get("objects") or []) + out[kk]
+            st["result"], st["undo"], st["redo"], st["last"] = None, [], [], None
+        self._refresh_objects(select=None)
+        self._plates_changed(now=True)
+        self.status.setText(" · ".join(tr("plates_moved").format(len(v), kk + 1) for kk, v in sorted(out.items())))
+        return out
+
     def _plates_later(self):
         t = self.__dict__.get("_plates_timer")
         if t is None:
@@ -2807,9 +2924,16 @@ class MainWindow(QMainWindow):
             t = self.__dict__["_plates_timer"] = debounce(self, 350, self._plates_changed)
         t.start()
 
+    def _move_btn_update(self):
+        if hasattr(self, "plates_card"):
+            n = len([o for o in self.selected_objects() if o.role != "cutter"])
+            self.plates_card.move_btn.setText(tr("plates_move_n").format(n))
+            self.plates_card.move_btn.setVisible(n > 0)
+
     def _plates_changed(self, now: bool = False):
         if not hasattr(self, "plates_card"):
             return
+        self._move_btn_update()
         n, i = self.plate_count(), self.plate_index()
         self.plate_badge.set_plate(i + 1, n)
         png = None
@@ -4528,6 +4652,8 @@ class MainWindow(QMainWindow):
             self.status.setText(tr("out_of_bounds").format(", ".join(sorted(outside.values()))))
         elif self.status.text().startswith(tr("out_of_bounds").split("{")[0]):
             self.status.setText(tr("ready"))            # everything is back on the plate
+        if hasattr(self, "outside_btn"):
+            self.outside_btn.setVisible(bool(outside))
 
     def _outside_state(self, o: SceneObject, cfg) -> str:
         """'outside' when the whole model is off the plate (drawn in the theme's outside colour), 'partial'
@@ -4547,6 +4673,7 @@ class MainWindow(QMainWindow):
 
     def _sync_transform(self):
         obj = self.selected()
+        self._move_btn_update()                     # the plates card's "Move N chosen" follows the choice
         self._syncing = True
         if obj:
             size = obj.world_size()
@@ -4903,6 +5030,7 @@ class MainWindow(QMainWindow):
             menu.addAction(theme.icon("copy"), tr("multiply"), self.multiply_selected)
             menu.addAction(theme.icon("center"), tr("center"), self.center_selected)
             menu.addAction(theme.icon("arrange"), tr("layout_selected"), lambda: self.auto_layout(scope="selected"))
+            self.fill_move_menu(menu.addMenu(theme.icon("layers"), tr("plates_move_to")))
             menu.addAction(theme.icon("code"), tr("rename"), self.rename_selected)
             menu.addAction(theme.icon("x"), tr("hide_models"), self.hide_selected)
             if len(group) > 1:

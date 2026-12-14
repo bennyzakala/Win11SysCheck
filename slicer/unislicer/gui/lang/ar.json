@@ -1871,5 +1871,12 @@
  "files that did not load: {}": "ملفات لم تُحمَّل: {}",
  "From ZOE: loading {} cases onto the plates…": "من ZOE: جارٍ تحميل {} حالات على الصفائح…",
  "To the main window": "إلى النافذة الرئيسية",
- "Every plate of the day goes to the main window's plates (the arrows on the left), each on a plate of its own": "كل صفائح اليوم تنتقل إلى صفائح النافذة الرئيسية (الأسهم على اليسار)، كل واحدة على صفيحة خاصة بها"
+ "Every plate of the day goes to the main window's plates (the arrows on the left), each on a plate of its own": "كل صفائح اليوم تنتقل إلى صفائح النافذة الرئيسية (الأسهم على اليسار)، كل واحدة على صفيحة خاصة بها",
+ "Move to plate": "نقل إلى صفيحة",
+ "Plate {}": "صفيحة {}",
+ "here": "هنا",
+ "A new plate": "صفيحة جديدة",
+ "{} models moved to plate {}": "نُقل {} نماذج إلى الصفيحة {}",
+ "Move what is outside to the next plate": "انقل ما هو خارج الصفيحة إلى الصفيحة التالية",
+ "Move {} chosen to a plate…": "انقل {} محددة إلى صفيحة…"
 }
