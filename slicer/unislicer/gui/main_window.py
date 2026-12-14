@@ -9290,7 +9290,7 @@ class MainWindow(QMainWindow):
         for day_text in sorted(req["days"], key=lambda d: (d[4:], d[2:4], d[:2])):
             dlg = ZoeDialog(self)
             dlg.select_day(_dtm.datetime.strptime(day_text, "%d%m%Y").date())
-            take, skip = dlg.take_request(req["days"][day_text], req.get("files"))
+            take, skip = dlg.take_request(req["days"][day_text], req.get("files"), (req.get("paths") or {}).get(day_text))
             missing += dlg.missing_files
             loaded += take
             skipped += skip

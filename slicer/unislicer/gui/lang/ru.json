@@ -1834,5 +1834,8 @@
  "already sent or printed": "уже отправлено или напечатано",
  "not a resin department": "не отдел смолы",
  "the files chosen in ZOE were not found in the case": "выбранные в ZOE файлы не найдены",
- "Open the printer in a web browser (Access printer via web)": "Открыть принтер в веб-браузере (Access printer via web)"
+ "Open the printer in a web browser (Access printer via web)": "Открыть принтер в веб-браузере (Access printer via web)",
+ "the file is not inside the Design Finish folder": "файл не в папке Design Finish",
+ "not a file to print (STL / OBJ / 3MF / PLY)": "это не файл для печати (STL / OBJ / 3MF / PLY)",
+ "Files with no order number": "Файлы без номера заказа"
 }

@@ -132,6 +132,28 @@ def job_rows(manifest: dict) -> list[dict]:
                      "parts": to_print, "skipped": skipped, "warnings": list(dict.fromkeys(warnings)),
                      "printer_hint": str(job.get("printer_hint") or ""),
                      "all_parts": [p for p in parts if _printable(p)]})
+    return _unique_cases(rows)
+
+
+CASE_DEPT_SEP = "/"
+
+
+def _unique_cases(rows: list[dict]) -> list[dict]:
+    """A case is known by its order number; one in two departments (models and a splint, answer 16) is two
+    cases on the board, each known as "<SOD>/<department>" (in the status, the plan and done.json too).
+    ``order`` keeps the order number itself."""
+    count = {}
+    for r in rows:
+        count[r["sod"]] = count.get(r["sod"], 0) + 1
+    seen = set()
+    for r in rows:
+        r["order"] = r["sod"]
+        if r["sod"] and count[r["sod"]] > 1:
+            key, n = f"{r['sod']}{CASE_DEPT_SEP}{r['department']}", 2
+            while key in seen:
+                key, n = f"{r['sod']}{CASE_DEPT_SEP}{r['department']}#{n}", n + 1
+            r["sod"] = key
+        seen.add(r["sod"])
     return rows
 
 
@@ -717,7 +739,8 @@ def plan_from_json(data, groups: dict) -> tuple[list, set]:
 
 REQUEST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 SKIP_REASONS = ("not_in_manifest", "not_ready", "file_check_failed", "already_on_board", "already_sent", "not_resin",
-                "files_not_found")
+                "files_not_found", "path_outside", "not_printable")
+FILE_DEPARTMENT = "FILE"         # a file with no order number, asked for by its path (answer 16)
 
 
 def requests_dir(status_root: str) -> str:
@@ -745,7 +768,9 @@ def request_id(link: str) -> str:
 
 def read_request(folder: str, rid: str) -> dict:
     """The request's cases grouped by day: {"id", "mode", "user", "days": {DDMMYYYY: [sod, ...]}, "bad": [sod],
-    "files": {sod: [file name, ...]}} - ``files`` only for a case whose files were chosen in ZOE (answer 11).
+    "files": {sod: [file name, ...]}, "paths": {DDMMYYYY: [path, ...]}} - ``files`` only for a case whose files
+    were chosen in ZOE (answer 11). A job with a "department" asks for that department's job of the case only
+    ("<SOD>/<department>"); a job with a "path" and no "sod" is a file with no order number (answer 16).
     Raises ZoeError("request_missing" / "request_bad")."""
     path = os.path.join(folder, rid + ".json")
     if not os.path.isfile(path):
@@ -753,14 +778,23 @@ def read_request(folder: str, rid: str) -> dict:
     data = _read_json(path)
     if not isinstance(data.get("jobs"), list):
         raise ZoeError("request_bad")
-    days, bad, files = {}, [], {}
+    days, bad, files, paths = {}, [], {}, {}
     for j in data["jobs"]:
         sod, day = str((j or {}).get("sod") or "").strip(), str((j or {}).get("day") or "").strip()
+        dept = department_key(str((j or {}).get("department") or ""))
+        path = str((j or {}).get("path") or "").strip()
+        if sod and dept and CASE_DEPT_SEP not in sod:
+            sod = f"{sod}{CASE_DEPT_SEP}{dept}"              # only that department's job of the case
         try:
             _dt.datetime.strptime(day, "%d%m%Y")
         except ValueError:
-            if sod:
-                bad.append(sod)
+            if sod or path:
+                bad.append(sod or path)
+            continue
+        if not sod and path:                                  # a file with no order number: by its path
+            if path not in paths.setdefault(day, []):
+                paths[day].append(path)
+            days.setdefault(day, [])
             continue
         if sod and sod not in days.setdefault(day, []):
             days[day].append(sod)
@@ -769,11 +803,72 @@ def read_request(folder: str, rid: str) -> dict:
             names = files.setdefault(sod, [])
             names += [str(f).strip() for f in chosen if str(f or "").strip() and str(f).strip() not in names]
     return {"id": rid, "mode": str(data.get("mode") or "plan_day"), "user": str(data.get("user") or ""),
-            "days": days, "bad": bad, "files": files}
+            "days": days, "bad": bad, "files": files, "paths": paths}
 
 
 def _file_key(name: str) -> str:
     return os.path.basename(str(name).replace("\\", "/")).strip().lower()
+
+
+def match_request(rows: list[dict], wanted: list[str], files: dict) -> tuple[list[str], dict]:
+    """ZOE's cases as the board knows them: an order number in two departments is both (or the one its
+    department names); "<SOD>/<department>" of a case in one department only is that case when the
+    department is right. Gives (keys, files by key); a key not found stays as asked (not_in_manifest)."""
+    by_key = {r["sod"]: r for r in rows}
+    by_order = {}
+    for r in rows:
+        by_order.setdefault(r.get("order", r["sod"]), []).append(r)
+    keys, out_files = [], {}
+
+    def add(key, names):
+        if key not in keys:
+            keys.append(key)
+        if names is not None:
+            got = out_files.setdefault(key, [])
+            got += [n for n in names if n not in got]
+
+    for w in wanted:
+        names = files.get(w)
+        if w in by_key:
+            add(w, names)
+        elif CASE_DEPT_SEP not in w and w in by_order:
+            for r in by_order[w]:
+                add(r["sod"], names)
+        elif CASE_DEPT_SEP in w:
+            order, dept = w.split(CASE_DEPT_SEP, 1)
+            match = [r for r in by_order.get(order, []) if r["department"] == dept]
+            if match:
+                for r in match:
+                    add(r["sod"], names)
+            else:
+                add(w, names)
+        else:
+            add(w, names)
+    return keys, out_files
+
+
+def _inside(path: str, root: str) -> bool:
+    try:
+        p, r = os.path.normcase(os.path.abspath(path)), os.path.normcase(os.path.abspath(root))
+        return bool(root) and os.path.commonpath([p, r]) == r
+    except ValueError:                                         # another drive
+        return False
+
+
+def file_row(path: str, root: str) -> tuple[dict | None, str]:
+    """A file with no order number, asked for by its path (answer 16): a case of its own, known by its file
+    name. Only a printable file inside the Design Finish folder; else (None, reason)."""
+    name = os.path.basename(str(path).replace("/", "\\").rstrip("\\"))
+    if os.path.splitext(name)[1].lower() not in PRINTABLE_EXT:
+        return None, "not_printable"
+    if ".." in str(path).replace("/", "\\").split("\\") or not _inside(path, root):
+        return None, "path_outside"
+    part = {"path": path, "kind": "", "name": name}
+    if check_part(part):
+        return None, "file_check_failed"
+    return {"sod": name, "order": "", "department": FILE_DEPARTMENT, "resin": True, "teeth": [],
+            "size_class": "unknown", "status": "", "parts": [part], "skipped": [], "warnings": [],
+            "printer_hint": "", "all_parts": [part], "path": path}, ""
 
 
 def choose_files(rows: list[dict], files: dict) -> list[dict]:

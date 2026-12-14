@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import datetime as _dt
 import json
+import os
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QBrush, QColor
@@ -198,15 +199,33 @@ class ZoeDialog(QDialog):
         else:
             self.day.setCurrentIndex(i)          # reloads
 
-    def take_request(self, cases: list[str], files: dict | None = None) -> tuple[list[str], list[dict]]:
+    def take_request(self, cases: list[str], files: dict | None = None,
+                     paths: list[str] | None = None) -> tuple[list[str], list[dict]]:
         """ZOE's "open in UniSlicer": tick exactly these cases (their departments shown) and say why any is not
         taken. The board then plans them with what is already on today's board. ``files``: {sod: [names]} -
-        only those files of a case (chosen in ZOE); what was not found is in ``self.missing_files``."""
-        self.missing_files = zoe.choose_files(self.rows, files or {})
+        only those files of a case (chosen in ZOE); what was not found is in ``self.missing_files``.
+        ``paths``: files with no order number, each a case of its own (inside the Design Finish folder only)."""
+        cases, files = zoe.match_request(self.rows, list(cases), files or {})
+        refused = []
+        for path in paths or []:
+            row, why = zoe.file_row(path, roots(self.store)[0])
+            if row is None:
+                refused.append({"sod": os.path.basename(path), "path": path, "reason": why})
+                continue
+            if row["sod"] not in self.pristine:
+                self.rows.append(row)
+                self.pristine[row["sod"]] = copy.deepcopy(row)
+                self.order[row["sod"]] = len(self.order)
+            if row["sod"] not in cases:
+                cases.append(row["sod"])
+        if any(r["department"] == zoe.FILE_DEPARTMENT for r in self.rows) and zoe.FILE_DEPARTMENT not in self.dept_checks:
+            self._departments(list(self.dept_checks) + [zoe.FILE_DEPARTMENT])
+        self.missing_files = zoe.choose_files(self.rows, files)
         saved = self.saved_plan()
         on_board = {c for pl in saved.get("plates") or [] for c, _ in pl} \
             if saved.get("printer") == (self.printer.currentData() or "") else set()
         take, skipped = zoe.request_choice(self.rows, cases, self.status, on_board)
+        skipped += refused
         for r in self.rows:
             r["checked"] = r["sod"] in take
             if r["sod"] in take and r["department"] in self.dept_checks:
@@ -271,7 +290,7 @@ class ZoeDialog(QDialog):
                 w.deleteLater()
         self.dept_checks = {}
         for name in names:
-            c = QCheckBox(name)
+            c = QCheckBox(tr("zoe_file_dept") if name == zoe.FILE_DEPARTMENT else name)
             c.setChecked(name in DEFAULT_DEPARTMENTS)
             c.toggled.connect(self._fill)
             self.dept_box.addWidget(c)

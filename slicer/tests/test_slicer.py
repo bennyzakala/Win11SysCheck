@@ -16105,6 +16105,12 @@ def _zoe_request_check() -> None:
     day = dt.date.today()
     root, status = os.path.join(home, "Design Finish"), os.path.join(home, "_unislicer", "status")
     _zoe_day(root, day)
+    loose = os.path.join(root, "model after print", "20-07-2026", "3XL", "ready", "upload_1.stl")
+    outside = os.path.join(home, "other.stl")
+    for f in (loose, outside):
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        with open(f, "w") as fh:
+            fh.write("solid x\nendsolid x\n")
     w.store.setValue("zoe_root", root)
     w.store.setValue("zoe_status", status)
     req = zoe.requests_dir(status)
@@ -16112,15 +16118,19 @@ def _zoe_request_check() -> None:
     with open(os.path.join(req, "r-7.json"), "w", encoding="utf-8") as fh:
         json.dump({"version": 1, "id": "r-7", "mode": "plan_day", "jobs": [
             {"sod": "SOD260050564", "day": zoe.day_name(day)}, {"sod": "SOD260053131", "day": zoe.day_name(day)},
-            {"sod": "SOD999", "day": zoe.day_name(day)}]}, fh)
+            {"sod": "SOD999", "day": zoe.day_name(day)},
+            {"path": loose, "day": zoe.day_name(day)}, {"path": outside, "day": zoe.day_name(day)}]}, fh)
     got = w.open_zoe_request("unislicer://open?req=r-7")
     app.processEvents()
-    assert got["loaded"] == ["SOD260050564", "SOD260053131"]
+    assert got["loaded"] == ["SOD260050564", "SOD260053131", "upload_1.stl"]
     dlg = got["dialogs"][0]
     assert dlg.current_day() == day and dlg.dept_checks["E"].isChecked()
-    assert [r["sod"] for r in dlg.chosen()] == ["SOD260050564", "SOD260053131"]
+    assert dlg.dept_checks[zoe.FILE_DEPARTMENT].isChecked()                # a file with no order number: by its path
+    assert [r["sod"] for r in dlg.chosen()] == ["SOD260050564", "SOD260053131", "upload_1.stl"]
     done = json.load(open(os.path.join(req, "r-7.done.json"), encoding="utf-8"))
-    assert done["loaded"] == got["loaded"] and done["skipped"] == [{"sod": "SOD999", "reason": "not_in_manifest"}]
+    assert done["loaded"] == got["loaded"] and done["skipped"] == [
+        {"sod": "SOD999", "reason": "not_in_manifest"},
+        {"sod": "other.stl", "path": outside, "reason": "path_outside"}]
     assert w.open_zoe_request("unislicer://open?req=../x") is None            # a bad link opens nothing
     import inspect                                                           # links pass the hand-off as they are
     assert 'startswith("unislicer:")' in inspect.getsource(app_mod._hand_to_running)
@@ -16217,3 +16227,56 @@ def test_asiga_sent_message_has_the_printer_web_page():
     assert network.web_page(network.NetPrinter("CS+", "sdcp", "192.168.10.40")) == ""
     assert network.web_page(network.NetPrinter("x", "asiga", "")) == ""
     assert "Access printer via web" in i18n.STRINGS["net_asiga_web"][0]
+
+
+def test_zoe_case_in_two_departments_and_a_file_with_no_order_number(tmp_path):
+    """ZOE answer 16: one order number in two departments is two cases ("<SOD>/<department>"); a request
+    with no department takes both, one with a department only that one. A file with no order number is asked
+    for by its path: only a printable file inside the Design Finish folder."""
+    import json
+    from unislicer import zoe
+    root = str(tmp_path / "Design Finish")
+    os.makedirs(root)
+
+    def stl(name):
+        path = os.path.join(root, name)
+        with open(path, "w") as fh:
+            fh.write("solid x\nendsolid x\n")
+        return path
+    manifest = {"departments": [{"name": "MODEL", "printable_on_resin": True},
+                                {"name": "SAD 14.12", "printable_on_resin": True}],
+                "jobs": [{"sod": "SOD1", "department": "MODEL", "parts": [{"path": stl("SOD1_model.stl"), "kind": "model"}]},
+                         {"sod": "SOD1", "department": "SAD 14.12", "parts": [{"path": stl("SOD1_splint.stl")}]},
+                         {"sod": "SOD2", "department": "MODEL", "parts": [{"path": stl("SOD2_model.stl"), "kind": "model"}]}]}
+    rows = zoe.job_rows(manifest)
+    assert [r["sod"] for r in rows] == ["SOD1/MODEL", "SOD1/SAD", "SOD2"]
+    assert [r["order"] for r in rows] == ["SOD1", "SOD1", "SOD2"]
+    req = str(tmp_path / "requests")
+    os.makedirs(req)
+    with open(os.path.join(req, "r.json"), "w", encoding="utf-8") as fh:
+        json.dump({"jobs": [{"sod": "SOD1", "day": "14122026", "files": ["SOD1_splint.stl"]},
+                            {"sod": "SOD2", "department": "MODEL", "day": "14122026"},
+                            {"sod": "SOD2", "department": "SAD", "day": "14122026"},
+                            {"path": os.path.join(root, "upload.stl"), "day": "14122026"}]}, fh)
+    r = zoe.read_request(req, "r")
+    assert r["days"]["14122026"] == ["SOD1", "SOD2/MODEL", "SOD2/SAD"]
+    assert r["paths"] == {"14122026": [os.path.join(root, "upload.stl")]}
+    keys, files = zoe.match_request(rows, r["days"]["14122026"], r["files"])
+    assert keys == ["SOD1/MODEL", "SOD1/SAD", "SOD2", "SOD2/SAD"]
+    zoe.choose_files(rows, files)
+    take, skipped = zoe.request_choice(rows, keys, {})
+    assert take == ["SOD1/SAD", "SOD2"]                              # the model file was not chosen
+    assert {s["sod"]: s["reason"] for s in skipped} == {"SOD1/MODEL": "files_not_found", "SOD2/SAD": "not_in_manifest"}
+    keys, _f = zoe.match_request(rows, ["SOD1/SAD"], {})
+    assert keys == ["SOD1/SAD"]
+    stl("upload.stl")
+    row, why = zoe.file_row(os.path.join(root, "upload.stl"), root)
+    assert why == "" and row["sod"] == "upload.stl" and row["department"] == zoe.FILE_DEPARTMENT and row["resin"]
+    other = str(tmp_path / "other.stl")
+    with open(other, "w") as fh:
+        fh.write("solid x\nendsolid x\n")
+    assert zoe.file_row(other, root) == (None, "path_outside")
+    assert zoe.file_row(os.path.join(root, "..", "other.stl"), root) == (None, "path_outside")
+    assert zoe.file_row(os.path.join(root, "notes.txt"), root) == (None, "not_printable")
+    assert zoe.file_row(os.path.join(root, "gone.stl"), root) == (None, "file_check_failed")
+    assert {"path_outside", "not_printable"} <= set(zoe.SKIP_REASONS)
