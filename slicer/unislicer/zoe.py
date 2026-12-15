@@ -248,7 +248,8 @@ def plan_for_zoe(plates: list, day: _dt.date, printer: str = "", printer_name: s
         cases = []
         for case, part, items in p.get("entries") or []:
             cases.append({"sod": case, "whole": part == "all", "files": part_paths(items), "count": len(items)})
-        out.append({"plate": f"{i + 1}/{len(plates)}", "state": state, "loaded_at": p.get("loaded", "") or "",
+        out.append({"plate": p.get("label") or f"{i + 1}/{len(plates)}", "state": state,
+                    "loaded_at": p.get("loaded", "") or "",
                     "cases": cases})
     return {"version": VERSION, "computer": history.computer(), "user": history.user(), "day": day_name(day),
             "written_at": now.isoformat(timespec="seconds"), "printer": printer, "printer_name": printer_name,

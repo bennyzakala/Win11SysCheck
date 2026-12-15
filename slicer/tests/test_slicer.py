@@ -16702,3 +16702,91 @@ def test_chosen_models_and_those_outside_move_to_another_plate():
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300,
                          cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     assert "OK" in out.stdout, out.stdout + out.stderr[-3000:]
+
+
+def test_every_plate_is_saved_in_the_project_and_the_autosave(tmp_path):
+    """Benny 14.12: a project (and the autosave) holds every plate of the window, not only the one shown;
+    opening it brings the plates back, the one that was shown shown again. An older project: one plate."""
+    from unislicer import project, primitives
+    a, b, c = (SceneObject.from_mesh(primitives.box(10, 10, 5)) for _ in range(3))
+    for o, n in zip((a, b, c), "abc"):
+        o.name = n
+    p = str(tmp_path / "plates.unislicer")
+    project.save(p, [a, b, c], {}, [0, 2, 2], shown=2)
+    objs, _state, book, shown = project.load_book(p)
+    assert [[o.name for o in lst] for lst in book] == [["a"], [], ["b", "c"]] and shown == 2
+    assert [o.name for o in project.load(p)[0]] == ["a", "b", "c"]
+    old = str(tmp_path / "old.unislicer")
+    project.save(old, [a, b], {})
+    assert [[o.name for o in lst] for lst in project.load_book(old)[2]] == [["a", "b"]]
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os, sys
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer import primitives, project
+        from unislicer.gui import main_window as mw
+        w = mw.MainWindow(); w.show(); app.processEvents()
+        a = w.add_mesh(primitives.box(20, 20, 5)); b = w.add_mesh(primitives.box(20, 20, 5))
+        w.move_to_plate([b], w.plate_count()); w.add_plate(show=False)
+        w.switch_plate(1); app.processEvents()
+        objs, plates, shown = w._plates_for_save()
+        assert plates == [0, 1] and shown == 1, (plates, shown)
+        path = sys.argv[1]
+        project.save(path, objs, w.settings.state(), plates, shown, w.plate_count())
+        w2 = mw.MainWindow(); w2.show(); app.processEvents()
+        w2.open_project(path); app.processEvents()
+        assert w2.plate_count() == 3 and w2.plate_index() == 1, (w2.plate_count(), w2.plate_index())
+        assert len(w2.objects) == 1 and len(w2.plate_objects(0)) == 1 and not w2.plate_objects(2)
+        w2.switch_plate(0); app.processEvents()
+        assert len(w2.objects) == 1
+        # the autosave holds both plates
+        w._autosave()
+        w._autosave_task.wait(60000); app.processEvents()
+        _o, _s, book, shown = project.load_book(w._autosave_path())
+        assert [len(x) for x in book] == [1, 1, 0] and shown == 1, ([len(x) for x in book], shown)
+        w.close(); w2.close(); app.processEvents()
+        print("OK")
+    ''')
+    out = subprocess.run([sys.executable, "-c", code, str(tmp_path / "win.unislicer")], capture_output=True,
+                         text=True, timeout=300, cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    assert "OK" in out.stdout, out.stdout + out.stderr[-3000:]
+
+
+def test_plates_from_zoe_in_the_main_window_are_written_as_the_days_plan(tmp_path):
+    """Benny 14.12: cases that came onto the main window's plates (a request from ZOE, the board's "To the main
+    window", a move between plates) are in the day's plan file for ZOE, plate by plate, as the board wrote it."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os, sys, json, datetime as dt
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer import primitives, zoe
+        from unislicer.gui import main_window as mw
+        status = sys.argv[1]
+        w = mw.MainWindow(); w.show(); app.processEvents()
+        w.store.setValue("zoe_status", status)
+        day = dt.date(2026, 12, 15)
+        a = w.add_mesh(primitives.box(20, 20, 5)); b = w.add_mesh(primitives.box(20, 20, 5))
+        c = w.add_mesh(primitives.box(20, 20, 5)); free = w.add_mesh(primitives.box(10, 10, 5))
+        w.__dict__["_zoe_case"] = {a.uid: ("SOD1", "11"), b.uid: ("SOD1", "21"), c.uid: ("SOD2", "")}
+        w.__dict__["_zoe_day"] = {a.uid: day, b.uid: day, c.uid: day}
+        w._model_path.update({a.uid: "X:/SOD1_a.stl", b.uid: "X:/SOD1_b.stl", c.uid: "X:/SOD2.stl"})
+        w.move_to_plate([b, c], w.plate_count())            # writes the plan: SOD1 split, SOD2 whole
+        plan = json.load(open(zoe.plan_file(status, day), encoding="utf-8"))
+        got = [(p["plate"], [(x["sod"], x["whole"], x["files"]) for x in p["cases"]]) for p in plan["plates"]]
+        assert got == [("1/2", [("SOD1", False, ["X:/SOD1_a.stl"])]),
+                       ("2/2", [("SOD1", False, ["X:/SOD1_b.stl"]), ("SOD2", True, ["X:/SOD2.stl"])])], got
+        assert all(p["state"] == "loaded" for p in plan["plates"]) and plan["day"] == "15122026"
+        zoe.write_status(status, day, [{"sod": "SOD1", "status": "sent"}, {"sod": "SOD2", "status": "sent"}])
+        assert w.write_zoe_plans() == [day]
+        plan = json.load(open(zoe.plan_file(status, day), encoding="utf-8"))
+        assert [p["state"] for p in plan["plates"]] == ["sent", "sent"]
+        w.close(); app.processEvents()
+        print("OK")
+    ''')
+    out = subprocess.run([sys.executable, "-c", code, str(tmp_path / "status")], capture_output=True,
+                         text=True, timeout=300, cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    assert "OK" in out.stdout, out.stdout + out.stderr[-3000:]

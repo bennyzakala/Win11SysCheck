@@ -2919,8 +2919,57 @@ class MainWindow(QMainWindow):
             st["result"], st["undo"], st["redo"], st["last"] = None, [], [], None
         self._refresh_objects(select=None)
         self._plates_changed(now=True)
+        known = self.__dict__.get("_zoe_case") or {}
+        if any(o.uid in known for v in out.values() for o in v):
+            self.write_zoe_plans()                       # ZOE sees the case on its new plate
         self.status.setText(" · ".join(tr("plates_moved").format(len(v), kk + 1) for kk, v in sorted(out.items())))
         return out
+
+    def write_zoe_plans(self) -> list:
+        """The main window's plates as the day's plan for ZOE (``plans\\<COMPUTER>.json``, as the day's board
+        writes it): for each Design Finish day of the cases on them, every plate holding one of that day's cases,
+        named by its plate here ("2/3"), with the case whole or which of its files. A plate whose cases were all
+        sent or exported is "sent". The days written."""
+        import datetime as _dtm
+        import types
+        from .. import profiles, zoe
+        from .zoe_dialog import roots
+        cases = self.__dict__.get("_zoe_case") or {}
+        days = self.__dict__.get("_zoe_day") or {}
+        n = self.plate_count()
+        by_day: dict = {}
+        for k in range(n):
+            for o in self.plate_objects(k):
+                if o.uid in cases and o.uid in days:
+                    by_day.setdefault(days[o.uid], {}).setdefault(k, {}).setdefault(cases[o.uid][0], []).append(o)
+        if not by_day:
+            return []
+        root = roots(self.store)[1]
+        printer = str(self.settings.printer_id or "")
+        name = (profiles.load("printers").get(printer, {}) or {}).get("name", "")
+        material = (profiles.load("materials").get(self.settings.material_id or "", {}) or {}).get("name", "")
+        first = self.__dict__.setdefault("_zoe_planned_at", {})       # when a case first came onto a plate here
+        now = _dtm.datetime.now().strftime("%H:%M")
+        written = []
+        for day, plates in sorted(by_day.items(), key=lambda kv: str(kv[0])):
+            status = zoe.read_status(root, day)
+            everywhere = {}                                   # case -> how many of its parts are on any plate
+            for k in plates:
+                for case, objs in plates[k].items():
+                    everywhere[case] = everywhere.get(case, 0) + len(objs)
+            out = []
+            for k in sorted(plates):
+                entries = []
+                for case, objs in plates[k].items():
+                    whole = everywhere[case] == len(objs)
+                    items = [(types.SimpleNamespace(zoe_path=self._model_path.get(o.uid, "")), "") for o in objs]
+                    entries.append((case, "all" if whole else "some", items))
+                done = all((status.get(c) or {}).get("status") in zoe.DONE_STATUSES for c in plates[k])
+                at = min(first.setdefault(c, now) for c in plates[k])
+                out.append({"label": f"{k + 1}/{n}", "entries": entries, "loaded": at, "locked": done})
+            if zoe.write_plan(root, day, out, printer, name, material):
+                written.append(day)
+        return written
 
     def _plates_later(self):
         t = self.__dict__.get("_plates_timer")
@@ -8854,7 +8903,8 @@ class MainWindow(QMainWindow):
         if not path.endswith(project.EXTENSION):
             path += project.EXTENSION
         try:
-            project.save(path, self.objects, self.settings.state())
+            objs, plates, shown = self._plates_for_save()
+            project.save(path, objs, self.settings.state(), plates, shown, self.plate_count())
         except OSError as exc:
             QMessageBox.critical(self, tr("save_project"), str(exc))
             return
@@ -8891,22 +8941,23 @@ class MainWindow(QMainWindow):
 
     def _autosave(self):
         """Save the plate every two minutes, so a crash or power cut loses little work."""
-        if not self.objects or (self.task is not None and self.task.isRunning()):
+        objs, plates, shown = self._plates_for_save()
+        if not objs or (self.task is not None and self.task.isRunning()):
             return
         running = getattr(self, "_autosave_task", None)
         if running is not None and running.isRunning():
             return
         # a snapshot is written on a background thread, so the window never pauses for it
-        snapshot = [o.duplicate() for o in self.objects]
-        for copy, o in zip(snapshot, self.objects):
+        snapshot = [o.duplicate() for o in objs]
+        for copy, o in zip(snapshot, objs):
             copy.name = o.name
-        state = self.settings.state()
+        state, count = self.settings.state(), self.plate_count()
         path = self._autosave_path()
 
         def work(progress, cancelled):
             os.makedirs(profiles.USER_DIR, exist_ok=True)
             tmp = path + ".tmp"
-            project.save(tmp, snapshot, state)
+            project.save(tmp, snapshot, state, plates, shown, count)
             return project.replace_retry(tmp, path)   # locked for good: skip this round, the next one saves
 
         task = Task(work, self)
@@ -8917,7 +8968,8 @@ class MainWindow(QMainWindow):
     def offer_recovery(self):
         """After a crash: offer the plate saved by autosave."""
         path = self._autosave_path()
-        if self.store.value("autosave_clean", "true") != "false" or not os.path.exists(path) or self.objects:
+        if self.store.value("autosave_clean", "true") != "false" or not os.path.exists(path) or self.objects \
+                or self._other_plate_objects():
             return
         ans = QMessageBox.question(self, tr("recover_title"), tr("recover_text"), QMessageBox.Yes | QMessageBox.No)
         if ans == QMessageBox.Yes:
@@ -8931,11 +8983,29 @@ class MainWindow(QMainWindow):
             if not path:
                 return
         try:
-            objects, state = project.load(path)
+            objects, state, book, shown = project.load_book(path)
         except Exception as exc:
             QMessageBox.critical(self, tr("project_error"), f"{os.path.basename(path)}\n\n{exc}")
             return
-        self._push_undo()
+        if len(book) > 1 or self.plate_count() > 1:
+            # a project of plates (or the window holds plates): it takes the place of all of them; that is not
+            # undone with Ctrl+Z, as a move between plates is not
+            if self.task is not None and self.task.isRunning() and self.task is not self.__dict__.get("_pre_task"):
+                self.status.setText(tr("plates_busy"))
+                return
+            if self.preview_btn.isChecked():
+                self.set_mode("prepare")
+            for o in self.objects + self._other_plate_objects():
+                self.viewer.remove_object(o.uid)
+            self.__dict__["_plates"] = [{"objects": list(lst)} for lst in book]
+            self._plate_i = shown
+            self.objects = []
+            self._undo, self._redo = [], []
+            self._invalidate()
+            self.__dict__.pop("_last_result", None)
+            objects = list(book[shown])
+        else:
+            self._push_undo()
         self.store.setValue("project_dir", os.path.dirname(path))
         if os.path.abspath(path) != os.path.abspath(self._autosave_path()):
             self._remember_file(path)
@@ -8948,7 +9018,17 @@ class MainWindow(QMainWindow):
         self._release_old_plate()
         self._apply_printer()
         self._refresh_objects(select=objects[0].uid if objects else None)
+        self._plates_changed(now=True)
         self.viewer.fit_objects()
+
+    def _plates_for_save(self) -> tuple[list, list, int]:
+        """(every part of every plate, the plate of each, the plate shown) for the project and the autosave."""
+        objs, plates = [], []
+        for k in range(self.plate_count()):
+            for o in self.plate_objects(k):
+                objs.append(o)
+                plates.append(k)
+        return objs, plates, self.plate_index()
 
     def send_to_formlabs(self):
         """Send the plate (or the selected models) to a Formlabs printer through PreFormServer."""
@@ -9661,6 +9741,8 @@ class MainWindow(QMainWindow):
                     placed.setdefault(k, []).extend(cs)
             dlg.deleteLater()
         zoe.write_done(folder, rid, loaded, skipped, missing_files=missing)
+        if placed:
+            self.write_zoe_plans()
         text = tr("plates_zoe_loaded").format(len(loaded), ", ".join(str(k + 1) for k in sorted(placed)) or "-")
         bad = self.__dict__.get("_zoe_bad_files") or []
         if bad:

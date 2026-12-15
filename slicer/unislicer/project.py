@@ -18,12 +18,14 @@ EXTENSION = ".unislicer"
 FORMAT_VERSION = 1
 
 
-def save(path: str, objects: list[SceneObject], settings_state: dict) -> None:
+def save(path: str, objects: list[SceneObject], settings_state: dict, plates: list[int] | None = None,
+         shown: int = 0, count: int = 0) -> None:
     """Write the project whole or not at all: it goes beside ``path`` first and is put in place when complete
-    (a crash during an autosave left a broken project in place of the last good one)."""
+    (a crash during an autosave left a broken project in place of the last good one). ``plates``: the plate
+    of each object (the window's plates, Benny 14.12), ``shown`` the plate on screen."""
     part = f"{path}.{os.getpid()}-{threading.get_ident()}.part"     # unique: two windows may save at once
     try:
-        _save(part, objects, settings_state)
+        _save(part, objects, settings_state, plates, shown, count)
         os.replace(part, path)
         drop_stale_parts(path)
     except BaseException:
@@ -34,11 +36,12 @@ def save(path: str, objects: list[SceneObject], settings_state: dict) -> None:
         raise
 
 
-def _save(path: str, objects: list[SceneObject], settings_state: dict) -> None:
+def _save(path: str, objects: list[SceneObject], settings_state: dict, plates: list[int] | None = None,
+          shown: int = 0, count: int = 0) -> None:
     meshes: dict[int, int] = {}          # id(mesh) -> index, so duplicates share one copy
     entries = []
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for o in objects:
+        for i, o in enumerate(objects):
             key = id(o.mesh)
             if key not in meshes:
                 meshes[key] = len(meshes)
@@ -60,8 +63,13 @@ def _save(path: str, objects: list[SceneObject], settings_state: dict) -> None:
                 "fill_cavity": bool(o.fill_cavity), "locked": bool(o.locked), "settings": dict(o.settings),
                 "keepout": o.keepout.tolist(), "labels": [dict(lab) for lab in o.labels],
             })
+            if plates is not None:
+                entries[-1]["plate"] = int(plates[i])
         doc = {"format": FORMAT_VERSION, "generator": f"UniSlicer {__version__}",
                "settings": settings_state, "objects": entries}
+        if plates is not None:            # an older UniSlicer reads it too: every model on its one plate
+            doc["plates"] = max([int(k) + 1 for k in plates] + [int(shown) + 1, int(count), 1])   # empty ones too
+            doc["plate_shown"] = int(shown)
         zf.writestr("project.json", json.dumps(doc, indent=1, ensure_ascii=False))
 
 
@@ -78,6 +86,14 @@ def _open_retry(path: str, tries: int = 6, delay: float = 0.25) -> zipfile.ZipFi
 
 
 def load(path: str) -> tuple[list[SceneObject], dict]:
+    """Every model of the project (of all its plates) and its settings."""
+    objects, state, _plates, _shown = load_book(path)
+    return objects, state
+
+
+def load_book(path: str) -> tuple[list[SceneObject], dict, list[list[SceneObject]], int]:
+    """(every model, settings, the models plate by plate, the plate shown when it was saved). A project of
+    one plate (or saved before plates): one list."""
     with _open_retry(path) as zf:
         doc = json.loads(zf.read("project.json"))
         if doc.get("format", 0) > FORMAT_VERSION:
@@ -105,7 +121,13 @@ def load(path: str) -> tuple[list[SceneObject], dict]:
                 bool(e.get("fill_cavity", False)), bool(e.get("locked", False)), dict(e.get("settings", {}) or {}),
                 np.array(e.get("keepout", []), dtype=float).reshape(-1, 4),
                 [dict(lab) for lab in e.get("labels", []) or []]))
-    return objects, doc.get("settings", {})
+    count = max(1, int(doc.get("plates", 1) or 1))
+    book = [[] for _ in range(count)]
+    for o, e in zip(objects, doc["objects"]):
+        k = int(e.get("plate", 0) or 0)
+        book[k if 0 <= k < count else 0].append(o)
+    shown = int(doc.get("plate_shown", 0) or 0)
+    return objects, doc.get("settings", {}), book, shown if 0 <= shown < count else 0
 
 
 def drop_stale_parts(path: str, age: float = 3600.0) -> None:
