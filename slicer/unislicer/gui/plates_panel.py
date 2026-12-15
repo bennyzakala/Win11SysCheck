@@ -76,6 +76,7 @@ class PlatesCard(QWidget):
     """Plates: the picture of the plate, ← plate n / N →, + (a new empty plate)."""
     goto = Signal(int)                 # index of the plate to show
     add = Signal()
+    remove = Signal()                  # delete the plate shown (Benny 15.12)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -96,6 +97,8 @@ class PlatesCard(QWidget):
         self.count.setAlignment(Qt.AlignCenter)
         self.count.setStyleSheet("font-weight: 700;")
         self.plus = self._round("plus", tr("plates_add"), flat=True)
+        self.trash = self._round("trash", tr("plates_delete"), flat=True)
+        row.addWidget(self.trash)
         row.addWidget(self.prev)
         row.addWidget(self.count, 1)
         row.addWidget(self.next)
@@ -113,6 +116,7 @@ class PlatesCard(QWidget):
         self.prev.clicked.connect(lambda: self.goto.emit(self.index - 1))
         self.next.clicked.connect(lambda: self.goto.emit(self.index + 1))
         self.plus.clicked.connect(self.add.emit)
+        self.trash.clicked.connect(self.remove.emit)
 
     def _round(self, icon, tip, flat=False) -> QToolButton:
         b = QToolButton()
@@ -139,6 +143,7 @@ class PlatesCard(QWidget):
         self.next.setIcon(theme.icon("chevron_left" if rtl else "chevron", "#ffffff", 18))
         self.prev.setEnabled(index > 0)
         self.next.setEnabled(index < total - 1)
+        self.trash.setVisible(total > 1)                   # one plate: nothing to delete (New project clears it)
         if png is not None:
             self.pic.set_png(png)
 

@@ -16868,3 +16868,37 @@ def test_a_plate_shows_its_own_slice_not_the_slice_of_the_plate_left():
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300,
                          cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     assert "OK" in out.stdout, out.stdout + out.stderr[-3000:]
+
+
+def test_a_plate_no_longer_needed_is_deleted_from_the_plates_card():
+    """Benny 15.12: no way to delete a plate. The Plates card's bin deletes the plate shown (asked first when
+    it has models); the plate before it is shown; with one plate left the bin is gone."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer import primitives
+        from unislicer.gui import main_window as mw
+        w = mw.MainWindow(); w.show(); app.processEvents()
+        a = w.add_mesh(primitives.box(20, 20, 5))
+        w.add_plate(show=True); b = w.add_mesh(primitives.box(20, 20, 5))
+        w.add_plate(show=True); c = w.add_mesh(primitives.box(20, 20, 5))
+        w.switch_plate(1); app.processEvents()
+        assert w.plates_card.trash.isVisibleTo(w.plates_card)
+        asked = []
+        mw.QMessageBox.question = staticmethod(lambda *x, **k: asked.append(x[2]) or mw.QMessageBox.No)
+        assert not w.delete_plate(1) and w.plate_count() == 3 and asked      # "no": nothing changes
+        mw.QMessageBox.question = staticmethod(lambda *x, **k: mw.QMessageBox.Yes)
+        w.plates_card.remove.emit(); app.processEvents()
+        assert w.plate_count() == 2 and w.plate_index() == 0 and w.objects == [a], (w.plate_count(), w.plate_index())
+        assert w.plate_objects(1) == [c]
+        assert w.delete_plate(0) and w.plate_count() == 1 and w.objects == [c]
+        assert not w.plates_card.trash.isVisibleTo(w.plates_card)
+        w.close(); app.processEvents()
+        print("OK")
+    ''')
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300,
+                         cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    assert "OK" in out.stdout, out.stdout + out.stderr[-3000:]

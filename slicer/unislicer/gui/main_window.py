@@ -848,6 +848,7 @@ class MainWindow(QMainWindow):
         self.plates_card.setToolTip(tr("plates"))
         self.plates_card.goto.connect(self.switch_plate)
         self.plates_card.add.connect(self.add_plate)
+        self.plates_card.remove.connect(lambda: self.delete_plate(self.plate_index()))
         from PySide6.QtWidgets import QMenu as _QMenu
         self._move_menu = _QMenu(self)
         self._move_menu.aboutToShow.connect(lambda: self.fill_move_menu(self._move_menu))
@@ -2858,6 +2859,34 @@ class MainWindow(QMainWindow):
         else:
             self._plates_changed(now=True)
         return len(book) - 1
+
+    def delete_plate(self, k: int, ask: bool = True) -> bool:
+        """Delete plate ``k`` with what is on it (asked first when it has models); the plate before it is shown
+        (the next one when it was the first). Its slice and caches are let go. Not undone with Ctrl+Z."""
+        book = self._book()
+        if len(book) < 2 or not (0 <= k < len(book)):
+            return False
+        if self.task is not None and self.task.isRunning() and self.task is not self.__dict__.get("_pre_task"):
+            self.status.setText(tr("plates_busy"))
+            return False
+        n = len([o for o in self.plate_objects(k) if o.role != "cutter"])
+        if ask and n and QMessageBox.question(self, tr("plates_delete"), tr("plates_delete_ask").format(k + 1, n)) \
+                != QMessageBox.Yes:
+            return False
+        here = self.plate_index()
+        if k == here:
+            self.switch_plate(k - 1 if k > 0 else 1)
+            here = self.plate_index()
+        gone = book.pop(k)
+        gone.clear()
+        if here > k:
+            self._plate_i = here - 1
+        self._release_old_plate()
+        self._plates_changed(now=True)
+        self.status.setText(tr("plates_deleted").format(k + 1))
+        if self.__dict__.get("_zoe_case"):
+            self.write_zoe_plans()
+        return True
 
     def _plate_fit(self):
         """(plate, layout options) by the iron rule: the user's gap (crowns / bridges 4 mm), the raft 0.5 mm

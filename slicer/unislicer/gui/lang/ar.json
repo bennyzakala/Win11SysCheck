@@ -1878,5 +1878,8 @@
  "A new plate": "صفيحة جديدة",
  "{} models moved to plate {}": "نُقل {} نماذج إلى الصفيحة {}",
  "Move what is outside to the next plate": "انقل ما هو خارج الصفيحة إلى الصفيحة التالية",
- "Move {} chosen to a plate…": "انقل {} محددة إلى صفيحة…"
+ "Move {} chosen to a plate…": "انقل {} محددة إلى صفيحة…",
+ "Delete this plate": "حذف هذه الصفيحة",
+ "Delete plate {} with its {} models?": "حذف الصفيحة {} مع {} من النماذج عليها؟",
+ "Plate {} deleted": "تم حذف الصفيحة {}"
 }

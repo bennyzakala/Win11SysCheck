@@ -1878,5 +1878,8 @@
  "A new plate": "Новая платформа",
  "{} models moved to plate {}": "{} моделей перенесено на платформу {}",
  "Move what is outside to the next plate": "Перенести то, что снаружи, на следующую платформу",
- "Move {} chosen to a plate…": "Перенести {} выбранных на платформу…"
+ "Move {} chosen to a plate…": "Перенести {} выбранных на платформу…",
+ "Delete this plate": "Удалить эту платформу",
+ "Delete plate {} with its {} models?": "Удалить платформу {} вместе с {} моделями?",
+ "Plate {} deleted": "Платформа {} удалена"
 }
