@@ -735,6 +735,7 @@ STRINGS = {
     "load_error": ("לא ניתן לטעון את הקובץ", "Could not load file"),
     "slice_error": ("הפריסה נכשלה", "Slicing failed"),
     "export_done": ("נשמר: {}", "Saved: {}"),
+    "project_saving": ("שומר את {} ברקע…", "Saving {} in the background…"),
     "export_error": ("הייצוא נכשל", "Export failed"),
     "gl_error": ("התצוגה התלת-ממדית אינה זמינה (נדרש OpenGL 3.3): {}", "3D view unavailable (OpenGL 3.3 required): {}"),
     "ready": ("מוכן", "Ready"),

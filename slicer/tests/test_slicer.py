@@ -16746,6 +16746,16 @@ def test_every_plate_is_saved_in_the_project_and_the_autosave(tmp_path):
         w._autosave_task.wait(60000); app.processEvents()
         _o, _s, book, shown = project.load_book(w._autosave_path())
         assert [len(x) for x in book] == [1, 1, 0] and shown == 1, ([len(x) for x in book], shown)
+        # File > Save project writes in the background (a day's plates froze the window 24 s, 15.12)
+        from PySide6.QtWidgets import QFileDialog
+        saved = path[:-10] + "-menu.unislicer"
+        QFileDialog.getSaveFileName = staticmethod(lambda *a, **k: (saved, ""))
+        w.save_project()
+        for t in list(w._export_tasks):
+            t.wait(60000)
+        app.processEvents()
+        _o, _s, book, shown = project.load_book(saved)
+        assert [len(x) for x in book] == [1, 1, 0] and shown == 1 and not os.path.exists(saved + ".tmp")
         w.close(); w2.close(); app.processEvents()
         print("OK")
     ''')
@@ -16928,4 +16938,58 @@ def test_a_plate_left_lets_go_of_what_only_the_view_needs():
     ''')
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300,
                          cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    assert "OK" in out.stdout, out.stdout + out.stderr[-3000:]
+
+
+def test_each_plate_keeps_its_own_printer(tmp_path):
+    """Benny 15.12: plates 1 and 2 on the XL, plate 3 on the Asiga MAX 2. A new plate opens with the printer of
+    the plate before it; a printer changed by hand on a plate is that plate's alone. Showing a plate brings its
+    printer back with its models where they stood and its slice; the project keeps each plate's printer."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os, sys
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer import primitives, project
+        from unislicer.gui import main_window as mw
+        w = mw.MainWindow(); w.show(); app.processEvents()
+        w.settings.select_printer("phrozen_sonic_xl_4k_plus"); app.processEvents()
+        xl = w.settings.printer_id
+        a = w.add_mesh(primitives.box(20, 20, 5)); app.processEvents()
+        w.add_plate(show=True); app.processEvents()
+        assert w.settings.printer_id == xl and w.plate_badge.printer, "a new plate: the printer of the one before"
+        w.add_plate(show=True); app.processEvents()
+        assert w.settings.select_printer("asiga_max2_53"); app.processEvents()
+        w._settings_timer.stop(); w._on_settings_changed()
+        asiga = w.settings.printer_id
+        assert asiga != xl
+        b = w.add_mesh(primitives.box(10, 10, 5)); app.processEvents()
+        pos = (a.x, a.y)
+        w.switch_plate(0); app.processEvents()
+        assert w.settings.printer_id == xl and (a.x, a.y) == pos, (w.settings.printer_id, (a.x, a.y), pos)
+        assert w.plate_settings(1)["printer"] == xl and w.plate_settings(2)["printer"] == asiga
+        bpos = (b.x, b.y)
+        w.switch_plate(2); app.processEvents()
+        assert w.settings.printer_id == asiga and (b.x, b.y) == bpos
+        k = w.add_plate(show=False)
+        assert w.plate_settings(k)["printer"] == asiga, "the plate before it: the Asiga"
+        w.switch_plate(1); app.processEvents()
+        assert w.settings.printer_id == xl
+        path = sys.argv[1]
+        objs, plates, shown = w._plates_for_save()
+        project.save(path, objs, w.settings.state(), plates, shown, w.plate_count(),
+                     [w.plate_settings(i) for i in range(w.plate_count())])
+        w2 = mw.MainWindow(); w2.show(); app.processEvents()
+        w2.open_project(path); app.processEvents()
+        assert w2.plate_count() == 4 and w2.settings.printer_id == xl
+        w2.switch_plate(2); app.processEvents()
+        assert w2.settings.printer_id == asiga and len(w2.objects) == 1
+        w2.switch_plate(0); app.processEvents()
+        assert w2.settings.printer_id == xl
+        w.close(); w2.close(); app.processEvents()
+        print("OK")
+    ''')
+    out = subprocess.run([sys.executable, "-c", code, str(tmp_path / "printers.unislicer")], capture_output=True,
+                         text=True, timeout=300, cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     assert "OK" in out.stdout, out.stdout + out.stderr[-3000:]

@@ -19,13 +19,13 @@ FORMAT_VERSION = 1
 
 
 def save(path: str, objects: list[SceneObject], settings_state: dict, plates: list[int] | None = None,
-         shown: int = 0, count: int = 0) -> None:
+         shown: int = 0, count: int = 0, plate_settings: list | None = None) -> None:
     """Write the project whole or not at all: it goes beside ``path`` first and is put in place when complete
     (a crash during an autosave left a broken project in place of the last good one). ``plates``: the plate
     of each object (the window's plates, Benny 14.12), ``shown`` the plate on screen."""
     part = f"{path}.{os.getpid()}-{threading.get_ident()}.part"     # unique: two windows may save at once
     try:
-        _save(part, objects, settings_state, plates, shown, count)
+        _save(part, objects, settings_state, plates, shown, count, plate_settings)
         os.replace(part, path)
         drop_stale_parts(path)
     except BaseException:
@@ -37,16 +37,19 @@ def save(path: str, objects: list[SceneObject], settings_state: dict, plates: li
 
 
 def _save(path: str, objects: list[SceneObject], settings_state: dict, plates: list[int] | None = None,
-          shown: int = 0, count: int = 0) -> None:
+          shown: int = 0, count: int = 0, plate_settings: list | None = None) -> None:
     meshes: dict[int, int] = {}          # id(mesh) -> index, so duplicates share one copy
     entries = []
-    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+    # compressed once, quickly: the meshes were packed twice before (savez_compressed inside a deflated zip) at
+    # full strength - 24 s for a day's four plates (99 MB), the window frozen meanwhile (15.12); now ~6 s, about
+    # the same size. Older UniSlicer versions read it as before.
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=1) as zf:
         for i, o in enumerate(objects):
             key = id(o.mesh)
             if key not in meshes:
                 meshes[key] = len(meshes)
                 buf = io.BytesIO()
-                np.savez_compressed(buf, vertices=o.mesh.vertices, faces=o.mesh.faces)
+                np.savez(buf, vertices=o.mesh.vertices, faces=o.mesh.faces)
                 zf.writestr(f"meshes/{meshes[key]}.npz", buf.getvalue())
             entries.append({
                 "name": o.name, "mesh": meshes[key], "x": o.x, "y": o.y,
@@ -70,6 +73,8 @@ def _save(path: str, objects: list[SceneObject], settings_state: dict, plates: l
         if plates is not None:            # an older UniSlicer reads it too: every model on its one plate
             doc["plates"] = max([int(k) + 1 for k in plates] + [int(shown) + 1, int(count), 1])   # empty ones too
             doc["plate_shown"] = int(shown)
+            if plate_settings:                # each plate's own printer, material and settings (Benny 15.12)
+                doc["plate_settings"] = [dict(s) if s else None for s in plate_settings]
         zf.writestr("project.json", json.dumps(doc, indent=1, ensure_ascii=False))
 
 
@@ -127,7 +132,11 @@ def load_book(path: str) -> tuple[list[SceneObject], dict, list[list[SceneObject
         k = int(e.get("plate", 0) or 0)
         book[k if 0 <= k < count else 0].append(o)
     shown = int(doc.get("plate_shown", 0) or 0)
-    return objects, doc.get("settings", {}), book, shown if 0 <= shown < count else 0
+    state = dict(doc.get("settings", {}) or {})
+    each = doc.get("plate_settings")
+    if isinstance(each, list):        # each plate's own printer: handed back with the settings (load_state skips it)
+        state["plate_settings"] = (list(each) + [None] * count)[:count]
+    return objects, state, book, shown if 0 <= shown < count else 0
 
 
 def drop_stale_parts(path: str, age: float = 3600.0) -> None:

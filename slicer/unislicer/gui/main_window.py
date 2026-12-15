@@ -2780,7 +2780,41 @@ class MainWindow(QMainWindow):
     def _stash_plate(self):
         self._book()[self._plate_i] = {
             "objects": list(self.objects), "result": self.result, "result_cfg": self.result_cfg,
-            "undo": list(self._undo), "redo": list(self._redo), "last": self.__dict__.get("_last_result")}
+            "undo": list(self._undo), "redo": list(self._redo), "last": self.__dict__.get("_last_result"),
+            "settings": self.settings.state()}
+
+    def plate_settings(self, k: int) -> dict:
+        """The printer, material, quality and settings of plate ``k`` (the one shown: as they are now). A plate
+        never given its own has those of the plate before it (Benny 15.12: a new plate opens with the printer of
+        the plate before it; only a change made on it by hand is its own)."""
+        book = self._book()
+        k = min(int(k), len(book) - 1)
+        while k >= 0:
+            if k == self._plate_i:
+                return self.settings.state()
+            s = book[k].get("settings")
+            if s:
+                return s
+            k -= 1
+        return self.settings.state()
+
+    def plate_config(self, k: int):
+        """The settings plate ``k`` prints with (its own printer)."""
+        if k == self.plate_index():
+            return self.settings.config()
+        return self.settings.config_for(self.plate_settings(k))
+
+    def _same_printer(self, k: int) -> bool:
+        return (self.plate_settings(k).get("printer") or "") == (self.settings.printer_id or "")
+
+    def _load_plate_settings(self, state: dict):
+        """The plate just shown brings its own printer, material and settings back; its models stand where they
+        stood on it (no move to the new plate's middle, no new layout) and its slice holds."""
+        from .. import scene
+        self.settings.load_state(state)
+        self._settings_timer.stop()
+        self._plate = scene.plate_rect(self.settings.config())
+        self._on_settings_changed()
 
     def plate_objects(self, k: int) -> list:
         """The parts on plate ``k`` (the one shown: as they are now)."""
@@ -2817,9 +2851,12 @@ class MainWindow(QMainWindow):
             self.__dict__["_last_result"] = st["last"]
         else:
             self.__dict__.pop("_last_result", None)
+        want = self.plate_settings(k) if not st.get("settings") else st["settings"]
         self._plate_i = k
         self._keep_result = True                    # coming back to a sliced plate: its slice holds
         try:
+            if want and want != self.settings.state():
+                self._load_plate_settings(want)     # its own printer (or the printer of the plate before it)
             self._refresh_objects(select=None)
         finally:
             self._keep_result = False
@@ -2828,19 +2865,24 @@ class MainWindow(QMainWindow):
         self._plates_changed(now=True)
         return True
 
-    VIEW_CACHES = ("_pick_cache", "_pick_queued", "_tris", "_areas", "_normals")
+    VIEW_CACHES = ("_pick_cache", "_pick_queued", "_tris", "_normals")   # areas kept (small; read on every show)
 
     def _drop_view_caches(self, objs):
         """What the models of the plate just left (``objs``) keep only to be shown and picked in the view (the
         picking tables and the triangle copies, ~500 MB for a full XL plate) goes; it is made again in the
         background when the plate is shown. The program grew to 7 GB over a morning of five plates (15.12)."""
         shown = {id(o.mesh) for o in self.objects}             # the plate shown now
+        sup = self.__dict__.get("_support_cache") or {}
         for o in objs:
-            m = o.mesh
-            if id(m) in shown:                       # a copy of it stays in the view
-                continue
-            for k in self.VIEW_CACHES:
-                m.__dict__.pop(k, None)
+            meshes = [o.mesh]
+            entry = sup.get(o.uid)
+            if entry is not None and isinstance(entry[1], Mesh):
+                meshes.append(entry[1])              # its support structure, kept so it is not built again
+            for m in meshes:
+                if id(m) in shown:                   # a copy of it stays in the view
+                    continue
+                for k in self.VIEW_CACHES:
+                    m.__dict__.pop(k, None)
 
     def _show_plate_slice(self):
         """The plate just shown with its own slice, or with none: the slice of the plate left (its models and
@@ -2866,10 +2908,11 @@ class MainWindow(QMainWindow):
         self.island_btn.hide()
         self.island_fix_btn.hide()
 
-    def add_plate(self, show: bool = True) -> int:
-        """A new empty plate at the end (shown when ``show``); its index."""
+    def add_plate(self, show: bool = True, settings: dict | None = None) -> int:
+        """A new empty plate at the end (shown when ``show``); its index. It has the printer and settings of the
+        plate before it (or ``settings``)."""
         book = self._book()
-        book.append({})
+        book.append({"settings": dict(settings or self.plate_settings(len(book) - 1))})
         if show:
             self.switch_plate(len(book) - 1)
         else:
@@ -2904,12 +2947,12 @@ class MainWindow(QMainWindow):
             self.write_zoe_plans()
         return True
 
-    def _plate_fit(self):
+    def _plate_fit(self, k: int | None = None):
         """(plate, layout options) by the iron rule: the user's gap (crowns / bridges 4 mm), the raft 0.5 mm
-        from the plate's edge - as for jobs from ZOE."""
+        from the plate's edge - as for jobs from ZOE. Of plate ``k`` (its own printer), else of the plate shown."""
         from .. import layout, zoe
         from ..scene import plate_area
-        cfg = self.settings.config()
+        cfg = self.settings.config() if k is None else self.plate_config(k)
         opts = self._layout_defaults()
         options = layout.LayoutOptions(**{k: opts[k] for k in ("strategy", "spacing", "rotation", "anchor", "sort")},
                                        margin=zoe.EDGE_GAP)
@@ -2959,6 +3002,9 @@ class MainWindow(QMainWindow):
         self._invalidate()
         self._stash_plate()
 
+        last = self.plate_count() - 1             # a new plate: the printer of the plate before it
+        fits = {kk: self._plate_fit(kk) for kk in range(last + 1)}     # here, not in the background thread
+
         def place():
             out, left, kk = {}, list(objs), k
             while left:
@@ -2969,6 +3015,7 @@ class MainWindow(QMainWindow):
                 held = [(o, o.locked) for o in base]
                 for o, _ in held:
                     o.locked = True                  # what is on that plate stays where it is
+                plate, options = fits.get(kk, fits[last])   # that plate's own printer
                 try:
                     failed = layout.auto_layout(base + left, plate, options)
                 finally:
@@ -2990,7 +3037,7 @@ class MainWindow(QMainWindow):
         book = self._book()
         for kk in sorted(out):
             while kk >= len(book):
-                book.append({})
+                book.append({"settings": dict(self.plate_settings(len(book) - 1))})
             st = book[kk]
             st["objects"] = list(st.get("objects") or []) + out[kk]
             st["result"], st["undo"], st["redo"], st["last"] = None, [], [], None
@@ -3022,6 +3069,7 @@ class MainWindow(QMainWindow):
         if not by_day:
             return []
         root = roots(self.store)[1]
+        printers, materials = profiles.load("printers"), profiles.load("materials")
         printer = str(self.settings.printer_id or "")
         name = (profiles.load("printers").get(printer, {}) or {}).get("name", "")
         material = (profiles.load("materials").get(self.settings.material_id or "", {}) or {}).get("name", "")
@@ -3043,7 +3091,11 @@ class MainWindow(QMainWindow):
                     entries.append((case, "all" if whole else "some", items))
                 done = all((status.get(c) or {}).get("status") in zoe.DONE_STATUSES for c in plates[k])
                 at = min(first.setdefault(c, now) for c in plates[k])
-                out.append({"label": f"{k + 1}/{n}", "entries": entries, "loaded": at, "locked": done})
+                own = self.plate_settings(k)                  # each plate its own printer (Benny 15.12)
+                pid = str(own.get("printer") or "")
+                out.append({"label": f"{k + 1}/{n}", "entries": entries, "loaded": at, "locked": done,
+                            "printer": pid, "printer_name": (printers.get(pid, {}) or {}).get("name", ""),
+                            "material": (materials.get(own.get("material") or "", {}) or {}).get("name", "")})
             if zoe.write_plan(root, day, out, printer, name, material):
                 written.append(day)
         return written
@@ -3061,12 +3113,19 @@ class MainWindow(QMainWindow):
             self.plates_card.move_btn.setText(tr("plates_move_n").format(n))
             self.plates_card.move_btn.setVisible(n > 0)
 
+    def _badge_update(self):
+        try:
+            pname = (profiles.load("printers").get(self.settings.printer_id or "", {}) or {}).get("name", "")
+        except Exception:
+            pname = ""
+        self.plate_badge.set_plate(self.plate_index() + 1, self.plate_count(), pname)
+
     def _plates_changed(self, now: bool = False):
         if not hasattr(self, "plates_card"):
             return
         self._move_btn_update()
+        self._badge_update()
         n, i = self.plate_count(), self.plate_index()
-        self.plate_badge.set_plate(i + 1, n)
         png = None
         try:
             from .plates_panel import plate_thumb
@@ -7161,6 +7220,8 @@ class MainWindow(QMainWindow):
             self._objects_changed()
         self._save_state()
         self._schedule_suggestions()
+        if hasattr(self, "plate_badge"):                 # the plate's printer under its name (only that: cheap)
+            self._badge_update()
 
     # FDM settings that only show in the toolpaths: their Apply slices
     FDM_SLICE_CATEGORIES = ("quality", "walls", "infill", "support", "adhesion", "filaments")
@@ -8979,14 +9040,32 @@ class MainWindow(QMainWindow):
             return
         if not path.endswith(project.EXTENSION):
             path += project.EXTENSION
-        try:
-            objs, plates, shown = self._plates_for_save()
-            project.save(path, objs, self.settings.state(), plates, shown, self.plate_count())
-        except OSError as exc:
-            QMessageBox.critical(self, tr("save_project"), str(exc))
-            return
-        self.store.setValue("project_dir", os.path.dirname(path))
-        self.status.setText(tr("export_done").format(path))
+        objs, plates, shown = self._plates_for_save()
+        # written on a background thread from a snapshot, as the autosave is: a day's plates took 24 s with the
+        # window frozen (15.12)
+        snapshot = [o.duplicate() for o in objs]
+        for copy, o in zip(snapshot, objs):
+            copy.name = o.name
+        state, count = self.settings.state(), self.plate_count()
+        each = [self.plate_settings(k) for k in range(count)]
+
+        def work(progress, cancelled):
+            project.save(path, snapshot, state, plates, shown, count, each)     # put in place whole, or not at all
+            return path
+
+        def failed(msg):
+            QMessageBox.critical(self, tr("save_project"), msg)
+
+        def done(_):
+            self.store.setValue("project_dir", os.path.dirname(path))
+            self.status.setText(tr("export_done").format(path))
+        self.status.setText(tr("project_saving").format(os.path.basename(path)))
+        task = Task(work, self)
+        task.succeeded.connect(done)
+        task.failed.connect(failed)
+        # a save is never cut short as the window closes (waited for, as an export is)
+        self._export_tasks = [t for t in getattr(self, "_export_tasks", []) or [] if t.isRunning()] + [task]
+        task.start()
 
     def _remember_file(self, path: str):
         try:
@@ -9029,12 +9108,13 @@ class MainWindow(QMainWindow):
         for copy, o in zip(snapshot, objs):
             copy.name = o.name
         state, count = self.settings.state(), self.plate_count()
+        each = [self.plate_settings(k) for k in range(count)]
         path = self._autosave_path()
 
         def work(progress, cancelled):
             os.makedirs(profiles.USER_DIR, exist_ok=True)
             tmp = path + ".tmp"
-            project.save(tmp, snapshot, state, plates, shown, count)
+            project.save(tmp, snapshot, state, plates, shown, count, each)
             return project.replace_retry(tmp, path)   # locked for good: skip this round, the next one saves
 
         task = Task(work, self)
@@ -9074,7 +9154,9 @@ class MainWindow(QMainWindow):
                 self.set_mode("prepare")
             for o in self.objects + self._other_plate_objects():
                 self.viewer.remove_object(o.uid)
-            self.__dict__["_plates"] = [{"objects": list(lst)} for lst in book]
+            each = list((state or {}).get("plate_settings") or [])
+            self.__dict__["_plates"] = [{"objects": list(lst), **({"settings": each[k]} if k < len(each) and each[k]
+                                                                    else {})} for k, lst in enumerate(book)]
             self._plate_i = shown
             self.objects = []
             self._undo, self._redo = [], []
@@ -9850,6 +9932,9 @@ class MainWindow(QMainWindow):
         plate, options, _border, _lift, _max_z = dlg._fit_setup(groups)
         groups.sort(key=_area)                                       # the big cases first pack best
         first = self.plate_index()
+        count = self.plate_count()
+        mine_printer = {k for k in range(count) if self._same_printer(k)}
+        here_settings = self.settings.state()
 
         def place():
             # each case on the first plate (from the one shown) it still fits on: a small case goes back to a
@@ -9859,6 +9944,9 @@ class MainWindow(QMainWindow):
                 objs = [o for o, _ in items]
                 k = first
                 while True:
+                    if k < count and k not in mine_printer:      # a plate with another printer: not filled from here
+                        k += 1
+                        continue
                     base = [o for o in (self.plate_objects(k) if k < self.plate_count() else []) if o.role != "cutter"]
                     mine = cur.setdefault(k, [])
                     held = [(o, o.locked) for o in base]
@@ -9881,7 +9969,7 @@ class MainWindow(QMainWindow):
         try:
             for k in sorted(out):
                 while k >= self.plate_count():
-                    self.add_plate(show=False)
+                    self.add_plate(show=False, settings=here_settings)   # the printer the cases were fitted for
                 self.switch_plate(k)
                 dlg.load_entries([(c, "all") for c in out[k]], str(k + 1))
         finally:

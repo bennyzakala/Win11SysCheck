@@ -251,6 +251,9 @@ def plan_for_zoe(plates: list, day: _dt.date, printer: str = "", printer_name: s
         out.append({"plate": p.get("label") or f"{i + 1}/{len(plates)}", "state": state,
                     "loaded_at": p.get("loaded", "") or "",
                     "cases": cases})
+        if p.get("printer"):          # a plate with its own printer (the main window's plates, Benny 15.12)
+            out[-1].update({"printer": p["printer"], "printer_name": p.get("printer_name", ""),
+                            "material": p.get("material", "")})
     return {"version": VERSION, "computer": history.computer(), "user": history.user(), "day": day_name(day),
             "written_at": now.isoformat(timespec="seconds"), "printer": printer, "printer_name": printer_name,
             "material": material, "plates": out}

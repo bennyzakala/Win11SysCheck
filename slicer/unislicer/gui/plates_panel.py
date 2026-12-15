@@ -149,23 +149,40 @@ class PlatesCard(QWidget):
 
 
 class PlateBadge(QWidget):
-    """The plate's name over the 3D view: a glass pill - PLATE, the number in a round, "/ N"."""
+    """The plate's name over the 3D view: a glass pill - PLATE, the number in a round, "/ N" - and under it the
+    plate's printer (each plate has its own, Benny 15.12)."""
+    PILL = 84
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.number, self.total = 1, 1
-        self.setFixedSize(260, 84)
+        self.number, self.total, self.printer = 1, 1, ""
+        self.setFixedSize(320, self.PILL + 26)
 
-    def set_plate(self, number: int, total: int):
-        self.number, self.total = number, total
-        self.update()
+    def set_plate(self, number: int, total: int, printer: str = ""):
+        if (number, total, printer) != (self.number, self.total, self.printer):
+            self.number, self.total, self.printer = number, total, printer
+            self.update()
 
     def paintEvent(self, _e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(4, 6, self.width() - 8, self.height() - 12)
+        if self.printer:
+            cap = QFont()
+            cap.setPixelSize(13)
+            cap.setBold(True)
+            p.setFont(cap)
+            fm = p.fontMetrics()
+            text = fm.elidedText(self.printer, Qt.ElideRight, self.width() - 40)
+            w = fm.horizontalAdvance(text) + 24
+            box = QRectF((self.width() - w) / 2, self.PILL - 4, w, 22)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(20, 16, 40, 150))
+            p.drawRoundedRect(box, 11, 11)
+            p.setPen(QColor("#d9d0ff"))
+            p.drawText(box, Qt.AlignCenter, text)
+        r = QRectF(34, 6, 252, self.PILL - 12)
         p.setPen(QPen(QColor(255, 255, 255, 60), 1))
         g = QLinearGradient(r.topLeft(), r.bottomRight())
         g.setColorAt(0, QColor(255, 255, 255, 40))

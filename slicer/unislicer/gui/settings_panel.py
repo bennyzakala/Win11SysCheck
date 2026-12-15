@@ -1529,6 +1529,25 @@ class SettingsPanel(QWidget):
             self.technologyChanged.emit(self.technology)
         self.changed.emit()
 
+    def config_for(self, state: dict | None) -> Config:
+        """The settings a plate with ``state`` (as state() gives it: another plate's own printer, Benny 15.12)
+        prints with, the panel left as it is."""
+        if not state or (state.get("printer"), state.get("material"), state.get("quality"),
+                         dict(state.get("overrides") or {})) == (self.printer_id, self.material_id, self.quality_id,
+                                                                  self.overrides):
+            return self.config()
+        printer = state.get("printer") or ""
+        p = profiles.load("printers").get(printer)
+        if p is None:
+            return self.config()
+        ov = {k: v for k, v in dict(state.get("overrides") or {}).items() if k in SCHEMA_BY_KEY}
+        cfg = profiles.build_config(printer, state.get("material"), state.get("quality")).update(ov)
+        cfg.values["_raft_chosen"] = "sla_raft_type" in ov
+        cfg.values["_user_keys"] = tuple(sorted(ov))
+        if profiles.technology_of(p) == "sla":
+            profiles.apply_layer_table(cfg, printer, state.get("material"), ov)
+        return cfg
+
     # -------------------------------------------------------------- values
     def base_config(self) -> Config:
         return profiles.build_config(self.printer_id, self.material_id, self.quality_id)
