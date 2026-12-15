@@ -10006,7 +10006,8 @@ class MainWindow(QMainWindow):
         for t in (getattr(self, "_autosave_task", None), getattr(self, "_orient_task", None),
                   getattr(self, "_sup_task", None), getattr(self, "_colmap_task", None),
                   getattr(self, "_auto_island_task", None),
-                  getattr(self, "_joints_task", None), getattr(self, "_thin_task", None)):
+                  getattr(self, "_joints_task", None), getattr(self, "_thin_task", None),
+                  *list(getattr(self, "_close_tasks", []) or [])):   # holes being closed: cancelled above, ending
             if t is not None and t.isRunning():
                 t.wait(5000)
         go_task, go_pub = getattr(self, "_go_task", None), getattr(self, "_go_pub", None)

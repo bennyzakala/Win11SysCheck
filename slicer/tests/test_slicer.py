@@ -6401,15 +6401,11 @@ def test_formlabs_dialog_connects_finds_and_sends(tmp_path):
                 return 0
             FormlabsDialog.exec = exec_
             w.send_to_formlabs()
-            w._stop_preslice()                       # as on quit: no background work left running
-            from unislicer import parallel
-            if parallel._pool is not None:           # worker processes would hold the output pipe open
-                parallel._pool.shutdown(wait=True, cancel_futures=True)
             print("STATUS", seen.get("status"), flush=True)
-            # the send is what is checked: Python's own clean-up of a window still holding Qt threads once
-            # crashed the process on the Windows runner (0xC0000005, build 732) after the send had passed
+            # closed as the user closes it: the background work stops and the worker processes end. Shutting
+            # the pool down under a job still running (holes being closed) left a thread running at the end
+            # and the process crashed as it ended (0xC0000005, build 732)
             w.close(); app.processEvents()
-            os._exit(0)
         ''')
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path), FAKE_PORT=str(srv.port),
