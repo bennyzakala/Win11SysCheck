@@ -6406,6 +6406,10 @@ def test_formlabs_dialog_connects_finds_and_sends(tmp_path):
             if parallel._pool is not None:           # worker processes would hold the output pipe open
                 parallel._pool.shutdown(wait=True, cancel_futures=True)
             print("STATUS", seen.get("status"), flush=True)
+            # the send is what is checked: Python's own clean-up of a window still holding Qt threads once
+            # crashed the process on the Windows runner (0xC0000005, build 732) after the send had passed
+            w.close(); app.processEvents()
+            os._exit(0)
         ''')
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path), FAKE_PORT=str(srv.port),
