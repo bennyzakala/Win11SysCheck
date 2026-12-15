@@ -464,7 +464,7 @@ def auto_layout(objects: list[SceneObject], plate, opt: LayoutOptions,
     return failed
 
 
-def park_outside(parts: list[SceneObject], plate, spacing: float = 2.0) -> None:
+def park_outside(parts: list[SceneObject], plate, spacing: float = 2.0, after=()) -> None:
     """The parts that found no room: set out beside the plate (to its right), in columns, each clear of
     the others - never one on or inside another, as the ones left where they were did. They wait there
     for a second plate or for room to be made (Auto layout > "only parts off the plate")."""
@@ -475,6 +475,9 @@ def park_outside(parts: list[SceneObject], plate, spacing: float = 2.0) -> None:
     shapes = [with_raft_tab(o, footprint(o)) for o in parts]
     order = sorted(range(len(parts)), key=lambda i: -(shapes[i].bounds[3] - shapes[i].bounds[1]))
     col_x, y, col_w = x1 + max(10.0, 3 * gap), y0, 0.0
+    waiting = [footprint(o).bounds[2] for o in after if footprint(o).bounds[2] > x1]
+    if waiting:                                       # parts already waiting there: start right of them
+        col_x = max(col_x, max(waiting) + gap)
     for i in order:
         bx0, by0, bx1, by1 = shapes[i].bounds
         w, h = bx1 - bx0, by1 - by0

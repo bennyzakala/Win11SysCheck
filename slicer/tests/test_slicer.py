@@ -16688,6 +16688,15 @@ def test_chosen_models_and_those_outside_move_to_another_plate():
         assert not out_of_bounds(on1, cfg["bed_x"], cfg["bed_y"], 1e9, rect=plate_rect(cfg))
         w.switch_plate(1); app.processEvents()
         assert sorted(o.uid for o in w.objects) == sorted([b.uid, c.uid])
+        # Benny 15.12: the plate he picks gets them even with no room - beside it, clear of what waits there
+        big = [w.add_mesh(primitives.box(cfg["bed_x"] - 4, cfg["bed_y"] - 4, 5)) for _ in range(2)]
+        got = w.move_to_plate(big, 0)
+        assert list(got) == [0] and all(o in w.plate_objects(0) for o in big)
+        off = out_of_bounds(w.plate_objects(0), cfg["bed_x"], cfg["bed_y"], 1e9, rect=plate_rect(cfg))
+        assert sorted(o.uid for o in off) == sorted(o.uid for o in big)
+        from unislicer import layout
+        f0, f1 = (layout.footprint(o) for o in big)
+        assert not f0.intersects(f1)
         print("OK")
     ''')
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300,

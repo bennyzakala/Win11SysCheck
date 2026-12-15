@@ -2856,12 +2856,13 @@ class MainWindow(QMainWindow):
         cfg = self.settings.config()
         off = [o for o in out_of_bounds(self.objects, cfg["bed_x"], cfg["bed_y"], cfg.get("max_z", 1e9),
                                         rect=plate_rect(cfg), region=plate_region(cfg)) if o.role != "cutter"]
-        return self.move_to_plate(off, self.plate_index() + 1)
+        return self.move_to_plate(off, self.plate_index() + 1, spill=True)
 
-    def move_to_plate(self, objs, k: int) -> dict:
+    def move_to_plate(self, objs, k: int, spill: bool = False) -> dict:
         """Parts of the plate shown go to plate ``k`` (the plate count = a new plate), laid out there by the
-        iron rule around what is on it (that stays where it is); what does not fit goes on to the plates after
-        it. {plate index: [parts]}. The move between plates is not undone with Ctrl+Z (both plates' history
+        iron rule around what is on it (that stays where it is). The plate the user chose gets them all: what
+        does not fit waits beside that plate and the user makes room by hand; with ``spill`` (the "outside to
+        the next plate" link) it goes on to the plates after it instead. {plate index: [parts]}. The move between plates is not undone with Ctrl+Z (both plates' history
         starts again)."""
         from .. import layout
         here = self.plate_index()
@@ -2896,6 +2897,10 @@ class MainWindow(QMainWindow):
                 finally:
                     for o, was in held:
                         o.locked = was
+                if failed and not spill:              # the user's choice: beside that plate, clear of what waits there
+                    layout.park_outside(failed, layout._split_plate(plate, options.margin)[0],
+                                        options.spacing, after=base)
+                    failed = []
                 placed = [o for o in left if o not in failed]
                 if not placed and not base:          # too big even alone: on a plate of its own all the same
                     placed, failed = left[:1], left[1:]
