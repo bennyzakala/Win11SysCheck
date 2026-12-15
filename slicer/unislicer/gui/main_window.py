@@ -2808,7 +2808,9 @@ class MainWindow(QMainWindow):
         st = book[k]
         for o in self.objects:
             self.viewer.remove_object(o.uid)
+        left = self.objects
         self.objects = list(st.get("objects") or [])
+        self._drop_view_caches(left)
         self.result, self.result_cfg = st.get("result"), st.get("result_cfg")
         self._undo, self._redo = list(st.get("undo") or []), list(st.get("redo") or [])
         if st.get("last") is not None:
@@ -2825,6 +2827,20 @@ class MainWindow(QMainWindow):
         self._update_export()
         self._plates_changed(now=True)
         return True
+
+    VIEW_CACHES = ("_pick_cache", "_pick_queued", "_tris", "_areas", "_normals")
+
+    def _drop_view_caches(self, objs):
+        """What the models of the plate just left (``objs``) keep only to be shown and picked in the view (the
+        picking tables and the triangle copies, ~500 MB for a full XL plate) goes; it is made again in the
+        background when the plate is shown. The program grew to 7 GB over a morning of five plates (15.12)."""
+        shown = {id(o.mesh) for o in self.objects}             # the plate shown now
+        for o in objs:
+            m = o.mesh
+            if id(m) in shown:                       # a copy of it stays in the view
+                continue
+            for k in self.VIEW_CACHES:
+                m.__dict__.pop(k, None)
 
     def _show_plate_slice(self):
         """The plate just shown with its own slice, or with none: the slice of the plate left (its models and

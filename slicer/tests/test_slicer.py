@@ -12552,10 +12552,10 @@ def test_slice_once_after_auto_generate_and_fix_closes_every_island(tmp_path):
         job = w.result[1]
         assert not job.islands, [i[0] for i in job.islands]
         assert w.export_btn.isEnabled()
-        from unislicer import parallel
-        if parallel._pool is not None:
-            parallel._pool.shutdown(wait=True, cancel_futures=True)
-        print("ok")
+        # closed as the user closes it: the work it started ends first (shutting the pool down under a job
+        # still running left a thread at the end, and the process crashed as it ended - 0xC0000409, 15.12)
+        w.close(); app.processEvents()
+        print("ok", flush=True)
     ''')
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     _home = str(tmp_path / "home")
@@ -16896,6 +16896,33 @@ def test_a_plate_no_longer_needed_is_deleted_from_the_plates_card():
         assert w.plate_objects(1) == [c]
         assert w.delete_plate(0) and w.plate_count() == 1 and w.objects == [c]
         assert not w.plates_card.trash.isVisibleTo(w.plates_card)
+        w.close(); app.processEvents()
+        print("OK")
+    ''')
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300,
+                         cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    assert "OK" in out.stdout, out.stdout + out.stderr[-3000:]
+
+
+def test_a_plate_left_lets_go_of_what_only_the_view_needs():
+    """Benny 15.12: 733 grew to 7 GB over a morning of five plates and lagged. The models of a plate not shown
+    keep no picking tables or triangle copies (~500 MB a full XL plate); they come back when it is shown."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer import primitives
+        from unislicer.gui import main_window as mw
+        w = mw.MainWindow(); w.show(); app.processEvents()
+        a = w.add_mesh(primitives.sphere(10, 200, 200)); app.processEvents()
+        a.mesh.triangles; a.mesh.face_areas()
+        a.mesh.__dict__["_pick_cache"] = ("x", None)
+        w.add_plate(show=True); app.processEvents()
+        assert not set(w.VIEW_CACHES) & set(a.mesh.__dict__), sorted(a.mesh.__dict__)
+        w.switch_plate(0); app.processEvents()
+        assert w.objects == [a] and len(a.mesh.triangles) == len(a.mesh.faces)
         w.close(); app.processEvents()
         print("OK")
     ''')
