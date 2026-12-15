@@ -9775,24 +9775,28 @@ class MainWindow(QMainWindow):
         first = self.plate_index()
 
         def place():
-            out, k, cur = {}, first, []
+            # each case on the first plate (from the one shown) it still fits on: a small case goes back to a
+            # plate an earlier big one left room on (plate 1 was left half empty, Benny 15.12)
+            out, cur = {}, {}
             for case, items in groups:
                 objs = [o for o, _ in items]
+                k = first
                 while True:
                     base = [o for o in (self.plate_objects(k) if k < self.plate_count() else []) if o.role != "cutter"]
+                    mine = cur.setdefault(k, [])
                     held = [(o, o.locked) for o in base]
                     for o, _ in held:
                         o.locked = True                              # what is on the plate stays where it is
                     try:
-                        ok = zoe.fits(base + cur + objs, plate, options)
+                        ok = zoe.fits(base + mine + objs, plate, options)
                     finally:
                         for o, was in held:
                             o.locked = was
-                    if ok or not (base or cur):                       # too big alone: still its own plate
+                    if ok or not (base or mine):                      # too big alone: still its own plate
                         out.setdefault(k, []).append(case)
-                        cur += objs
+                        mine += objs
                         break
-                    k, cur = k + 1, []
+                    k += 1
             return out
 
         out = self._in_background(place) or {}

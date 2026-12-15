@@ -16790,3 +16790,47 @@ def test_plates_from_zoe_in_the_main_window_are_written_as_the_days_plan(tmp_pat
     out = subprocess.run([sys.executable, "-c", code, str(tmp_path / "status")], capture_output=True,
                          text=True, timeout=300, cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     assert "OK" in out.stdout, out.stdout + out.stderr[-3000:]
+
+
+def test_a_small_case_from_zoe_goes_back_to_a_plate_with_room():
+    """Benny 15.12: a request from ZOE left plate 1 half empty - once a big case did not fit there, every case
+    after it went on from plate 2. Now each case takes the first plate (from the one shown) it still fits on."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer import primitives, layout, zoe
+        from unislicer.scene import SceneObject
+        from unislicer.gui import main_window as mw
+        w = mw.MainWindow(); w.show(); app.processEvents()
+        cfg = w.settings.config()
+        bx, by = cfg["bed_x"], cfg["bed_y"]
+        sizes = {"BIG1": (bx * 0.6, by * 0.9), "BIG2": (bx * 0.6, by * 0.9), "SMALL": (bx * 0.2, by * 0.2)}
+        made = {}
+        class Dlg:
+            def row_of(self, c): return {"sod": c}
+            def _read_groups(self, rows):
+                out = []
+                for r in rows:
+                    o = SceneObject.from_mesh(primitives.box(*sizes[r["sod"]], 5)); o.name = r["sod"]
+                    made[r["sod"]] = o
+                    out.append((r["sod"], [(o, "model")]))
+                return out, []
+            def _fit_setup(self, groups):
+                return (0.0, 0.0, bx, by), layout.LayoutOptions(spacing=1.0, margin=0.5, rotation="none"), 0, 0, 100
+            def load_entries(self, entries, label):
+                for c, _ in entries:
+                    w.objects.append(made[c])
+                    w.__dict__.setdefault("_zoe_case", {})[made[c].uid] = (c, "")
+                w._refresh_objects(select=None)
+                return True
+        got = w.zoe_to_plates(Dlg(), ["BIG1", "BIG2", "SMALL"])
+        assert got == {0: ["BIG1", "SMALL"], 1: ["BIG2"]}, got
+        w.close(); app.processEvents()
+        print("OK")
+    ''')
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300,
+                         cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    assert "OK" in out.stdout, out.stdout + out.stderr[-3000:]
