@@ -16834,3 +16834,37 @@ def test_a_small_case_from_zoe_goes_back_to_a_plate_with_room():
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300,
                          cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     assert "OK" in out.stdout, out.stdout + out.stderr[-3000:]
+
+
+def test_a_plate_shows_its_own_slice_not_the_slice_of_the_plate_left():
+    """Benny 15.12: after slicing plate 4 of 5, plates 1-3 showed plate 4's models and supports over their own,
+    with its time and resin. A plate shows its own slice, or none."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os, time
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer import primitives
+        from unislicer.gui import main_window as mw
+        w = mw.MainWindow(); w.show(); app.processEvents()
+        w.add_mesh(primitives.box(15, 15, 6))
+        w.add_plate(show=True)
+        w.add_mesh(primitives.box(12, 12, 4))
+        w.slice()
+        t0 = time.time()
+        while (w.result is None or (w.task is not None and w.task.isRunning())) and time.time() - t0 < 240:
+            app.processEvents(); time.sleep(0.05)
+        assert w.result is not None and w.viewer.extra
+        w.set_mode("prepare")
+        w.switch_plate(0); app.processEvents()
+        assert w.result is None and not w.viewer.extra, len(w.viewer.extra)
+        assert w.warn_label.isHidden() and not w.island_btn.isVisible()
+        w.switch_plate(1); app.processEvents()
+        assert w.result is not None and w.viewer.extra             # its own slice again
+        w.close(); app.processEvents()
+        print("OK")
+    ''')
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300,
+                         cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    assert "OK" in out.stdout, out.stdout + out.stderr[-3000:]

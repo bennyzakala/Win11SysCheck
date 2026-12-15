@@ -2812,10 +2812,34 @@ class MainWindow(QMainWindow):
             self._refresh_objects(select=None)
         finally:
             self._keep_result = False
-        self.viewer.set_toolpaths(None, 0.4)
+        self._show_plate_slice()
         self._update_export()
         self._plates_changed(now=True)
         return True
+
+    def _show_plate_slice(self):
+        """The plate just shown with its own slice, or with none: the slice of the plate left (its models and
+        supports in the view, its time, resin and notes) stayed drawn over every other plate (Benny 15.12)."""
+        if self.result is not None:
+            try:
+                warnings, _n = self._show_result(self.result)
+                self.warn_box.hide()
+                self.cup_fix_btn.hide()
+                if warnings:
+                    self._show_warnings(warnings, self.result)
+                return
+            except Exception:
+                self.result = None
+        self.viewer.set_toolpaths(None, 0.4)
+        self.viewer.set_extra_meshes([])
+        for tile in (self.stat_time, self.stat_material, self.stat_weight, self.stat_cost):
+            tile.set("—")
+        self.warn_label.hide()
+        self.warn_box.hide()
+        self.cup_fix_btn.hide()
+        self._islands = {}
+        self.island_btn.hide()
+        self.island_fix_btn.hide()
 
     def add_plate(self, show: bool = True) -> int:
         """A new empty plate at the end (shown when ``show``); its index."""
