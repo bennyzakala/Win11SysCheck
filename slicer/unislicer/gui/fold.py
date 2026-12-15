@@ -26,8 +26,10 @@ class Fold:
     (at ``header_index``, at its end when None); ``summary`` gives the button's text."""
 
     def __init__(self, card, layout, header, icon: str, summary: Callable[[], str], key: str, store,
-                 header_index: int | None = None, picture: Callable | None = None):
+                 header_index: int | None = None, picture: Callable | None = None, compact: bool = False,
+                 folded_default: bool = False, fold_icon: str = "chevron_up"):
         self.card, self.layout, self.summary, self.key, self.store = card, layout, summary, key, store
+        self.compact = compact          # a small round button with the icon only (the layer mask, Benny 15.12)
         self.picture = picture          # the button's picture instead of the icon (the printer's own picture)
         parent = card.parentWidget()
         self.pill = QPushButton(theme.icon(icon, "#ffffff", 18), "", parent)
@@ -41,11 +43,16 @@ class Fold:
         shadow.setColor(QColor(0, 0, 0, 150))
         self.pill.setGraphicsEffect(shadow)
         self.pill.clicked.connect(self.unfold)
+        if compact:
+            self.pill.setFixedSize(44, 44)
+            self.pill.setIconSize(QSize(22, 22))
+            self.pill.setStyleSheet(self.pill.styleSheet() + " QPushButton#FoldPill { padding: 0; min-height: 44px; "
+                                    "max-height: 44px; min-width: 44px; max-width: 44px; border-radius: 22px; }")
         self.pill.hide()
         layout.insertWidget(layout.indexOf(card), self.pill, 0, Qt.AlignLeading)
         self.button = QToolButton()
         self.button.setObjectName("FoldButton")
-        self.button.setIcon(theme.icon("chevron_up", theme.TEXT_DIM, 16))
+        self.button.setIcon(theme.icon(fold_icon, theme.TEXT_DIM, 16))
         self.button.setIconSize(QSize(16, 16))
         self.button.setToolTip(tr("fold_tip"))
         self.button.setCursor(Qt.PointingHandCursor)
@@ -54,13 +61,17 @@ class Fold:
             header.addWidget(self.button)
         else:
             header.insertWidget(header_index, self.button)
-        if str(store.value(key, "false")) == "true":
+        if str(store.value(key, "true" if folded_default else "false")) == "true":
             self.fold(save=False)
 
     folded = False
 
     def refresh(self, *_):
         """The button's text: the card's summary, shortened to fit (and the picture, when the card has one)."""
+        if self.compact:
+            self.pill.setText("")
+            self.pill.setToolTip((self.summary() or "") + "\n" + tr("fold_open_tip"))
+            return
         pic = self.picture() if self.picture else None
         if pic is not None and not pic.isNull():
             self.pill.setIcon(pic)

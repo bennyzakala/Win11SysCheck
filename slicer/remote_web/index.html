@@ -604,7 +604,11 @@ function mergedPrinters(ids, freshOf) {
       if (better) best[k] = { p, rank };
     }
   }
-  return Object.values(best).map(x => x.p);
+  // a printer that only a computer no longer updating reports, under a name a computer still updating also
+  // reports (an address missing there): the same printer twice - only the fresh one stays (Benny 15.12)
+  const freshNames = new Set(Object.values(best).filter(x => x.rank[0]).map(x => String(x.p.name || "").toLowerCase()));
+  return Object.values(best).filter(x => x.rank[0] || !freshNames.has(String(x.p.name || "").toLowerCase()))
+    .map(x => x.p);
 }
 
 function renderAll() {

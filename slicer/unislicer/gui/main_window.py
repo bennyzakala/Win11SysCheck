@@ -1310,7 +1310,10 @@ class MainWindow(QMainWindow):
         self.mask_card.setStyleSheet(f"QFrame#Card {{ background: {theme.overlay(0.95)}; }}")
         ml = QVBoxLayout(self.mask_card)
         ml.setContentsMargins(10, 10, 10, 10)
-        ml.addWidget(_title(tr("sla_layer_image")))
+        mask_head = QHBoxLayout()
+        mask_head.addWidget(_title(tr("sla_layer_image")))
+        mask_head.addStretch(1)
+        ml.addLayout(mask_head)
         self.mask_label = QLabel()
         self.mask_label.setFixedSize(320, 200)
         self.mask_label.setAlignment(Qt.AlignCenter)
@@ -1323,6 +1326,11 @@ class MainWindow(QMainWindow):
         mwl.addWidget(self.mask_card)
         grid.addWidget(mwrap, 0, 0, Qt.AlignBottom | Qt.AlignLeft)
         self.mask_wrap = mwrap
+        # folded by default into a small round button at the bottom of the view (Benny 15.12)
+        from .fold import Fold
+        self.mask_fold = Fold(self.mask_card, mwl, mask_head, "layers", lambda: tr("sla_layer_image"),
+                              "fold_layer_mask", self.store, compact=True, folded_default=True,
+                              fold_icon="chevron_down")
 
         # learning assistant
         self.assistant_panel = AssistantPanel()
