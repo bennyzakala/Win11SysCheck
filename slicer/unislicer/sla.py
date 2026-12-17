@@ -906,31 +906,48 @@ def _cavity_cells_chunk(pairs: list) -> list:
     solid of the layer below. Independent per layer, so it runs on all cores (``_sealed_layers``)."""
     out = []
     for g, below in pairs:
-        polys = polygons_of(g)
-        holes = [Polygon(h) for p in polys for h in p.interiors]
-        if not holes:
-            out.append(None)
-            continue
-        hole_area = shapely.union_all(holes)
-        # the enclosed space is the holes minus any part standing inside them (a polygon nested in a hole);
-        # subtracting only those is far cheaper than subtracting the whole layer
-        shapely.prepare(hole_area)
-        inner = [p for p in polys if hole_area.contains(p.representative_point())]
-        space = hole_area.difference(shapely.union_all(inner)) if inner else hole_area
-        cells = np.array(polygons_of(space), dtype=object)
-        if len(cells) == 0:
-            out.append(None)
-            continue
-        bx = shapely.bounds(cells)
-        if below.is_empty:
-            rest = cells
-        else:
-            # each cell against only the piece of the layer below under its own bounding box
-            near = np.array([_clip(below, b[0] - 0.1, b[1] - 0.1, b[2] + 0.1, b[3] + 0.1) for b in bx],
-                            dtype=object)
-            rest = shapely.difference(cells, near)
-        out.append((cells, rest, bx))
+        # a layer whose outline GEOS cannot work with ("side location conflict", 17.12 in the lab: the whole
+        # slice stopped) is made valid and tried again; if that fails too, this layer's cells are not checked
+        cell = None
+        for first in (True, False):
+            try:
+                cell = _layer_cells(g, below) if first else \
+                    _layer_cells(_valid(g), _valid(below))
+                break
+            except shapely.errors.GEOSException:
+                continue
+        out.append(cell)
     return out
+
+
+def _valid(g):
+    return as_multipolygon(shapely.make_valid(g).buffer(0)) if not g.is_empty else g
+
+
+def _layer_cells(g, below):
+    """One layer's enclosed empty cells and what of each is not over the layer below (None: no cells)."""
+    polys = polygons_of(g)
+    holes = [Polygon(h) for p in polys for h in p.interiors]
+    if not holes:
+        return None
+    hole_area = shapely.union_all(holes)
+    # the enclosed space is the holes minus any part standing inside them (a polygon nested in a hole);
+    # subtracting only those is far cheaper than subtracting the whole layer
+    shapely.prepare(hole_area)
+    inner = [p for p in polys if hole_area.contains(p.representative_point())]
+    space = hole_area.difference(shapely.union_all(inner)) if inner else hole_area
+    cells = np.array(polygons_of(space), dtype=object)
+    if len(cells) == 0:
+        return None
+    bx = shapely.bounds(cells)
+    if below.is_empty:
+        rest = cells
+    else:
+        # each cell against only the piece of the layer below under its own bounding box
+        near = np.array([_clip(below, b[0] - 0.1, b[1] - 0.1, b[2] + 0.1, b[3] + 0.1) for b in bx],
+                        dtype=object)
+        rest = shapely.difference(cells, near)
+    return cells, rest, bx
 
 
 def _post_chunk(items: list, first: bool, thicken: bool, r_thin: float, min_area: float, check_thin: bool = True) -> list:

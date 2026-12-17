@@ -9161,6 +9161,34 @@ def test_a_geometry_error_in_the_label_checks_never_stops_the_slice(monkeypatch)
         pass                                                # (its own difference of the thin part is older code)
 
 
+def test_a_geometry_error_in_the_suction_cup_check_never_stops_the_slice(monkeypatch):
+    """Reported from the lab, 1.0.740 (17.12): "GEOSException: TopologyException: side location conflict" in the
+    enclosed-cells (suction cup) check stopped the whole slice. The layer is made valid and tried again; if
+    the library still fails, that layer's cells are not checked and the slice goes on."""
+    import shapely.errors
+    from shapely.geometry import box as sbox
+    layer = sla.as_multipolygon(sbox(0, 0, 20, 20).difference(sbox(5, 5, 15, 15)))   # a ring: one closed cell
+    below = sla.as_multipolygon(sbox(0, 0, 20, 20).difference(sbox(8, 8, 12, 12)))
+    good = sla._cavity_cells_chunk([(layer, below)])[0]
+    assert good is not None and len(good[0]) == 1
+    real = shapely.difference
+    calls = {"n": 0}
+
+    def once(a, b, *x, **k):                           # fails on the first try only: made valid, it works
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise shapely.errors.GEOSException("TopologyException: side location conflict")
+        return real(a, b, *x, **k)
+    monkeypatch.setattr(shapely, "difference", once)
+    again = sla._cavity_cells_chunk([(layer, below)])[0]
+    assert again is not None and abs(sum(c.area for c in again[1]) - sum(c.area for c in good[1])) < 1e-6
+
+    def broken(*a, **k):
+        raise shapely.errors.GEOSException("TopologyException: side location conflict")
+    monkeypatch.setattr(shapely, "difference", broken)
+    assert sla._cavity_cells_chunk([(layer, below), (sla.EMPTY, sla.EMPTY)]) == [None, None]
+
+
 def test_clicking_takes_the_part_under_the_cursor_not_the_one_whose_box_is_there(tmp_path):
     """Selecting on a full plate was imprecise: a click that missed every surface took the first part whose
     box the ray entered - dental arches' boxes overlap, so a click between an arch's arms or on a crown
