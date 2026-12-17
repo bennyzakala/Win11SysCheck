@@ -1516,18 +1516,51 @@ class SettingsPanel(QWidget):
         old_tech = self.technology
         wanted = state.get("printer") or ""
         replaced = current_printer(wanted, printers) != wanted
+        same = (self.printer_id, self.material_id, self.quality_id) == \
+            (wanted, state.get("material"), state.get("quality")) and not replaced
+        shape_before = self._panel_shape() if same else None
         if offered(current_printer(wanted, printers), printers):
             self.printer_id = current_printer(wanted, printers)
         self.material_id = state.get("material")
         self.quality_id = state.get("quality")
         self.overrides = {k: v for k, v in self.migrate_overrides(state.get("overrides"), state.get("settings_rev")).items()
                           if k in SCHEMA_BY_KEY and not (replaced and k in PLATE_KEYS)}   # the estimate's plate went with it
+        if same and getattr(self, "_rows", None) and self._panel_shape() == shape_before:
+            # another plate of the same printer and material: only its values change - shown in the rows as they
+            # are (a whole new panel took 1.5-5 s on each plate switch in the lab, Benny 17.12)
+            self._refresh_values()
+            self.changed.emit()
+            return
         self._fill_printers()
         self._fill_dependent()
         self.rebuild()
         if self.technology != old_tech:
             self.technologyChanged.emit(self.technology)
         self.changed.emit()
+
+    # the settings that change which rows the panel has (rebuild then)
+    SHAPE_KEYS = ("technology", "sla_process", "sla_support_preset", "sla_model_type", "sla_format")
+
+    def _panel_shape(self):
+        cfg = self.config()
+        return tuple(cfg.values.get(k) for k in self.SHAPE_KEYS)
+
+    def _refresh_values(self):
+        """Every row shows the value and the changed-mark it has now (no new panel)."""
+        self._refresh_filament_panel()
+        self._fill_plates()
+        cfg = self.config()
+        self._building = True
+        try:
+            for key, row in self._rows.items():
+                row.set_value(cfg[key])
+                modified = key in self.overrides
+                row.reset_btn.setVisible(modified)
+                row.label.setStyleSheet(f"color: {theme.TEXT}; font-weight: 600;" if modified else "")
+        finally:
+            self._building = False
+        self._scope_memo = None
+        self.show_scope()
 
     def config_for(self, state: dict | None) -> Config:
         """The settings a plate with ``state`` (as state() gives it: another plate's own printer, Benny 15.12)

@@ -17030,3 +17030,50 @@ def test_a_finished_task_lets_go_of_what_its_slots_held():
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
                          cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     assert "ok" in out.stdout, out.stdout + out.stderr
+
+
+def test_a_plate_of_the_same_printer_shows_its_values_without_a_new_panel(tmp_path):
+    """Lab 17.12 (738): every plate switch built the whole settings panel again, 1.5-5 s each time. A plate of
+    the same printer and material only shows its own values in the rows that are there."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os, time
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer import primitives
+        from unislicer.gui import main_window as mw
+        w = mw.MainWindow(); w.show(); app.processEvents()
+        w.settings.select_printer("phrozen_sonic_xl_4k_plus"); app.processEvents()
+        w._settings_timer.stop(); w._on_settings_changed()
+        sp = w.settings
+        key = next(k for k, r in sp._rows.items() if r.setting.kind == "float" and k not in sp.SHAPE_KEYS
+                   and not k.startswith(("plate_", "bed_")))
+        base = sp.config()[key]
+        w.add_mesh(primitives.box(20, 20, 5)); app.processEvents()
+        sp.set_value(key, base + 0.5); w._settings_timer.stop(); w._on_settings_changed()
+        w.add_plate(show=True); app.processEvents()
+        sp.set_value(key, base + 1.0); w._settings_timer.stop(); w._on_settings_changed()
+        built = []
+        real = sp.rebuild
+        sp.rebuild = lambda *a, **k: (built.append(1), real(*a, **k))[1]
+        t = time.perf_counter(); w.switch_plate(0); app.processEvents(); dt = time.perf_counter() - t
+        assert not built, "no new panel for a plate of the same printer"
+        assert abs(sp.config()[key] - (base + 0.5)) < 1e-9
+        row = sp._rows[key]
+        assert abs(row.editor_value() - (base + 0.5)) < 1e-6 and row.reset_btn.isVisibleTo(row), row.editor_value()
+        w.switch_plate(1); app.processEvents()
+        assert not built and abs(sp._rows[key].editor_value() - (base + 1.0)) < 1e-6
+        # another printer: the panel is built for it
+        assert sp.select_printer("asiga_max2_53"); w._settings_timer.stop(); w._on_settings_changed()
+        built.clear()
+        w.switch_plate(0); app.processEvents()
+        assert built and sp.printer_id == "phrozen_sonic_xl_4k_plus"
+        print("ok %.3f" % dt, flush=True)
+        w.close(); app.processEvents()
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _home = str(tmp_path / "home")
+    env = dict(os.environ, HOME=_home, USERPROFILE=_home, UNISLICER_NO_SEED="1", UNISLICER_ISOLATED_SETTINGS="1")
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=240, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
