@@ -41,6 +41,18 @@ import atexit as _atexit  # noqa: E402
 _atexit.register(_wait_all_at_exit)
 
 
+def _disconnect_all(*signals) -> None:
+    """Every slot of these signals let go; quiet when a signal has none (PySide warns then)."""
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        for sig in signals:
+            try:
+                sig.disconnect()
+            except (RuntimeError, TypeError):
+                pass
+
+
 class Task(QThread):
     progress = Signal(str, float)
     succeeded = Signal(object)
@@ -51,7 +63,14 @@ class Task(QThread):
         self._fn = fn
         self._cancel = False
         self.started.connect(lambda: _RUNNING.add(self))
-        self.finished.connect(lambda: _RUNNING.discard(self))
+        self.finished.connect(self._let_go)
+
+    def _let_go(self):
+        """Done: its slots are let go. A task lives on as a child of the window, and the slots kept what they
+        closed over - a day's work kept every slice, its job and its models (Benny 17.12: 3.7 GB with the plate
+        empty). The succeeded / failed slots have run by now (queued before this); the finished ones run next."""
+        _RUNNING.discard(self)
+        _disconnect_all(self.progress, self.succeeded, self.failed)
 
     def start(self, *a, **k):
         _RUNNING.add(self)                   # counted from the moment it is asked to start

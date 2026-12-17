@@ -297,6 +297,7 @@ def _in_prep_thread(fn, later: bool = False) -> None:
                     job()
                 except Exception:
                     pass
+                del job              # not kept while it waits for the next one (it held a model's mesh)
         threading.Thread(target=run, name="model-prep", daemon=True).start()
     _PREP_SEQ[0] += 1
     _PREP_QUEUE.put((1 if later else 0, _PREP_SEQ[0], fn))

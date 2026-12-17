@@ -16993,3 +16993,40 @@ def test_each_plate_keeps_its_own_printer(tmp_path):
     out = subprocess.run([sys.executable, "-c", code, str(tmp_path / "printers.unislicer")], capture_output=True,
                          text=True, timeout=300, cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     assert "OK" in out.stdout, out.stdout + out.stderr[-3000:]
+
+
+def test_a_finished_task_lets_go_of_what_its_slots_held():
+    """Lab 17.12: 3.7 GB with the plate empty - every background task (slice, its thin check, supports...)
+    stays a child of the window, and its slots kept what they closed over (the slice, its job, the models).
+    A finished task now lets go of its slots, after they have run."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import gc, time, weakref
+        from PySide6.QtCore import QCoreApplication, QObject
+        app = QCoreApplication([])
+        from unislicer.gui.worker import Task
+        class Big: pass
+        owner = QObject()
+        got, ended = [], []
+        def make():
+            big = Big()
+            def done(res):
+                got.append((res, big is not None))
+            t = Task(lambda progress, cancelled: 42, owner)
+            t.succeeded.connect(done)
+            t.finished.connect(lambda: ended.append(1))
+            t.start()
+            return t, weakref.ref(big)
+        t, ref = make()
+        end = time.time() + 10
+        while time.time() < end and not (ended and ref() is None):
+            app.processEvents(); gc.collect(); time.sleep(0.01)
+        assert got == [(42, True)], got          # the slot ran, with what it held
+        assert ended == [1]                      # and the finished slot too
+        assert ref() is None                     # then all of it was let go
+        assert t.parent() is owner and not t.isRunning()
+        print("ok", flush=True)
+    ''')
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60,
+                         cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    assert "ok" in out.stdout, out.stdout + out.stderr
