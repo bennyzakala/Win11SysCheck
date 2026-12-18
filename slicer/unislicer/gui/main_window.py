@@ -7772,7 +7772,7 @@ class MainWindow(QMainWindow):
     # slice at a third of the bar); hollowing reports inside the slicing and does not move it
     FDM_STAGES = {"slice": (0.0, 0.35), "support": (0.35, 0.45), "hollow": (0.35, 0.45), "paths": (0.45, 0.85),
                   "gcode": (0.85, 0.95), "preview": (0.95, 1.0), "export": (0.0, 0.5), "upload": (0.5, 1.0)}
-    SLA_STAGES = {"support": (0.0, 0.08), "slice": (0.08, 0.97), "hollow": None, "preview": (0.97, 1.0),
+    SLA_STAGES = {"support": (0.0, 0.08), "slice": (0.08, 0.97), "hollow": None, "check": None, "preview": (0.97, 1.0),
                   "export": (0.0, 0.5), "upload": (0.5, 1.0)}
 
     def _on_progress(self, stage, fraction):
@@ -7788,6 +7788,9 @@ class MainWindow(QMainWindow):
             lo, hi = span
             value = int((lo + (hi - lo) * max(0.0, min(1.0, fraction))) * 1000)
             self._bar_to(value)
+        if stage == "check":                     # one step with no fraction of its own: its name alone
+            self.progress_label.setText(tr("stage_check") + "…")
+            return
         self.progress_label.setText(f"{tr('stage_' + stage)} · {int(fraction * 100)}%")
 
     def _bar_to(self, value: int) -> None:

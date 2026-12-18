@@ -793,6 +793,7 @@ STRINGS = {
     "pillars_added": ("✓ נוספו {} עמודונים דקים מתחת לאיים", "✓ {} thin pillars added under islands"),
     "pillars_on": ("עמודון דק יתווסף מתחת לכל אי. פורס שוב לבדיקה", "A thin pillar goes under every island. Slicing again to check"),
     "stage_hollow": ("חלילת המודל", "Hollowing"),
+    "stage_check": ("בדיקת חלקים דקים", "Checking thin parts"),
     "resin_library": ("ספריית שרפים", "Resin library"),
     "filament_library": ("ספריית פילמנטים", "Filament library"),
     "printer_library": ("ספריית מדפסות", "Printer library"),

@@ -433,6 +433,20 @@ def test_hollowing_saves_resin_and_cuts_drain_holes():
     assert any(len(p.interiors) for p in polygons_of(hollow.layers[0]))
 
 
+def test_the_thin_part_check_after_hollowing_is_shown_by_its_own_name():
+    """Benny 18.12: slicing seemed stuck on "Hollowing" - the hollowing was 9 s of a 93 s slice, the rest was
+    the thin-part check and thickening after it, shown under the hollowing's name. That step reports itself."""
+    from unislicer.gui import i18n
+    cfg = profiles.build_config("elegoo_mars3", "resin_standard", "sla_fast",
+                                {"hollow_enable": True, "hollow_wall": 2.0, "drain_holes": 1})
+    mesh = placed(primitives.box(21, 19, 18), 70, 45).world_mesh()     # its own (not cached by another test)
+    stages = []
+    sla.prepare([mesh], cfg, progress=lambda st, f: stages.append(st))
+    assert "hollow" in stages and "check" in stages
+    assert stages.index("check") > stages.index("hollow")
+    assert i18n.STRINGS["stage_check"][1] == "Checking thin parts"
+
+
 def test_islands_are_detected():
     from unislicer.mesh import Mesh
     floating = Mesh.merge([primitives.box(10, 10, 3), primitives.box(4, 4, 3).translated([3, 3, 8])])

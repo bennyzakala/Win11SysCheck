@@ -1701,6 +1701,8 @@ def prepare(meshes: list[Mesh], cfg: Config, progress: Callable[[str, float], No
                     defer_thin and not cfg["sla_thicken_thin"],
                     bool(cfg["sla_thicken_thin"]))
     post = _cache_get(post_key) if post_key else None
+    if post is None:
+        report("check", 0.0)                     # thin parts and enclosed cells: shown as such, not as "Hollowing"
     base_key = post_key[:-1] + (False,) if post_key and post_key[-1] else None
     redo = None
     if post is None:
