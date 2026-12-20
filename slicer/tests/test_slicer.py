@@ -17229,3 +17229,44 @@ def test_arrange_keeps_the_raft_itself_off_the_plates_edge():
     bare = placed(primitives.cylinder(3.1, 4.3), 15, 15)                         # the model alone held off: no
     assert layout.auto_layout([bare], rect, o) == []
     assert layers_outside(sla.prepare([bare.world_mesh()], small).layers, small) is not None
+
+
+def _cut_mask(n=40, name="case_Tissue_1"):
+    """A mask cut off at its side: a surface over [-5, 5] x [-5, 5] at height 0 along three sides and rising
+    over the fourth (x = 5, the cut), with an opening r = 1.5 in the middle."""
+    xs = np.linspace(-5, 5, n + 1)
+    X, Y = np.meshgrid(xs, xs, indexing="ij")
+    Z = 3.4 * (1 - (Y / 5) ** 2) * (1 - ((X - 5) / 10) ** 2)          # a dome, down to 0 but at the cut
+    v = np.column_stack([X.ravel(), Y.ravel(), Z.ravel()])
+    f = []
+    for i in range(n):
+        for j in range(n):
+            a, b, c, d = i * (n + 1) + j, (i + 1) * (n + 1) + j, (i + 1) * (n + 1) + j + 1, i * (n + 1) + j + 1
+            if np.hypot((xs[i] + xs[i + 1]) / 2, (xs[j] + xs[j + 1]) / 2) < 1.5:
+                continue
+            f += [[a, b, c], [a, c, d]]
+    return Mesh(v, np.array(f), name)
+
+
+def test_an_open_gingiva_mask_cut_at_its_side_is_closed_whole_and_every_repair_keeps_the_opening():
+    """The lab 20.12: a mask open also on the side where it was cut off (SFA-SOD260054346 Tissue_1, with a few
+    broken faces on that rim) was left open - no full shape; and with automatic repair on, the quick repair
+    learned from the user ran on loading and lidded Tissue_17's opening shut. The cut side gets a straight
+    wall down to the plane, the broken faces go, and the quick and advanced repairs close a mask the same way."""
+    from unislicer import mesh_tools
+    m = _cut_mask()
+    assert not m.is_watertight()
+    out = mesh_tools.close_open_mask(m)
+    assert out is not None and out.is_watertight()
+    assert not _covers(out, 0.05, 0.07) and _covers(out, 3.3, 0.13)
+    t = out.vertices[out.faces]
+    assert np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2])).sum() > 0
+    # a few broken faces on the cut's rim (a face twice, a sliver over an edge): taken off, then closed
+    bad = np.vstack([m.faces, m.faces[-1:], [[m.faces[-1][0], m.faces[-1][1], 0]]])
+    assert mesh_tools.close_open_mask(Mesh(m.vertices, bad, m.name)).is_watertight()
+    for fix in (lambda x: mesh_tools.repair(x)[0], lambda x: mesh_tools.repair_advanced_closed(x)[0],
+                lambda x: mesh_tools.make_watertight(x)[0]):
+        for part in (_open_mask(), _cut_mask()):
+            got = fix(part)
+            assert got.is_watertight() and not _covers(got, 0.05, 0.07), fix
+    assert _covers(mesh_tools.repair(_open_mask(name="case_Model"))[0], 0.05, 0.07)     # not a mask: lidded
