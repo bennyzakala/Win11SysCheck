@@ -134,6 +134,9 @@ class Client:
         """Start PreFormServer (if it is not already answering) and wait for "READY FOR INPUT"."""
         if self.running():
             return
+        from . import preform_update
+        if preform_update.busy():                 # its folder is being swapped for the approved version
+            raise FormlabsError("PreForm Server is being updated - try again in a minute", "UPDATING")
         if not exe or not os.path.isfile(exe):
             raise FormlabsError("PreFormServer was not found", "NOT_INSTALLED")
         port = self.base.rsplit(":", 1)[-1]

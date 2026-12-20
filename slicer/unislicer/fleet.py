@@ -484,6 +484,10 @@ class FormlabsWatcher:
 
     def poll(self, now: float | None = None) -> list[dict]:
         now = time.time() if now is None else now
+        from . import preform_update
+        if preform_update.busy():                  # being updated: not started again under the update's feet
+            self.note = "starting"
+            return []
         if not self.client.running():
             if not self.exe:
                 self.note = "not_installed"

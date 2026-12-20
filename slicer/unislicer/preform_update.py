@@ -16,6 +16,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import urllib.request
 import zipfile
 
@@ -26,6 +28,16 @@ APPROVED_URL = ("https://downloads.formlabs.com/PreFormServer/Release/3.66.0/"
 
 class UpdateError(RuntimeError):
     pass
+
+
+# set while an update swaps the PreForm Server folder: whatever would start the server (the printers' watch
+# behind All printers / UniSlicer Go) waits - in the lab (20.12) it started it again at once, so the folder
+# was in use and the update failed with "the process cannot access the file"
+UPDATING = threading.Event()
+
+
+def busy() -> bool:
+    return UPDATING.is_set()
 
 
 def exe_version(path: str) -> str:
@@ -57,7 +69,19 @@ def needs_update(installed: str, approved: str = APPROVED) -> bool:
     return _key(installed) < _key(approved)
 
 
-def _stop_running(client=None) -> None:
+def _running_count() -> int:
+    """How many PreFormServer.exe processes run on this computer (Windows; 0 elsewhere or if unknown)."""
+    if sys.platform != "win32":
+        return 0
+    try:
+        out = subprocess.run(["tasklist", "/FI", "IMAGENAME eq PreFormServer.exe", "/NH"], capture_output=True,
+                             text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        return out.lower().count("preformserver.exe")
+    except Exception:
+        return 0
+
+
+def _stop_running(client=None, wait: float = 20.0) -> None:
     try:
         if client is not None:
             client.stop()
@@ -66,6 +90,21 @@ def _stop_running(client=None) -> None:
     if sys.platform == "win32":                   # one started by another program / an earlier UniSlicer
         subprocess.run(["taskkill", "/F", "/IM", "PreFormServer.exe"], capture_output=True,
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        end = time.monotonic() + wait             # taskkill returns before the process is gone
+        while _running_count() and time.monotonic() < end:
+            time.sleep(0.3)
+
+
+def _swap(src: str, dst: str, tries: int = 20, pause: float = 0.5) -> None:
+    """os.replace, tried again for a while: Windows lets go of a closed program's files a moment later."""
+    for k in range(tries):
+        try:
+            os.replace(src, dst)
+            return
+        except OSError:
+            if k == tries - 1:
+                raise
+            time.sleep(pause)
 
 
 def update(exe: str, progress=None, cancelled=None, url: str = APPROVED_URL, approved: str = APPROVED,
@@ -113,19 +152,23 @@ def update(exe: str, progress=None, cancelled=None, url: str = APPROVED_URL, app
             raise UpdateError(f"the download is version {got_version}, not the approved {approved}")
         if progress:
             progress(0.9)
-        _stop_running(client)
-        old = folder + ".old"
-        shutil.rmtree(old, ignore_errors=True)
+        UPDATING.set()                               # nothing starts the server again until the swap is done
         try:
-            os.replace(folder, old)
-        except OSError as e:
-            raise UpdateError(f"PreForm Server is still in use - close it and try again ({e})") from e
-        try:
-            os.replace(os.path.dirname(new_exe), folder)
-        except OSError as e:
-            os.replace(old, folder)                  # back as it was
-            raise UpdateError(f"could not put the new version in place: {e}") from e
-        shutil.rmtree(old, ignore_errors=True)
+            _stop_running(client)
+            old = folder + ".old"
+            shutil.rmtree(old, ignore_errors=True)
+            try:
+                _swap(folder, old)
+            except OSError as e:
+                raise UpdateError(f"PreForm Server is still in use - close it and try again ({e})") from e
+            try:
+                _swap(os.path.dirname(new_exe), folder)
+            except OSError as e:
+                os.replace(old, folder)                  # back as it was
+                raise UpdateError(f"could not put the new version in place: {e}") from e
+            shutil.rmtree(old, ignore_errors=True)
+        finally:
+            UPDATING.clear()
         if progress:
             progress(1.0)
         return os.path.join(folder, os.path.basename(new_exe))

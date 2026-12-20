@@ -14359,13 +14359,14 @@ def test_view_from_below_marks_where_a_model_sits_flush_on_the_plate():
             assert sum(abs(a - b) for a, b in zip(c, other)) > 0.45, (name, c, other)
 
 
-def test_preform_server_is_updated_only_to_the_approved_version(tmp_path):
+def test_preform_server_is_updated_only_to_the_approved_version(tmp_path, monkeypatch):
     """The lab's rule: a new PreForm Server is first checked and approved, then UniSlicer offers it. The version
     is read from PreFormServer.exe itself; only an older one is updated, never past the approved one; the swap
     happens only once the approved zip is downloaded and unpacked - a failure leaves the old one working. The
     approved version is the one the installer downloads."""
     import io, os, re, zipfile
     from unislicer import preform_update as pu
+    monkeypatch.setattr(pu, "_stop_running", lambda client=None, wait=20.0: None)   # never the real server here
 
     def fake_exe(version):
         return b"MZ" + b"\0" * 64 + "ProductVersion".encode("utf-16-le") + b"\0\0" + version.encode("utf-16-le") + b"\0\0"
@@ -17270,3 +17271,47 @@ def test_an_open_gingiva_mask_cut_at_its_side_is_closed_whole_and_every_repair_k
             got = fix(part)
             assert got.is_watertight() and not _covers(got, 0.05, 0.07), fix
     assert _covers(mesh_tools.repair(_open_mask(name="case_Model"))[0], 0.05, 0.07)     # not a mask: lidded
+
+
+def test_preform_server_update_is_not_undone_by_the_printers_watch_starting_it_again(tmp_path, monkeypatch):
+    """The lab 20.12 (748): the update closed PreForm Server, and UniSlicer's printers' watch (the Formlabs cards
+    of All printers / UniSlicer Go) started it again at once - its folder was in use and the swap failed
+    ("the process cannot access the file"). While the folder is swapped nothing starts the server, and a swap
+    Windows refuses for a moment (a closed program's files let go a little later) is tried again."""
+    import os, zipfile
+    from unislicer import preform_update as pu, formlabs, fleet
+    seen = {}
+    monkeypatch.setattr(pu, "_stop_running", lambda client=None, wait=20.0: seen.setdefault("busy", pu.busy()))
+    folder = tmp_path / "PreFormServer"
+    folder.mkdir()
+    exe = folder / "PreFormServer.exe"
+    exe.write_bytes(b"MZ")
+
+    def good_zip(url, path, progress=None):
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("PreFormServer/PreFormServer.exe", b"MZ new")
+    real_replace, fails = os.replace, {"n": 2}
+
+    def flaky(a, b):
+        if fails["n"] and str(a) == str(folder):
+            fails["n"] -= 1
+            raise PermissionError(32, "in use")
+        seen["during"] = pu.busy()
+        return real_replace(a, b)
+    monkeypatch.setattr(os, "replace", flaky)
+    monkeypatch.setattr(pu.time, "sleep", lambda s: None)
+    new = pu.update(str(exe), download=good_zip, approved="")
+    assert open(new, "rb").read() == b"MZ new" and fails["n"] == 0
+    assert seen == {"busy": True, "during": True} and not pu.busy()
+    # while busy: the watch starts nothing, and no start goes through
+    pu.UPDATING.set()
+    try:
+        w = fleet.FormlabsWatcher.__new__(fleet.FormlabsWatcher)
+        w.exe, w.note, w._starting = str(exe), "", None
+        w.client = formlabs.Client(port=1)
+        w._start = lambda: seen.setdefault("started", True)
+        assert w.poll() == [] and "started" not in seen
+        with pytest.raises(formlabs.FormlabsError):
+            formlabs.Client(port=1).start(str(exe))
+    finally:
+        pu.UPDATING.clear()
