@@ -17160,3 +17160,29 @@ def test_an_open_gingiva_mask_is_closed_with_its_opening_left_open():
     other, rep2, ok2 = mesh_tools.make_watertight(_open_mask(name="case_Model"))
     assert ok2 and rep2["steps"][-1][0] != "mask" and _covers(other, 0.05, 0.07)
     assert mesh_tools.close_open_mask(_open_mask(tilt=0.3)) is None
+
+
+def test_supports_or_raft_past_the_plate_are_found_after_slicing_and_stop_the_print():
+    """The lab 20.12: teeth printed with a flat strip where they went past the plate - only the models were
+    checked before slicing; their supports and raft past the edge were cut off without a word. After slicing,
+    whatever of the layers leaves the plate is found; Export / Send / Queue stop with a warning."""
+    import inspect
+    from unislicer.gui import i18n, main_window
+    from unislicer.scene import layers_outside, plate_rect
+    cfg = profiles.build_config("elegoo_mars3", "resin_standard", "sla_fast", {"support_enable": True})
+    x0, y0, x1, y1 = plate_rect(cfg)
+    box = primitives.box(8.3, 7.1, 5.2)
+    edge = placed(box, x0 + 4.2, (y0 + y1) / 2)                 # the model inside, by 0.05 mm
+    assert not out_of_bounds([edge], cfg["bed_x"], cfg["bed_y"], cfg["max_z"], rect=plate_rect(cfg))
+    job = sla.prepare([edge.world_mesh()], cfg)
+    over = layers_outside(job.layers, cfg)
+    assert over is not None and over[0] < x0 and over[2] <= x0 + 0.1        # the raft past the left edge
+    middle = placed(box, (x0 + x1) / 2, (y0 + y1) / 2)
+    assert layers_outside(sla.prepare([middle.world_mesh()], cfg).layers, cfg) is None
+    assert layers_outside([], cfg) is None
+    assert "{}" in i18n.STRINGS["outside_layers"][0] and "{}" in i18n.STRINGS["outside_layers"][1]
+    for fn in (main_window.MainWindow.export, main_window.MainWindow.send_to_printer,
+               main_window.MainWindow.add_plate_to_queue):
+        assert "self._stop_outside(res)" in inspect.getsource(fn)
+    assert "_outside_of_plate(result)" in inspect.getsource(main_window.MainWindow._on_sliced_body)
+    assert "outside_layers" in inspect.getsource(main_window.MainWindow._sla_warnings)

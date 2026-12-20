@@ -7541,6 +7541,46 @@ class MainWindow(QMainWindow):
         self.export_btn.setEnabled(ok)
         self.send_btn.setEnabled(ok)
 
+    def _outside_of_plate(self, result):
+        """Names of the models whose sliced print (supports and raft too) goes past the plate, [] when it
+        cannot tell whose, None when all of it is on the plate. Worked out once per slice. The models near
+        it pulse red."""
+        if not result or result[0] != "sla":
+            return None
+        job, cfg = result[1], result[2]
+        if "_outside" not in job.__dict__:
+            from ..scene import layers_outside
+            try:
+                box = layers_outside(job.layers, cfg)
+            except Exception:
+                box = None
+            names, uids = None, set()
+            if box is not None:
+                names = []
+                for o in self.objects:
+                    if o.role == "cutter":
+                        continue
+                    b = o.world_bounds()            # the model; its supports and raft reach a few mm round it
+                    if b[0, 0] - 6 < box[2] and b[1, 0] + 6 > box[0] and b[0, 1] - 6 < box[3] and b[1, 1] + 6 > box[1]:
+                        names.append(o.name or "model")
+                        uids.add(o.uid)
+            job.__dict__["_outside"] = (names, uids)
+        names, uids = job.__dict__["_outside"]
+        if uids and result is self.result:
+            try:
+                self.viewer.set_alert(set(uids))
+            except Exception:
+                pass
+        return names
+
+    def _stop_outside(self, res) -> bool:
+        """Export / Send / Queue: a print that goes past the plate is not let out (it would print cut)."""
+        names = self._outside_of_plate(res)
+        if names is None:
+            return False
+        QMessageBox.warning(self, tr("slice"), tr("outside_layers").format(", ".join(names) or "-"))
+        return True
+
     def _exportable(self):
         """What Export / Send / Queue use: the current slice, else the last one (the plate changed since)."""
         if self.result is not None:
@@ -7963,6 +8003,7 @@ class MainWindow(QMainWindow):
                 self._later(0, lambda: self.status.setText(
                     tr("cup_fixed") if not left else tr("cup_still").format(len(left))))
         warnings, n = self._show_result(result)
+        self._outside_of_plate(result)            # supports / raft past the plate: those models pulse red
         if warnings:
             self._show_warnings(warnings, result)
         self._fixing = False                     # the slice after a Fix is here: export what it made
@@ -8250,6 +8291,9 @@ class MainWindow(QMainWindow):
     def _sla_warnings(self, job, cfg) -> list[str]:
         warnings = [tr(ENGINE_TEXT[w]) if w in ENGINE_TEXT else self._engine_text(w, cfg) for w in job.warnings]
         warnings = self._print_checks(job) + warnings
+        outside = self._outside_of_plate(("sla", job, cfg))
+        if outside is not None:                  # supports / raft past the plate: first in the list
+            warnings.insert(0, tr("outside_layers").format(", ".join(outside) or "-"))
         if job.saved_ml > 0:
             warnings.insert(0, tr("saved_resin").format(job.saved_ml))
         if job.island_pillars:
@@ -9471,6 +9515,8 @@ class MainWindow(QMainWindow):
         res = self._exportable()
         if res is None:
             return
+        if self._stop_outside(res):
+            return
         if not self._confirm_cups():
             return
         name = export_library.safe_name((self.objects[0].name if self.objects else "print") or "print")
@@ -9646,6 +9692,8 @@ class MainWindow(QMainWindow):
         res = self._exportable()
         if res is None:
             QMessageBox.information(self, tr("queue_title"), tr("queue_slice_first"))
+            return
+        if self._stop_outside(res):
             return
         if not self._confirm_cups():
             return
@@ -10119,6 +10167,8 @@ class MainWindow(QMainWindow):
             return
         res = self._exportable()
         if res is None:
+            return
+        if self._stop_outside(res):
             return
         while True:
             items = [p for p in network.load_printers() if p.kind != "asiga_cure"]   # a curing unit prints nothing

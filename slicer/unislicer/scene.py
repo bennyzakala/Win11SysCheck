@@ -397,6 +397,33 @@ def plate_region(cfg):
     return disk
 
 
+def layers_outside(layers, cfg, tol: float = 0.05):
+    """(x0, y0, x1, y1) round what of the sliced layers - models, supports and raft - leaves the plate, or None.
+    Only the models were checked before slicing: a raft or supports past the edge were cut off by the screen
+    without a word (the lab, 20.12: teeth came out with a flat strip where they went past the plate)."""
+    import shapely
+    geoms = np.array([g for g in layers if g is not None and not g.is_empty], dtype=object)
+    if len(geoms) == 0:
+        return None
+    x0, y0, x1, y1 = plate_rect(cfg)
+    b = shapely.bounds(geoms)
+    out = (b[:, 0] < x0 - tol) | (b[:, 1] < y0 - tol) | (b[:, 2] > x1 + tol) | (b[:, 3] > y1 + tol)
+    region = plate_region(cfg)
+    if region is not None:
+        inside = region.buffer(tol)
+        shapely.prepare(inside)
+        out |= ~shapely.contains(inside, geoms)
+        keep = inside
+    else:
+        keep = shapely.box(x0 - tol, y0 - tol, x1 + tol, y1 + tol)
+    if not out.any():
+        return None
+    over = shapely.union_all([shapely.difference(g, keep) for g in geoms[out]])
+    if over.is_empty or over.area < tol * tol:
+        return None
+    return tuple(float(v) for v in over.bounds)
+
+
 def plate_area(cfg):
     """What layout works in: the plate rectangle, or the round/ring shape."""
     region = plate_region(cfg)

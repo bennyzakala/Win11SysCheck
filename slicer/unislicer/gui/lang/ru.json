@@ -503,6 +503,7 @@
  "Model without supports": "Модель без поддержек",
  "Models on the plate": "Модели на платформе",
  "Models outside the build volume: {}": "Модели вне области печати: {}",
+ "Part of the print (supports / raft) goes past the plate and would not print - move it in: {}": "Часть печати (поддержки / подложка) выходит за пределы платформы и не будет напечатана - сдвиньте внутрь: {}",
  "Models touch or are too close: {}": "Модели касаются или слишком близко: {}",
  "More": "Ещё",
  "Move to…": "Переместить в…",

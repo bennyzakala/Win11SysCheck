@@ -503,6 +503,7 @@
  "Model without supports": "نموذج بلا دعامات",
  "Models on the plate": "النماذج على المنصة",
  "Models outside the build volume: {}": "نماذج خارج منطقة الطباعة: {}",
+ "Part of the print (supports / raft) goes past the plate and would not print - move it in: {}": "جزء من الطباعة (الدعامات / القاعدة) يخرج عن حدود اللوحة ولن يُطبع - حرّكه إلى الداخل: {}",
  "Models touch or are too close: {}": "نماذج متلامسة أو قريبة جدًا: {}",
  "More": "المزيد",
  "Move to…": "نقل إلى…",

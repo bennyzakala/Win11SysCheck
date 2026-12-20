@@ -731,6 +731,8 @@ STRINGS = {
     "overhangs": ("הדגש אזורים תלויים", "Highlight overhangs"),
     "sla_layer_image": ("מסכת השכבה", "Layer mask"),
     "out_of_bounds": ("מודלים מחוץ לאזור ההדפסה: {}", "Models outside the build volume: {}"),
+    "outside_layers": ("חלק מההדפסה (תמיכות / רפסודה) יוצא מגבולות הפלטה ולא יודפס – יש להזיז פנימה: {}",
+                       "Part of the print (supports / raft) goes past the plate and would not print - move it in: {}"),
     "no_models": ("אין מודלים לפריסה", "No models to slice"),
     "load_error": ("לא ניתן לטעון את הקובץ", "Could not load file"),
     "slice_error": ("הפריסה נכשלה", "Slicing failed"),
