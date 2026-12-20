@@ -1090,6 +1090,139 @@ def stitch_paired_rims(mesh: Mesh, gap: float = 0.1) -> tuple[Mesh, int]:
     return out, joined
 
 
+def _directed_rims(faces: np.ndarray) -> list[list[int]]:
+    """The open rims of a surface whose faces wind consistently, each as a closed loop of vertex indices in
+    the direction its faces run along it. [] when a rim cannot be walked as simple loops."""
+    f = np.asarray(faces, dtype=np.int64)
+    u = np.concatenate([f[:, 0], f[:, 1], f[:, 2]])
+    w = np.concatenate([f[:, 1], f[:, 2], f[:, 0]])
+    n = int(max(u.max(), w.max())) + 1
+    fwd = np.sort(u * n + w)
+    rev = w * n + u
+    pos = np.minimum(np.searchsorted(fwd, rev), len(fwd) - 1)
+    open_ = fwd[pos] != rev
+    nxt: dict = {}
+    for a, b in zip(u[open_].tolist(), w[open_].tolist()):
+        if a in nxt:
+            return []                            # two rims through one point: not simple
+        nxt[a] = b
+    loops, used = [], set()
+    for start in nxt:
+        if start in used:
+            continue
+        loop, cur = [], start
+        while cur not in used:
+            used.add(cur)
+            loop.append(cur)
+            cur = nxt.get(cur, -1)
+            if cur < 0:
+                return []
+        if cur != start or len(loop) < 3:
+            return []
+        loops.append(loop)
+    return loops
+
+
+def close_open_mask(mesh: Mesh, flat: float = 0.2) -> Mesh | None:
+    """A gingiva mask sent as an open surface of no thickness (3Shape's "..._Tissue_17" not yet "_fixed"):
+    one flat rim where it sits on the model and the rim of its opening above it. Lidding each rim closed the
+    opening (lab, 20.12: OBV-SOD260053582 Tissue_17). Closed as the "_fixed" masks are: straight walls from
+    the opening's rim down to the plane of the flat rim, and the bottom between the flat rim and those walls -
+    the opening stays open all the way through. None when the mesh is not such a mask."""
+    import shapely
+    from shapely.geometry import Polygon
+    v = np.asarray(mesh.vertices, dtype=np.float64)
+    f = np.asarray(mesh.faces, dtype=np.int64)
+    if len(f) == 0:
+        return None
+    loops = _directed_rims(f)
+    if len(loops) < 2:
+        return None
+    # the flat rim: the loop with the largest spread; its plane (least spread axis)
+    spread = [float(np.ptp(v[lp], axis=0).max()) for lp in loops]
+    k = int(np.argmax(spread))
+    outer = loops[k]
+    inners = [lp for i, lp in enumerate(loops) if i != k]
+    pts = v[outer]
+    c = pts.mean(axis=0)
+    _s, _vals, vt = np.linalg.svd(pts - c, full_matrices=False)
+    nrm = vt[2]
+    if np.abs((pts - c) @ nrm).max() > flat:
+        return None                              # the rim it sits on is not flat
+    side = (v - c) @ nrm
+    if abs(side.max()) < abs(side.min()):        # the normal towards the mask
+        nrm, side = -nrm, -side
+    ax_u, ax_v = vt[0], np.cross(nrm, vt[0])
+
+    def flat2(p):
+        d = p - c
+        return np.stack([d @ ax_u, d @ ax_v], axis=1)
+    holes2, new_v, walls = [], [], []
+    nv = len(v)
+    for lp in inners:
+        if np.min(side[lp]) < -flat:
+            return None                          # an opening below the flat rim: not a mask
+        low = v[lp] - np.outer(side[lp], nrm)    # the opening's rim straight down onto the plane
+        idx = list(range(nv + len(new_v), nv + len(new_v) + len(lp)))
+        new_v += list(low)
+        for j in range(len(lp)):                 # each open edge a -> b gets its wall b, a, a', b'
+            a, b = lp[j], lp[(j + 1) % len(lp)]
+            a2, b2 = idx[j], idx[(j + 1) % len(lp)]
+            walls += [[b, a, a2], [b, a2, b2]]
+        holes2.append((idx, flat2(low)))
+    out2 = flat2(pts)
+    try:
+        poly = Polygon(out2, [h for _i, h in holes2])
+        if not poly.is_valid:
+            return None
+        tris = shapely.get_parts(shapely.constrained_delaunay_triangles(poly))
+    except Exception:
+        return None
+    # the bottom's triangles back to the rims' points (no point added: the triangulation uses the corners)
+    where = {}
+    for i, p in zip(outer, out2):
+        where[(float(p[0]), float(p[1]))] = i
+    for idx, h in holes2:
+        for i, p in zip(idx, h):
+            where[(float(p[0]), float(p[1]))] = i
+    bottom, ccws = [], []
+    for t in tris:
+        xy = np.asarray(t.exterior.coords)[:3]
+        try:
+            bottom.append([where[(float(x), float(y))] for x, y in xy])
+        except KeyError:
+            return None
+        ccws.append((xy[1, 0] - xy[0, 0]) * (xy[2, 1] - xy[0, 1]) - (xy[1, 1] - xy[0, 1]) * (xy[2, 0] - xy[0, 0]) > 0)
+    # the bottom runs the flat rim against its faces: the rim's edge a -> b is b -> a in the bottom
+    a, b = outer[0], outer[1]
+    want = None
+    for tri, ccw in zip(bottom, ccws):
+        if a in tri and b in tri:
+            ia, ib = tri.index(a), tri.index(b)
+            want = ccw if (ib + 1) % 3 == ia else not ccw
+            break
+    if want is None:
+        return None
+    bottom = [tri if ccw == want else [tri[0], tri[2], tri[1]] for tri, ccw in zip(bottom, ccws)]
+    allv = np.vstack([v, np.array(new_v)]) if new_v else v
+    faces = np.vstack([f, np.array(walls, dtype=np.int64).reshape(-1, 3), np.array(bottom, dtype=np.int64)])
+    # a fold in the flat rim: a bottom triangle on the very corners of a surface one - both go (no thickness)
+    key = np.sort(faces, axis=1)
+    _u, inv, cnt = np.unique(key, axis=0, return_inverse=True, return_counts=True)
+    faces = faces[cnt[inv.ravel()] == 1]
+    out = Mesh(allv, faces, mesh.name)
+    if not out.is_watertight():
+        return None
+    g = out.faces
+    d = np.sort(np.concatenate([g[:, 0], g[:, 1], g[:, 2]]) * len(allv) + np.concatenate([g[:, 1], g[:, 2], g[:, 0]]))
+    if np.any(d[1:] == d[:-1]):
+        return None                              # the faces do not wind one way all round
+    t = allv[out.faces]
+    if np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2])).sum() < 0:
+        out = Mesh(allv, out.faces[:, ::-1].copy(), mesh.name)
+    return out
+
+
 def _open_edges(faces: np.ndarray) -> int:
     """Edges of one face only (the rim of a hole)."""
     if len(faces) == 0:
@@ -1244,6 +1377,15 @@ def _make_watertight(mesh: Mesh, deadline: float | None) -> tuple[Mesh, dict, bo
             mesh = stitched
             if mesh.is_watertight():
                 return mesh, {"steps": steps}, True
+    except Exception:
+        pass
+    try:                                         # a gingiva mask sent as an open surface: its opening stays open
+        from .dental_cad import detect_indication
+        if detect_indication(mesh.name or "") == "gingiva":
+            closed = close_open_mask(mesh)
+            if closed is not None:
+                steps.append(("mask", {"faces": len(closed.faces) - len(mesh.faces)}))
+                return closed, {"steps": steps}, True
     except Exception:
         pass
     # what is left open: the attempt with the fewest bad edges, never one worse than the mesh itself (the

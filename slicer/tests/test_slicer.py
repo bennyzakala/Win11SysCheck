@@ -17119,3 +17119,44 @@ def test_a_plate_of_the_same_printer_shows_its_values_without_a_new_panel(tmp_pa
     env = dict(os.environ, HOME=_home, USERPROFILE=_home, UNISLICER_NO_SEED="1", UNISLICER_ISOLATED_SETTINGS="1")
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=240, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def _open_mask(n=48, name="case_Tissue_17", tilt=0.0):
+    """A gingiva mask as an open surface of no thickness: a flat rim at z=0 (r=5), over the top and down into
+    the opening (r=1.5) whose rim is 1 mm above the plane."""
+    rings = [(5.0, 0.0), (4.0, 2.0), (3.0, 3.0), (2.0, 3.0), (1.5, 2.0), (1.5, 1.0)]
+    a = np.linspace(0, 2 * np.pi, n, endpoint=False)
+    v = np.array([[r * np.cos(t), r * np.sin(t), z + tilt * r * np.cos(2 * t)] for r, z in rings for t in a])
+    f = []
+    for k in range(len(rings) - 1):
+        for j in range(n):
+            p, q = k * n + j, k * n + (j + 1) % n
+            f += [[p, q, q + n], [p, q + n, p + n]]
+    return Mesh(v, np.array(f), name)
+
+
+def _covers(mesh, x, y):
+    """Does a straight line up through (x, y) pass through the mesh?"""
+    t = mesh.vertices[mesh.faces][:, :, :2]
+    d = lambda a, b: (b[:, 0] - a[:, 0]) * (y - a[:, 1]) - (b[:, 1] - a[:, 1]) * (x - a[:, 0])
+    s = np.stack([d(t[:, 0], t[:, 1]), d(t[:, 1], t[:, 2]), d(t[:, 2], t[:, 0])], axis=1)
+    return bool(np.any(np.all(s > 0, axis=1) | np.all(s < 0, axis=1)))
+
+
+def test_an_open_gingiva_mask_is_closed_with_its_opening_left_open():
+    """The lab 20.12 (OBV-SOD260053582 Tissue_17): a gingiva mask sent as an open surface was closed with a lid
+    on each rim - the opening closed. Now closed as the "_fixed" masks are: walls straight down from the
+    opening's rim and the bottom around them; the opening stays open all the way through."""
+    from unislicer import mesh_tools
+    m = _open_mask()
+    assert not m.is_watertight() and len(mesh_tools._directed_rims(m.faces)) == 2
+    out, rep, ok = mesh_tools.make_watertight(m)
+    assert ok and out.is_watertight() and rep["steps"][-1][0] == "mask"
+    assert not _covers(out, 0.05, 0.07) and _covers(out, 3.5, 0.13)         # the opening open, the mask solid
+    t = out.vertices[out.faces]
+    assert np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2])).sum() > 0        # outward
+    assert abs(out.vertices[:, 2].min()) < 1e-9                                       # nothing below its plane
+    # a part not named a mask, and a mask whose rim is not flat: lidded as before
+    other, rep2, ok2 = mesh_tools.make_watertight(_open_mask(name="case_Model"))
+    assert ok2 and rep2["steps"][-1][0] != "mask" and _covers(other, 0.05, 0.07)
+    assert mesh_tools.close_open_mask(_open_mask(tilt=0.3)) is None
