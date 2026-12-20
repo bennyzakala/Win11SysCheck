@@ -22,10 +22,10 @@ follows.</li>
 <p>The installer is at:<br><code>https://github.com/bennyzakala/Win11SysCheck/releases/download/unislicer-latest/UniSlicer-Setup.exe</code></p>
 <p>When a new version is out, an {t:upd_available} button appears in the status bar at the bottom of the window. Clicking it
 downloads the version, checks that the file is whole and genuine (SHA-256) and installs it. You can also check
-by hand: {t:more} → {t:upd_check_now}. {t:upd_check_start} checks at every start. PreForm Server (for Send to Formlabs) is only updated to the version checked and approved for UniSlicer: when this computer has an older one, UniSlicer offers the update (once a day), or by hand: {t:more} → {t:pfs_menu}. If it fails, the current one stays.</p>
+by hand: {t:more} → {t:more_g_help} → {t:upd_check_now}. {t:upd_check_start} checks at every start. PreForm Server (for Send to Formlabs) is only updated to the version checked and approved for UniSlicer: when this computer has an older one, UniSlicer offers the update (once a day), or by hand: {t:more} → {t:pfs_menu}. If it fails, the current one stays.</p>
 <p>If the program once closed suddenly during preparation of a heavy plate, on the next start it switches by
 itself to a stable mode that runs the processing on fewer cores (less memory load). To restore full speed:
-{t:more} → {t:safe_mode_menu}. A new project ({t:new_project}) also restores full speed.</p>
+{t:more} → {t:more_g_settings} → {t:safe_mode_menu}. A new project ({t:new_project}) also restores full speed.</p>
 <p>The version number (for example 1.0.215) is shown in the update window and in the job report. Every change
 to the program gets a new number.</p>
 """),
@@ -36,7 +36,7 @@ to the program gets a new number.</p>
 <li>{t:ocp_button} and {t:auto_prepare} - the plate in one click (chapter 10).</li>
 <li>{t:arrange} - arranging on the plate; its arrow opens {t:auto_layout}, {t:lay_fill} and {t:align_menu}.</li>
 <li>{t:duplicate}, {t:delete}, {t:undo} and {t:redo}.</li>
-<li>{t:more} - every other command: projects, export, network, mesh repair, the user guide and more.</li>
+<li>{t:more} - new, open and save project, and every other command in five groups: {t:more_g_export}, {t:more_g_printers}, {t:more_g_model}, {t:more_g_settings} and {t:more_g_help}.</li>
 <li>In the middle: switching between {t:prepare} and {t:preview} (the layers after slicing).</li>
 <li>On the right: {t:assistant}, {t:theme} (light / dark / your lab's logo) and the language (עברית, English,
 Русский, العربية).</li>
@@ -80,7 +80,7 @@ dragging them into the window, or from {t:more} → {t:recent_files}.</p>
 model, splint and more). The type is suggested from the file name: a lab code with a tooth range (such as
 FYQ-SOD…-16-16-1) is a crown or bridge, <code>_Antag</code> is an antagonist, <code>_Tooth_14</code> is a die,
 <code>_Tissue</code> is a gingiva mask. When the name says nothing, the shape decides. You can turn the window
-off with {t:more} → {t:ap_show_menu}.</p>
+off with {t:more} → {t:more_g_settings} → {t:ap_show_menu}.</p>
 <h3>What happens by itself when a file loads</h3>
 <ul>
 <li><b>{t:open_up_menu}</b> - crowns and bridges are turned so the opening faces up (the inside never touches
@@ -90,7 +90,7 @@ a support).</li>
 mended so the crown's opening stays open.</li>
 <li>Every other model keeps the orientation it came with in the file.</li>
 </ul>
-<p>These three are in the {t:more} menu and each can be turned off. Red lines on a model mark an open or broken
+<p>These three are in {t:more} → {t:more_g_settings} and each can be turned off. Red lines on a model mark an open or broken
 mesh ({t:show_defects}); {t:repair_mesh} and {t:repair_advanced} mend it.</p>
 """),
     ("printer", "Printer, material and quality", """
@@ -102,7 +102,7 @@ exposure and motion come from the table for the printer and the layer height.</p
 <p>Under {t:quality} you choose the layer height. Every setting you change is kept; you can save the combination
 as your own profile ({t:save_printer} / {t:save_material}).</p>
 <p><b>Formlabs:</b> Formlabs printers print only jobs PreForm prepared. Choose the printer and the resin (such as
-Grey V5 or White V5), arrange in UniSlicer, and send with {t:more} → {t:fl_menu} (chapter 12).</p>
+Grey V5 or White V5), arrange in UniSlicer, and send with {t:more} → {t:more_g_printers} → {t:fl_menu} (chapter 12).</p>
 """),
     ("place", "Position, orientation and layout", """
 <p><b>Moving:</b> drag a model on the plate, or type a position in the left panel. Height above the plate (Z)
@@ -187,7 +187,7 @@ before slicing. The models' orientation is not changed.</p>
 <p>{t:slice} ({k:slice}) slices the plate into layers. While you work the program slices in the background, so the
 slice is usually ready at once. After slicing, switch to {t:preview}: drag the layer slider or use {k:layer_up}
 and {k:layer_down}, and {t:layers_play} plays the layers. Below them are the print time, the amount of material,
-the weight and the cost; the details are in {t:more} → {t:estimate_title}.</p>
+the weight and the cost; the details are in {t:more} → {t:more_g_export} → {t:estimate_title}.</p>
 <p>The section view cuts the models at the height you choose (or across, X / Y) to look inside.
 {t:pixel_edit} lets you fix pixels in a layer before export.</p>
 {img:preview.png|The layer preview}

@@ -41,10 +41,10 @@ CHAPTERS = (
     ("install", "התקנה ועדכונים", """
 <p>את קובץ ההתקנה מורידים מהכתובת:<br><code>https://github.com/bennyzakala/Win11SysCheck/releases/download/unislicer-latest/UniSlicer-Setup.exe</code></p>
 <p>כשיש גרסה חדשה מופיע בשורת המצב שבתחתית החלון הכפתור {t:upd_available}. לחיצה מורידה את הגרסה, בודקת
-שהקובץ שלם ותקין (חתימת SHA-256) ומתקינה אותה. אפשר גם לבדוק ביד: {t:more} ← {t:upd_check_now}. PreForm Server (לשליחה ל-Formlabs) מתעדכן רק לגרסה שנבדקה ואושרה ל-UniSlicer: כשבמחשב גרסה ישנה יותר, UniSlicer מציע לעדכן (פעם ביום), או ביד: {t:more} ← {t:pfs_menu}. אם העדכון נכשל, הגרסה הקיימת נשארת.
+שהקובץ שלם ותקין (חתימת SHA-256) ומתקינה אותה. אפשר גם לבדוק ביד: {t:more} ← {t:more_g_help} ← {t:upd_check_now}. PreForm Server (לשליחה ל-Formlabs) מתעדכן רק לגרסה שנבדקה ואושרה ל-UniSlicer: כשבמחשב גרסה ישנה יותר, UniSlicer מציע לעדכן (פעם ביום), או ביד: {t:more} ← {t:pfs_menu}. אם העדכון נכשל, הגרסה הקיימת נשארת.
 האפשרות {t:upd_check_start} בודקת בכל הפעלה.</p>
 <p>אם התוכנה נסגרה פעם בפתאומיות באמצע הכנה של פלטה כבדה, בהפעלה הבאה היא עוברת לבד למצב יציב שמריץ את
-העיבוד על פחות ליבות (פחות עומס זיכרון). להחזרת המהירות המלאה: {t:more} ← {t:safe_mode_menu}. פרויקט חדש
+העיבוד על פחות ליבות (פחות עומס זיכרון). להחזרת המהירות המלאה: {t:more} ← {t:more_g_settings} ← {t:safe_mode_menu}. פרויקט חדש
 ({t:new_project}) גם הוא מחזיר למהירות מלאה.</p>
 <p>מספר הגרסה (למשל 1.0.215) מופיע בחלון העדכון ובדו״ח העבודה. כל שינוי בתוכנה מקבל מספר חדש.</p>
 """),
@@ -55,7 +55,7 @@ CHAPTERS = (
 <li>{t:ocp_button} ו{t:auto_prepare} - הכנת הפלטה בלחיצה אחת (פרק 10).</li>
 <li>{t:arrange} - סידור על הפלטה; החץ שלידו פותח את {t:auto_layout}, {t:lay_fill} ו{t:align_menu}.</li>
 <li>{t:duplicate}, {t:delete}, {t:undo} ו{t:redo}.</li>
-<li>{t:more} - כל שאר הפקודות: פרויקטים, ייצוא, רשת, תיקון רשת, חוברת ההדרכה ועוד.</li>
+<li>{t:more} - פרויקט חדש, פתיחה ושמירה, וכל שאר הפקודות בחמש קבוצות: {t:more_g_export}, {t:more_g_printers}, {t:more_g_model}, {t:more_g_settings} ו{t:more_g_help}.</li>
 <li>במרכז: המעבר בין {t:prepare} ל{t:preview} (השכבות אחרי החיתוך).</li>
 <li>בקצה הסרגל: {t:assistant}, {t:theme} (בהיר / כהה / לוגו של המעבדה) ושפה (עברית, English, Русский, العربية).</li>
 </ul>
@@ -94,7 +94,7 @@ CHAPTERS = (
 <p>בפתיחה מופיע חלון {t:ap_title} שבו בוחרים לכל קובץ את הסוג (כתר / גשר, מודל, סד ועוד).
 התוכנה מציעה סוג לפי שם הקובץ: קוד מעבדה עם טווח שיניים (למשל FYQ-SOD…-16-16-1) הוא כתר או גשר,
 <code>_Antag</code> הוא אנטגוניסט, <code>_Tooth_14</code> הוא דאי, <code>_Tissue</code> הוא מסכת חניכיים.
-כשהשם לא אומר כלום, הסוג נקבע לפי הצורה. אפשר לכבות את החלון ב{t:more} ← {t:ap_show_menu}.</p>
+כשהשם לא אומר כלום, הסוג נקבע לפי הצורה. אפשר לכבות את החלון ב{t:more} ← {t:more_g_settings} ← {t:ap_show_menu}.</p>
 <h3>מה התוכנה עושה לבד בטעינה</h3>
 <ul>
 <li><b>{t:open_up_menu}</b> - כתרים וגשרים מסובבים כך שהפתח פונה למעלה (הצד הפנימי לא נוגע בתמיכות).</li>
@@ -103,7 +103,7 @@ CHAPTERS = (
 נשאר פתוח.</li>
 <li>כל שאר המודלים נשארים בכיוון שבו הגיעו מהקובץ.</li>
 </ul>
-<p>שלוש האפשרויות האלה נמצאות בתפריט {t:more} ואפשר לכבות כל אחת. קווים אדומים על מודל מסמנים רשת
+<p>שלוש האפשרויות האלה נמצאות ב{t:more} ← {t:more_g_settings} ואפשר לכבות כל אחת. קווים אדומים על מודל מסמנים רשת
 פתוחה או שבורה ({t:show_defects}); {t:repair_mesh} ו{t:repair_advanced} מתקנים אותה.</p>
 """),
     ("printer", "מדפסת, חומר ואיכות", """
@@ -115,7 +115,7 @@ CHAPTERS = (
 <p>ב{t:quality} בוחרים את עובי השכבה. כל הגדרה שתשנה נשמרת; אפשר לשמור את השילוב כפרופיל משלך
 ({t:save_printer} / {t:save_material}).</p>
 <p><b>Formlabs:</b> מדפסות Formlabs מדפיסות רק עבודות ש-PreForm הכינה. בוחרים את המדפסת ואת השרף
-(למשל Grey V5 או White V5), מסדרים ב-UniSlicer, ושולחים ב{t:more} ← {t:fl_menu} (פרק 12).</p>
+(למשל Grey V5 או White V5), מסדרים ב-UniSlicer, ושולחים ב{t:more} ← {t:more_g_printers} ← {t:fl_menu} (פרק 12).</p>
 """),
     ("place", "מיקום, כיוון וסידור", """
 <p><b>הזזה:</b> גוררים מודל על הפלטה, או מקלידים מיקום בלוח המודלים. גובה מעל הפלטה (Z) מרים את המודל.</p>
@@ -194,7 +194,7 @@ CHAPTERS = (
 <p>{t:slice} ({k:slice}) פורס את הפלטה לשכבות. בזמן העבודה התוכנה חותכת ברקע, כך שהחיתוך לרוב מוכן מיד.
 אחרי החיתוך עוברים ל{t:preview}: גוררים את מחוון השכבות או משתמשים ב-{k:layer_up} ו-{k:layer_down},
 ו{t:layers_play} מנגן את השכבות. מתחת מוצגים זמן ההדפסה, כמות החומר, משקל ועלות;
-הפירוט ב{t:more} ← {t:estimate_title}.</p>
+הפירוט ב{t:more} ← {t:more_g_export} ← {t:estimate_title}.</p>
 <p>תצוגת החתך חותכת את המודלים בגובה שבוחרים (או לרוחב, X / Y) כדי לראות פנימה.
 {t:pixel_edit} מאפשרת לתקן פיקסלים בשכבה לפני הייצוא.</p>
 {img:preview.png|תצוגה מקדימה של השכבות}
@@ -323,7 +323,7 @@ UI = {
            "app_c": "נספח ג׳ - כל ההגדרות", "app_d": "נספח ד׳ - המדפסות בתוכנה", "app_d_short": "נספח ד׳ - המדפסות",
            "always": "הטבלה נבנית מהתוכנה עצמה, כך שהיא תמיד מעודכנת.", "key": "מקש", "action": "פעולה",
            "what": "מה קורה", "default": " (ברירת מחדל)", "rings": "סיבוב מודל", "label": "כיתוב",
-           "switch": "מחליפים שיטה ב{t:more} ← {t:mouse_menu}.",
+           "switch": "מחליפים שיטה ב{t:more} ← {t:more_g_settings} ← {t:mouse_menu}.",
            "settings_tip": "ההגדרות וההסברים נלקחים מהתוכנה (מדפסות שרף: SLA / DLP / LCD / PolyJet).",
            "resin": "הגדרות שרף", "fdm": "הגדרות פילמנט (FDM)", "options": "אפשרויות: ",
            "printers_tip": '{} מדפסות. "שרפים מותאמים" = שרפים שנבדקו למדפסת ומופיעים עם ★.',
@@ -336,7 +336,7 @@ UI = {
            "app_d": "Appendix D - The printers", "app_d_short": "Appendix D - The printers",
            "always": "This table is made from the program itself, so it is always up to date.", "key": "Keys",
            "action": "Action", "what": "What happens", "default": " (default)", "rings": "Turning a model",
-           "label": "Labels", "switch": "Switch the scheme in {t:more} → {t:mouse_menu}.",
+           "label": "Labels", "switch": "Switch the scheme in {t:more} → {t:more_g_settings} → {t:mouse_menu}.",
            "settings_tip": "The settings and their explanations come from the program (resin printers: SLA / DLP / LCD / PolyJet).",
            "resin": "Resin settings", "fdm": "Filament (FDM) settings", "options": "Options: ",
            "printers_tip": '{} printers. "Tested resins" = resins tested on the printer, shown with ★.',

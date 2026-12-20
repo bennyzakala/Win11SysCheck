@@ -1884,5 +1884,9 @@
  "Move {} chosen to a plate…": "انقل {} محددة إلى صفيحة…",
  "Delete this plate": "حذف هذه الصفيحة",
  "Delete plate {} with its {} models?": "حذف الصفيحة {} مع {} من النماذج عليها؟",
- "Plate {} deleted": "تم حذف الصفيحة {}"
+ "Plate {} deleted": "تم حذف الصفيحة {}",
+ "Export, files and reports": "التصدير والملفات والتقارير",
+ "Printers and jobs": "الطابعات والمهام",
+ "Model tools": "أدوات النموذج",
+ "Help and updates": "المساعدة والتحديثات"
 }
