@@ -472,6 +472,11 @@ def raft_allowance(cfg: dict) -> tuple[float, float]:
     if kind != "none":
         lift += max(0.0, float(cfg.get("sla_raft_thickness", 0.0) or 0.0))
     border = 0.0 if kind in ("none", "tiny") else margin * 0.5 if kind == "mini" else margin
+    if kind == "solid_lite":
+        # it follows the outline (+0.8 mm) but bulges 2.2 mm more round a small round part of it: 3 mm, not
+        # the raft margin setting it does not use (a plate arranged by it had its raft 0.7 mm past the edge)
+        from .sla_supports import KNOB_BULGE, LABEL_RAFT_MARGIN
+        border = max(border, KNOB_BULGE + LABEL_RAFT_MARGIN)
     return border, lift
 
 

@@ -3182,9 +3182,28 @@ class MainWindow(QMainWindow):
         """Auto layout of every part with the learned options (used after adding parts). True if all fit."""
         from .. import layout
         opts = self._layout_defaults()
-        options = layout.LayoutOptions(**{k: opts[k] for k in ("strategy", "spacing", "margin", "rotation", "anchor", "sort")})
+        options = self._raft_on_plate(layout.LayoutOptions(**{k: opts[k] for k in ("strategy", "spacing", "margin",
+                                                                                     "rotation", "anchor", "sort")}), cfg)
         self._mark_raft_tabs()
         return not self._layout_off_thread(lambda objs, sel: layout.auto_layout(objs, plate_area(cfg), options))
+
+    @staticmethod
+    def _raft_on_plate(options, cfg):
+        """The iron rule (Benny 14.12, again 20.12): what is printed - the raft - stays the margin from the
+        plate's edge. Arrange kept the MODEL 0.5 mm from it and its 2 mm raft went past the edge (a plate of
+        17.12 printed cut there); the edge margin now grows by the raft's own width, as for jobs from ZOE.
+        The gap between parts stays the user's."""
+        from .. import zoe
+        return zoe.with_allowance(options, zoe.raft_allowance(cfg)[0])
+
+    @staticmethod
+    def _net_of_raft(stats, key, cfg):
+        """A layout's distance to the plate's edge as learned: without the raft's reach, which Arrange adds
+        itself (``_raft_on_plate``) - learned with it, the margin grew by the raft at every Arrange."""
+        if not stats or stats.get(key) is None:
+            return stats
+        from .. import zoe
+        return dict(stats, **{key: max(0.0, float(stats[key]) - zoe.raft_allowance(cfg)[0])})
 
     def _layout_off_thread(self, run):
         """``run(parts, selected)`` - a layout - on copies of the parts, on a background thread, then their new
@@ -3234,6 +3253,7 @@ class MainWindow(QMainWindow):
         if tpl is None:
             self.status.setText(tr("learn_layout_touching"))
             return
+        tpl = self._net_of_raft(tpl, "margin", cfg)
         if not self.assistant.teach_layout(tpl):
             self.status.setText(tr("learn_layout_off"))
             return
@@ -3252,7 +3272,9 @@ class MainWindow(QMainWindow):
         from .. import layout
         opts = self._layout_defaults()
         self._push_undo()
-        options = layout.LayoutOptions(**{k: opts[k] for k in ("strategy", "spacing", "margin", "rotation", "anchor", "sort")})
+        options = self._raft_on_plate(layout.LayoutOptions(**{k: opts[k] for k in ("strategy", "spacing", "margin",
+                                                                                     "rotation", "anchor", "sort")}),
+                                      self.settings.config())
         self._mark_raft_tabs()
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
@@ -3333,8 +3355,9 @@ class MainWindow(QMainWindow):
         self._push_undo()
         cfg = self.settings.config()
         plate = plate_area(cfg)
-        options = layout.LayoutOptions(**{k: opts[k] for k in ("strategy", "spacing", "margin", "rotation", "scope",
-                                                               "anchor", "sort")})
+        options = self._raft_on_plate(layout.LayoutOptions(**{k: opts[k] for k in ("strategy", "spacing", "margin",
+                                                                                     "rotation", "scope", "anchor",
+                                                                                     "sort")}), cfg)
         self._mark_raft_tabs()
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
@@ -8576,7 +8599,8 @@ class MainWindow(QMainWindow):
         if getattr(self, "_layout_pending", False):
             from .. import layout
             self._layout_pending = False
-            learned |= self.assistant.learn_layout(layout.layout_stats(self.objects, plate_rect(cfg)))
+            learned |= self.assistant.learn_layout(self._net_of_raft(layout.layout_stats(self.objects, plate_rect(cfg)),
+                                                                     "edge", cfg))
         if learned:
             self.status.setText(tr("assistant_learned"))
             self._update_learned_note()

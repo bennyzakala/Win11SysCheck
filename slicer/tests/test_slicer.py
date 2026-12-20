@@ -8960,7 +8960,7 @@ def test_arrange_works_on_copies_off_the_window_thread_with_the_same_result(tmp_
         twins[3].locked = True
         cfg = w.settings.config()
         opts = w._layout_defaults()
-        options = layout.LayoutOptions(**{k: opts[k] for k in ("strategy", "spacing", "margin", "rotation", "anchor", "sort")})
+        options = w._raft_on_plate(layout.LayoutOptions(**{k: opts[k] for k in ("strategy", "spacing", "margin", "rotation", "anchor", "sort")}), cfg)
         expected_failed = layout.auto_layout(twins, plate_area(cfg), options)
         w._arrange(cfg); app.processEvents()
         for o, t in zip(objs, twins):
@@ -17186,3 +17186,46 @@ def test_supports_or_raft_past_the_plate_are_found_after_slicing_and_stop_the_pr
         assert "self._stop_outside(res)" in inspect.getsource(fn)
     assert "_outside_of_plate(result)" in inspect.getsource(main_window.MainWindow._on_sliced_body)
     assert "outside_layers" in inspect.getsource(main_window.MainWindow._sla_warnings)
+
+
+def test_arrange_keeps_the_raft_itself_off_the_plates_edge():
+    """The iron rule (Benny 14.12, 20.12): what is printed - the raft - stays 0.5 mm from the plate's edge.
+    Arrange in the main window kept the MODEL 0.5 mm from it and its raft went past the edge (a plate of
+    17.12 printed cut there). Its edge margin now grows by the raft's own reach, as for jobs from ZOE: a
+    "solid lite" raft reaches 3 mm round a small round part, not the 2 mm raft margin it does not use."""
+    import inspect
+    from unislicer import layout, zoe
+    from unislicer.gui import main_window
+    from unislicer.scene import layers_outside, plate_rect
+    cfg = {"technology": "sla", "support_enable": True, "sla_raft_type": "solid_lite", "sla_raft_margin": 2.0,
+           "sla_elevation": 3.0, "sla_raft_thickness": 2.0}
+    assert zoe.raft_allowance(cfg) == (3.0, 5.0)
+    assert zoe.raft_allowance({**cfg, "sla_raft_type": "solid"}) == (2.0, 5.0)
+    opts = main_window.MainWindow._raft_on_plate(layout.LayoutOptions(spacing=1.0, margin=0.5), cfg)
+    assert (opts.spacing, opts.margin) == (1.0, 3.5)                   # the gap between parts stays the user's
+    for fn in (main_window.MainWindow.auto_layout, main_window.MainWindow._arrange,
+               main_window.MainWindow._fill_plate_quick):
+        assert "self._raft_on_plate(" in inspect.getsource(fn)
+    # what is learned from a finished layout is without the raft (else the margin grew at every Arrange)
+    net = main_window.MainWindow._net_of_raft
+    assert net({"edge": 3.5, "gap": 1.0}, "edge", cfg) == {"edge": 0.5, "gap": 1.0}
+    assert net({"margin": 1.0}, "margin", cfg) == {"margin": 0.0} and net(None, "edge", cfg) is None
+    assert "self._net_of_raft(" in inspect.getsource(main_window.MainWindow.learn_layout_now)
+    # sliced: a small round part arranged into a plate's corner has its whole raft on the plate
+    import dataclasses
+    full = profiles.build_config("elegoo_mars3", "resin_standard", "sla_fast",
+                                 {"support_enable": True, "sla_raft_type": "solid_lite"})
+    x0, y0 = plate_rect(full)[:2]
+    small = full.copy().update({"plate_width": 30, "plate_depth": 30, "plate_offset_x": x0 + 15 - full["bed_x"] / 2,
+                                "plate_offset_y": y0 + 15 - full["bed_y"] / 2})
+    rect = plate_rect(small)
+    assert rect[:2] == pytest.approx((x0, y0), abs=0.01)
+    part = placed(primitives.cylinder(3.1, 4.3), 15, 15)
+    o = dataclasses.replace(layout.LayoutOptions(spacing=1.0, margin=0.5), anchor="front_left")
+    assert layout.auto_layout([part], rect, main_window.MainWindow._raft_on_plate(o, small)) == []
+    b = part.world_bounds()
+    assert b[0, 0] >= rect[0] + 3.0 and b[0, 1] >= rect[1] + 3.0                 # held off the corner
+    assert layers_outside(sla.prepare([part.world_mesh()], small).layers, small) is None
+    bare = placed(primitives.cylinder(3.1, 4.3), 15, 15)                         # the model alone held off: no
+    assert layout.auto_layout([bare], rect, o) == []
+    assert layers_outside(sla.prepare([bare.world_mesh()], small).layers, small) is not None
