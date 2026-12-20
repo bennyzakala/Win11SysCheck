@@ -204,7 +204,39 @@ def test_a_linked_computer_leaves_the_phone_to_an_agent_that_publishes_and_relay
     import inspect
     from unislicer.gui import main_window
     src = inspect.getsource(main_window.MainWindow.publish_go)
-    assert "agent.publishes(agent_file)" in src and "agent.merge_own_sends(got) if got is not None else collect()" in src
+    assert "agent.publishes(agent_file)" in src and "agent.with_own_formlabs(agent.merge_own_sends(got)" in src
+    assert "pub.publish(got if got is not None else collect())" in src
+
+
+def test_the_formlabs_printers_of_this_computer_join_the_agents_cards(tmp_path, monkeypatch):
+    """The lab 20.12: no Formlabs printer in "All printers" or on the phone since the agent - the server has no
+    PreForm Server (its agent runs with "formlabs": false) and a fresh agent file replaced this computer's own
+    look. This computer's Formlabs printers are added to the agent's cards; an agent with its own are kept."""
+    import types
+    from unislicer.gui import fleet_dialog
+    dev = {"id": "F4B-1", "product_name": "Form 4B", "printer_status": {"status": "IDLE"}}
+    watcher = types.SimpleNamespace(poll=lambda: [dev], note="")
+    got = agent.with_own_formlabs(_cards(), fleet.Tracker(), watcher)
+    assert [c.key for c in got] == ["xl1", "ls", "formlabs:F4B-1"]
+    assert agent.with_own_formlabs(got, fleet.Tracker(), watcher) == got           # the agent has them: kept
+    assert agent.with_own_formlabs(_cards(), fleet.Tracker(), None)[-1].key == "ls"
+    starting = types.SimpleNamespace(poll=lambda: [], note="starting")
+    assert agent.with_own_formlabs(_cards(), fleet.Tracker(), starting)[-1].key == "formlabs:note"
+    broken = types.SimpleNamespace(poll=lambda: 1 / 0, note="")
+    assert len(agent.with_own_formlabs(_cards(), fleet.Tracker(), broken)) == 2    # never raises
+    # "All printers" with a fresh agent file
+    path = str(tmp_path / "fleet" / "agent.json")
+    monkeypatch.setenv("UNISLICER_AGENT_FILE", path)
+    monkeypatch.setattr(network, "printer_status", lambda p, *a, **k: 1 / 0)       # no printer asked from here
+    store = types.SimpleNamespace(value=lambda k, d=None: d)
+    dlg = types.SimpleNamespace(main=types.SimpleNamespace(store=store), tracker=fleet.Tracker(), queue=None,
+                                formlabs=watcher)
+    assert agent.write_cards(path, _cards())
+    cards = fleet_dialog.FleetDialog._collect_all(dlg, [network.NetPrinter(name="LS+", host="1.2.3.4", kind="chitu")])
+    assert dlg.from_agent and sorted(c.key for c in cards) == ["formlabs:F4B-1", "ls", "xl1"]
+    import inspect
+    from unislicer.gui import main_window
+    assert "agent.with_own_formlabs(got, tracker, watcher)" in inspect.getsource(main_window.MainWindow.zoe_look)
 
 
 def test_the_agent_says_in_its_file_whether_it_publishes_itself(tmp_path):

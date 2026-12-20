@@ -219,7 +219,8 @@ class FleetDialog(QDialog):
         got = agent_cards(self.main)
         if got is not None:
             self.from_agent = True
-            return self.tracker.from_agent(agent.merge_own_sends(got), self.queue)
+            got = agent.with_own_formlabs(agent.merge_own_sends(got), self.tracker, self.formlabs)
+            return self.tracker.from_agent(got, self.queue)
         self.from_agent = False
         cards = fleet.collect(printers, self.tracker, self.queue, formlabs_fn=self.formlabs.poll)
         if self.formlabs.note:

@@ -9594,7 +9594,12 @@ class MainWindow(QMainWindow):
                 if getattr(pub, "quiet", False):
                     pub.quiet, pub.last = False, {}   # taking over: no notification for what is already so
                 # an agent with no way out (the lab's server): its cards go to the phone from here
-                return pub.publish(agent.merge_own_sends(got) if got is not None else collect())
+                if got is not None:                   # + this computer's Formlabs (no PreForm Server on the server)
+                    if self._go_tracker is None:
+                        self._go_tracker = fleet.Tracker()
+                    got = agent.with_own_formlabs(agent.merge_own_sends(got), self._go_tracker,
+                                                  self.fleet_formlabs())
+                return pub.publish(got if got is not None else collect())
             except remote.RemoteError as e:          # offline, not linked: tried again in 30 s
                 return remote.RemoteError(str(e))
 
@@ -9838,7 +9843,7 @@ class MainWindow(QMainWindow):
         def work(progress, cancelled):
             got = agent.read_cards(agent_file)           # the printer agent's look, when fresh: no ask from here
             if got is not None:
-                return got
+                return agent.with_own_formlabs(got, tracker, watcher)
             return fleet.collect(printers, tracker, None, formlabs_fn=watcher.poll if watcher else (lambda: []))
 
         self._zoe_task = Task(work, self)

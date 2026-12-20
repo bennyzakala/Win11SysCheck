@@ -120,6 +120,24 @@ def merge_own_sends(cards, now: float | None = None) -> list:
     return out
 
 
+def with_own_formlabs(cards, tracker, watcher, now: float | None = None) -> list:
+    """The agent's cards with this computer's Formlabs printers added. The lab's server has no PreForm Server
+    (its agent runs with "formlabs": false), so since the agent the Formlabs printers were missing from
+    "All printers" and from the phone: they are read here, from this computer's PreForm Server, as before
+    the agent. An agent that has Formlabs cards itself is kept as it is. Never raises."""
+    cards = list(cards or [])
+    if watcher is None or any(str(c.key).startswith("formlabs:") for c in cards):
+        return cards
+    try:
+        for dev in watcher.poll() or []:
+            cards.append(fleet.formlabs_card(dev, tracker, now))
+        if watcher.note:
+            cards.append(fleet.formlabs_note_card(watcher.note))
+    except Exception:
+        pass
+    return cards
+
+
 # ---- the lab's shared send record (percent and time left for a Phrozen XL, whichever computer sent) ----------
 # Each UniSlicer writes <fleet folder>\sends\<COMPUTER>.json: {host: {"file", "at", "time_s", "printer",
 # "computer"}} - the last print it started on each printer. The agent reads them all: an XL answers only
