@@ -15036,15 +15036,16 @@ def test_models_get_the_dies_wider_deeper_tip():
 
 
 def test_asiga_material_with_no_cure_program_gets_a_blue_note_for_the_flash():
-    """The Flash cures by the material file's [Cure] section, passed on unchanged (as Composer). BJM Uni-P
-    Crown's official file has none: the send window and the message after it say so in blue (the user picked
-    blue over yellow) - only for an Asiga printer with a Flash set up; materials with a program say nothing."""
+    """The Flash cures by the material file's [Cure] section, passed on unchanged (as Composer). A material
+    with none (BJM Uni-P Crown's official file had none; since 21.12 it carries trial values; Asiga DentaSTUDY
+    has none): the send window and the message after it say so in blue (the user picked blue over yellow) -
+    only for an Asiga printer with a Flash set up; materials with a program say nothing."""
     from unislicer import asiga_build
     assert not asiga_build.has_cure_program(b"[Curing]\nX=1\n[Cure]\n;Dose=5\n")
     assert asiga_build.has_cure_program(b"[Cure]\nTemperature=80\nDose=5\n")
     cfg = lambda m, fmt="asiga": {"sla_format": fmt, "asiga_model": "Max 2", "asiga_material": m}
-    assert asiga_build.material_without_cure(cfg("BJM Uni-P Crown_003")) == "BJM Uni-P Crown"
-    for m in ("Asiga DentaFORM Beige", "Asiga DentaMODEL", "Voxelprint Ceramic A1-LT_003", "3Delta Gingiva Mask V01"):
+    assert asiga_build.material_without_cure(cfg("Asiga DentaSTUDY")) == "Asiga DentaSTUDY"
+    for m in ("BJM Uni-P Crown_003", "Asiga DentaFORM Beige", "Asiga DentaMODEL", "Voxelprint Ceramic A1-LT_003", "3Delta Gingiva Mask V01"):
         assert asiga_build.material_without_cure(cfg(m)) == "", m
     assert asiga_build.material_without_cure(cfg("BJM Uni-P Crown_003", "prz")) == ""
     import subprocess, sys, textwrap
@@ -17315,3 +17316,18 @@ def test_preform_server_update_is_not_undone_by_the_printers_watch_starting_it_a
             formlabs.Client(port=1).start(str(exe))
     finally:
         pu.UPDATING.clear()
+
+
+def test_bjm_uni_p_crown_carries_the_trial_cure_program_for_the_flash():
+    """21.12: BJM gives no Asiga Flash/Cure values for UNI-P Crown (only Otoflash G171), so the lab put in a trial
+    program: dose and vacuum as Asiga's DentaTOOTH (provisional crowns), 60 C with the part at least 37 C (BJM's
+    warm wait); the rest of the file is the official one from Asiga's library, line for line."""
+    from unislicer import asiga_build
+    t = asiga_build.load_template("Max 2", "BJM Uni-P Crown_003")
+    raw = t["material_raw"]
+    assert asiga_build.has_cure_program(raw)
+    cure = dict(dict(asiga_build._sections(raw.decode("utf-8-sig")))["Cure"])
+    assert cure == {"Temperature": "60", "Minimum Temperature": "37", "Dose": "15", "Power Level": "100",
+                    "Vacuum": "true", "Vacuum Target": "0.010", "Minimum Vacuum": "0.010", "Gas": "false",
+                    "Gas Cycles": "1"}
+    assert b"Slice Thickness Presets=[0.05, 0.075, 0.1,0.15]" in raw          # the official file's line (was 015)
