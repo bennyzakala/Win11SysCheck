@@ -4,7 +4,7 @@ Cases from ZOE fill the plate the user is on and go on to the next plates by the
 from __future__ import annotations
 
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPen, QPixmap
+from PySide6.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QToolButton, QVBoxLayout, QWidget
 
 from . import theme
@@ -150,39 +150,47 @@ class PlatesCard(QWidget):
 
 class PlateBadge(QWidget):
     """The plate's name over the 3D view: a glass pill - PLATE, the number in a round, "/ N" - and under it the
-    plate's printer (each plate has its own, Benny 15.12)."""
-    PILL = 84
+    plate's printer and material (each plate has its own, Benny 15.12). About half the size since 22.12, with the
+    plates' numbers to click under it (PlateNumbers)."""
+    SCALE = 0.54
+    PILL = 43                                  # the pill's height with its glow
+    CAPTION = 20
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WA_TranslucentBackground)
-        self.number, self.total, self.printer = 1, 1, ""
-        self.setFixedSize(320, self.PILL + 26)
+        self.number, self.total, self.printer, self.material = 1, 1, "", ""
+        self.setFixedSize(420, self.PILL + self.CAPTION + 2)
 
-    def set_plate(self, number: int, total: int, printer: str = ""):
-        if (number, total, printer) != (self.number, self.total, self.printer):
-            self.number, self.total, self.printer = number, total, printer
+    def set_plate(self, number: int, total: int, printer: str = "", material: str = ""):
+        new = (number, total, printer, material)
+        if new != (self.number, self.total, self.printer, self.material):
+            self.number, self.total, self.printer, self.material = new
             self.update()
+
+    def caption(self) -> str:
+        return "  ·  ".join(x for x in (self.printer, self.material) if x)
 
     def paintEvent(self, _e):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        if self.printer:
+        k = self.SCALE
+        if self.caption():
             cap = QFont()
-            cap.setPixelSize(13)
+            cap.setPixelSize(12)
             cap.setBold(True)
             p.setFont(cap)
             fm = p.fontMetrics()
-            text = fm.elidedText(self.printer, Qt.ElideRight, self.width() - 40)
+            text = fm.elidedText(self.caption(), Qt.ElideRight, self.width() - 28)
             w = fm.horizontalAdvance(text) + 24
-            box = QRectF((self.width() - w) / 2, self.PILL - 4, w, 22)
+            box = QRectF((self.width() - w) / 2, self.PILL + 1, w, self.CAPTION)
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(20, 16, 40, 150))
-            p.drawRoundedRect(box, 11, 11)
+            p.setBrush(QColor(20, 16, 40, 170))
+            p.drawRoundedRect(box, 10, 10)
             p.setPen(QColor("#d9d0ff"))
             p.drawText(box, Qt.AlignCenter, text)
-        r = QRectF(34, 6, 252, self.PILL - 12)
+        r = QRectF((self.width() - 252 * k) / 2, 2, 252 * k, 72 * k)
         p.setPen(QPen(QColor(255, 255, 255, 60), 1))
         g = QLinearGradient(r.topLeft(), r.bottomRight())
         g.setColorAt(0, QColor(255, 255, 255, 40))
@@ -190,14 +198,14 @@ class PlateBadge(QWidget):
         p.setBrush(QBrush(g))
         p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
         word = QFont()
-        word.setPixelSize(20)
+        word.setPixelSize(round(20 * k))
         word.setBold(True)
-        word.setLetterSpacing(QFont.AbsoluteSpacing, 5)
+        word.setLetterSpacing(QFont.AbsoluteSpacing, 5 * k)
         p.setFont(word)
         p.setPen(QColor("#e8e3ff"))
-        p.drawText(QRectF(r.left() + 22, r.top(), 110, r.height()), Qt.AlignVCenter | Qt.AlignLeft, "PLATE")
-        d = r.height() - 12
-        circle = QRectF(r.left() + 130, r.top() + 6, d, d)
+        p.drawText(QRectF(r.left() + 22 * k, r.top(), 110 * k, r.height()), Qt.AlignVCenter | Qt.AlignLeft, "PLATE")
+        d = r.height() - 12 * k
+        circle = QRectF(r.left() + 130 * k, r.top() + 6 * k, d, d)
         cg = QLinearGradient(circle.topLeft(), circle.bottomRight())
         cg.setColorAt(0, QColor(theme.ACCENT))
         cg.setColorAt(1, QColor(PINK))
@@ -205,7 +213,7 @@ class PlateBadge(QWidget):
         glow = QColor(PINK)
         glow.setAlpha(70)
         p.setBrush(glow)
-        p.drawEllipse(circle.adjusted(-4, -4, 4, 4))
+        p.drawEllipse(circle.adjusted(-3, -3, 3, 3))
         p.setBrush(QBrush(cg))
         p.drawEllipse(circle)
         num = QFont()
@@ -215,12 +223,69 @@ class PlateBadge(QWidget):
         p.setPen(QColor("#ffffff"))
         p.drawText(circle, Qt.AlignCenter, str(self.number))
         of = QFont()
-        of.setPixelSize(18)
+        of.setPixelSize(12)
         p.setFont(of)
         p.setPen(QColor("#b9a8ff"))
-        p.drawText(QRectF(circle.right() + 10, r.top(), 60, r.height()), Qt.AlignVCenter | Qt.AlignLeft,
+        p.drawText(QRectF(circle.right() + 10 * k, r.top(), 60, r.height()), Qt.AlignVCenter | Qt.AlignLeft,
                    f"/ {self.total}")
         p.end()
+
+
+class PlateNumbers(QWidget):
+    """The plates' numbers under the badge, a click shows that plate (Benny 22.12): 1..N from left to right, ten
+    in a row, the plate shown in pink. Hidden with one plate. Only the rounds take the mouse: between them the
+    3D view is turned and moved as anywhere else."""
+    goto = Signal(int)                         # index of the plate to show
+    SIZE, GAP, ROW = 30, 8, 10
+
+    def __init__(self, below: int = 0, parent=None):
+        super().__init__(parent)
+        self.setObjectName("Overlay")
+        self.setLayoutDirection(Qt.LeftToRight)
+        self.below = below                     # free room kept under the numbers (the hint line)
+        self.buttons: list = []
+        self.index, self.total = -1, 0
+        self.show_state(0, 1)
+
+    def show_state(self, index: int, total: int):
+        if (index, total) == (self.index, self.total):
+            return
+        self.index, self.total = index, total
+        while len(self.buttons) < total:
+            k = len(self.buttons)
+            b = QToolButton(self)
+            b.setText(str(k + 1))
+            b.setFixedSize(self.SIZE, self.SIZE)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setFocusPolicy(Qt.NoFocus)       # the keyboard stays with the 3D view
+            b.setToolTip(tr("plates_goto").format(k + 1))
+            b.clicked.connect(lambda _=False, i=k: self.goto.emit(i))
+            self.buttons.append(b)
+        rows = [range(s, min(s + self.ROW, total)) for s in range(0, total, self.ROW)]
+        step = self.SIZE + self.GAP
+        width = len(rows[0]) * step
+        region = QRegion()
+        for i, row in enumerate(rows):
+            x0 = (width - len(row) * step + self.GAP) // 2
+            for j, k in enumerate(row):
+                b = self.buttons[k]
+                b.move(x0 + j * step, 4 + i * step)
+                b.setStyleSheet(self._style(k == index))
+                region = region.united(QRegion(b.geometry().adjusted(-2, -2, 2, 2), QRegion.Ellipse))
+        for k, b in enumerate(self.buttons):
+            b.setVisible(k < total)
+        self.setFixedSize(width, 4 + len(rows) * step + self.below)
+        self.setMask(region)
+        self.setVisible(total > 1)
+
+    def _style(self, shown: bool) -> str:
+        r = self.SIZE // 2
+        base = f"border-radius: {r}px; font-size: 14px; font-weight: 700; padding: 0;"
+        if shown:
+            return (f"QToolButton {{ {base} color: #ffffff; border: 2px solid #b03a86; background:"
+                    f" qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {theme.ACCENT}, stop:1 {PINK}); }}")
+        return (f"QToolButton {{ {base} color: #d9d0ff; border: 1px solid #7d70b8; background: #1e183a; }}"
+                f" QToolButton:hover {{ color: #ffffff; border: 2px solid {PINK}; background: #3a2f6b; }}")
 
 
 def debounce(parent, ms: int, fn) -> QTimer:

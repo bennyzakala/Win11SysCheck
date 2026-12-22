@@ -1214,15 +1214,19 @@ class MainWindow(QMainWindow):
         self.empty_hint.setAttribute(Qt.WA_TransparentForMouseEvents)
         grid.addWidget(self.empty_hint, 0, 0, Qt.AlignCenter)
 
-        from .plates_panel import PlateBadge
+        from .plates_panel import PlateBadge, PlateNumbers
         bwrap = QWidget()
         bwrap.setObjectName("Overlay")
         bwrap.setAttribute(Qt.WA_TransparentForMouseEvents)
         bwl = QVBoxLayout(bwrap)
-        bwl.setContentsMargins(0, 0, 0, 34)
+        self._badge_box = bwl
         self.plate_badge = PlateBadge()
         bwl.addWidget(self.plate_badge, 0, Qt.AlignHCenter)
         grid.addWidget(bwrap, 0, 0, Qt.AlignBottom | Qt.AlignHCenter)
+        self.plate_numbers = PlateNumbers(below=30)       # over the hint line; the badge stands on them
+        self.plate_numbers.goto.connect(self.switch_plate)
+        grid.addWidget(self.plate_numbers, 0, 0, Qt.AlignBottom | Qt.AlignHCenter)
+        bwl.setContentsMargins(0, 0, 0, 34)
 
         nav = QLabel(tr("hint_nav_chitubox"))
         self._nav_label = nav
@@ -3177,7 +3181,14 @@ class MainWindow(QMainWindow):
             pname = (profiles.load("printers").get(self.settings.printer_id or "", {}) or {}).get("name", "")
         except Exception:
             pname = ""
-        self.plate_badge.set_plate(self.plate_index() + 1, self.plate_count(), pname)
+        try:
+            mname = (profiles.load("materials").get(self.settings.material_id or "", {}) or {}).get("name", "")
+        except Exception:
+            mname = ""
+        n, i = self.plate_count(), self.plate_index()
+        self.plate_badge.set_plate(i + 1, n, pname, mname)
+        self.plate_numbers.show_state(i, n)
+        self._badge_box.setContentsMargins(0, 0, 0, self.plate_numbers.height() if n > 1 else 34)
 
     def _plates_changed(self, now: bool = False):
         if not hasattr(self, "plates_card"):

@@ -17028,6 +17028,22 @@ def test_each_plate_keeps_its_own_printer(tmp_path):
         w.switch_plate(0); app.processEvents()
         assert w.settings.printer_id == xl and (a.x, a.y) == pos, (w.settings.printer_id, (a.x, a.y), pos)
         assert w.plate_settings(1)["printer"] == xl and w.plate_settings(2)["printer"] == asiga
+        # the numbers under the badge (Benny 22.12): a click shows that plate, with its printer and material
+        nums = w.plate_numbers
+        assert nums.isVisible() and [b.text() for b in nums.buttons if b.isVisible()] == ["1", "2", "3"]
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        holder, vis = nums.parentWidget(), [b for b in nums.buttons if b.isVisible()]
+        for i in (2, 1, 0):
+            at = vis[i].mapTo(holder, vis[i].rect().center())
+            assert holder.childAt(at) is vis[i], (i, holder.childAt(at))
+            QTest.mouseClick(vis[i], Qt.LeftButton); app.processEvents()
+            assert w.plate_index() == i == nums.index and w.plate_badge.number == i + 1
+        assert w.plate_badge.material and w.plate_badge.material in w.plate_badge.caption()
+        between = vis[0].mapTo(holder, QPoint(vis[0].width() + nums.GAP // 2, vis[0].height() // 2))
+        assert holder.childAt(between) not in [nums, w.plate_badge, *vis], "the view keeps the mouse between them"
+        foot = w.plate_badge.mapTo(holder, QPoint(0, w.plate_badge.height())).y()
+        assert foot <= vis[0].mapTo(holder, QPoint(0, 0)).y(), "the badge stands over the numbers"
         bpos = (b.x, b.y)
         w.switch_plate(2); app.processEvents()
         assert w.settings.printer_id == asiga and (b.x, b.y) == bpos

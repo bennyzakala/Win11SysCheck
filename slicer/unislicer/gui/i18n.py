@@ -260,6 +260,7 @@ STRINGS = {
     "plates_delete": ("מחק את הפלטה הזו", "Delete this plate"),
     "plates_delete_ask": ("למחוק את פלטה {} עם {} המודלים שעליה?", "Delete plate {} with its {} models?"),
     "plates_deleted": ("פלטה {} נמחקה", "Plate {} deleted"),
+    "plates_goto": ("מעבר לפלטה {}", "Go to plate {}"),
     "plates_n": ("פלטה {} / {}", "plate {} / {}"),
     "plates_busy": ("הפריסה רצה - אפשר לעבור פלטה כשתסתיים", "Slicing - the plate can change when it is done"),
     "plates_new_project": ("פרויקט חדש מסיר את כל {} הפלטות. להמשיך?",
