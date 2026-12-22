@@ -8193,6 +8193,21 @@ def test_new_project_clears_the_plate_and_undo_brings_it_back(tmp_path):
         w.new_project(); w.new_project(); app.processEvents()        # an empty plate: nothing to do
         w.undo(); app.processEvents()
         assert len(w.objects) == 3
+        # the next project: its own steps and plate stay for Ctrl+Z, the project before it is let go
+        import gc, weakref
+        old = [weakref.ref(o) for o in w.objects]
+        w.new_project(); app.processEvents()
+        assert all(r() is not None for r in old)
+        for k in range(2):
+            w.add_mesh(primitives.box(20 + k, 10, 5))
+        app.processEvents()
+        w.new_project(); app.processEvents()
+        w._stop_preslice(); app.processEvents(); gc.collect()
+        assert all(r() is None for r in old), [type(x) for r in old if r() for x in gc.get_referrers(r())]
+        w.undo(); app.processEvents()
+        assert len(w.objects) == 2
+        w.undo(); app.processEvents()
+        assert len(w.objects) == 1                                   # the last project's own steps too
         w._stop_preslice()
         print("OK", flush=True)
     ''')

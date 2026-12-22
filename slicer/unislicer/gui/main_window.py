@@ -198,6 +198,10 @@ class StatTile(QFrame):
             self.on_set()
 
 
+class _ProjectEnd(list):
+    """The undo step New project saves (the whole plate as it was): marks where the next project's steps begin."""
+
+
 class MainWindow(QMainWindow):
     languageSwitchRequested = Signal(str)
     themeChangeRequested = Signal(str, str)     # theme name, logo file
@@ -3192,7 +3196,8 @@ class MainWindow(QMainWindow):
 
     def new_project(self):
         """File > New project (Ctrl+N): an empty plate - every model goes; the printer, the material and the
-        settings stay. One Ctrl+Z brings the whole plate back."""
+        settings stay. One Ctrl+Z brings the whole plate back, and further ones the steps made on it; the
+        projects before it are let go (their models added up all day, ~200 MB after four, lab 22.12)."""
         # a fresh project returns to full speed: the safe (fewer-cores) mode is only a temporary net after a crash
         if getattr(self, "safe_mode_act", None) is not None and not self.safe_mode_act.isChecked():
             self.safe_mode_act.setChecked(True)
@@ -3210,6 +3215,10 @@ class MainWindow(QMainWindow):
             self.status.setText(tr("new_project_empty"))
             return
         self._push_undo()
+        ends = [i for i, snap in enumerate(self._undo[:-1]) if isinstance(snap, _ProjectEnd)]
+        if ends:
+            del self._undo[:ends[-1] + 1]
+        self._undo[-1] = _ProjectEnd(self._undo[-1])
         if self.preview_btn.isChecked():
             self.set_mode("prepare")
         for o in list(self.objects):
