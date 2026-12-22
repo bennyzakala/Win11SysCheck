@@ -169,6 +169,32 @@ def underside_contact(caster: "_Caster", p: np.ndarray) -> np.ndarray | None:
     return np.array([p[0], p[1], float(z[below].max())])
 
 
+ISLAND_REACH = 0.5     # mm to the side an island's own underside is looked for
+
+
+def island_contact(caster: "_Caster", p: np.ndarray) -> np.ndarray | None:
+    """Where a support for an island found at ``p`` (``island_points``) touches: the model's underside on the
+    line through ``p``, else the nearest one up to ``ISLAND_REACH`` mm beside it. None if there is none. (An
+    island at a steep edge: its point missed the part's underside by 0.1-0.3 mm, no support was placed, and on
+    a jaw model the pillar is not allowed either - Fix left the island however often it was pressed.)"""
+    p = np.asarray(p, dtype=np.float64)
+    c = underside_contact(caster, p + [0, 0, 0.3])
+    if c is not None and abs(float(c[2]) - float(p[2])) <= 1.0:
+        return c
+    for r in np.arange(0.1, ISLAND_REACH + 1e-9, 0.1):
+        best = None
+        for a in np.linspace(0, 2 * math.pi, 16, endpoint=False):
+            q = p + [r * math.cos(a), r * math.sin(a), 0.0]
+            z, faces = caster.hits(q[0], q[1])
+            for zz, k in zip(z, faces):
+                d = abs(float(zz) - float(p[2]))
+                if d <= ISLAND_REACH and caster.normals[k, 2] < -0.02 and (best is None or d < best[0]):
+                    best = (d, np.array([q[0], q[1], float(zz)]))
+        if best is not None:
+            return best[1]
+    return None
+
+
 def effective_spacing(cfg: Config) -> float:
     """Grid spacing of support points: the set spacing, tightened or loosened by the density percentage
     (never under the setting's own minimum, 0.5 mm - a 0.01 mm spacing asked for millions of points)."""
@@ -1473,6 +1499,20 @@ def _label_raft_core(feet: list, cfg: Config, pad: float, radii: list | None, ou
         pieces.append(outline_shape.buffer(LABEL_RAFT_MARGIN, quad_segs=8))
     core = unary_union(pieces).buffer(1.0, quad_segs=8).buffer(-1.0, quad_segs=8)   # one smooth piece
     return core.simplify(0.02) if not core.is_empty else core
+
+
+FOOT_PAST_OUTLINE = 2.05   # how far the pads under the outer feet reach past the outline, at most (measured on
+#                            the lab's plates: 0.9-2.02 mm)
+
+
+def solid_lite_reach(outline):
+    """What a "solid lite" raft may cover, from the part's outline alone (for the layout, before the supports
+    exist): the outline with the pads of its outer feet, and the bulges round its small round parts (found as
+    the raft itself finds them - on the outline simplified by 0.02 mm - a little more readily)."""
+    outline = outline.simplify(0.02)
+    knobs = round_knobs(outline, max_r=5.5, min_turn=85.0, min_len=2.2)
+    return unary_union([outline.buffer(FOOT_PAST_OUTLINE, quad_segs=6)] +
+                       [k.buffer(KNOB_BULGE + LABEL_RAFT_MARGIN + 0.1, quad_segs=8) for k in knobs])
 
 
 KNOB_BULGE = 2.2          # how far a "solid lite" raft reaches past a small round part of the outline (mm)

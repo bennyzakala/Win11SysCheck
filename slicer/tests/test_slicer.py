@@ -17226,7 +17226,7 @@ def test_arrange_keeps_the_raft_itself_off_the_plates_edge():
     o = dataclasses.replace(layout.LayoutOptions(spacing=1.0, margin=0.5), anchor="front_left")
     assert layout.auto_layout([part], rect, main_window.MainWindow._raft_on_plate(o, small)) == []
     b = part.world_bounds()
-    assert b[0, 0] >= rect[0] + 3.0 and b[0, 1] >= rect[1] + 3.0                 # held off the corner
+    assert b[0, 0] >= rect[0] + 1.3 and b[0, 1] >= rect[1] + 1.3                 # held off the corner
     assert layers_outside(sla.prepare([part.world_mesh()], small).layers, small) is None
     bare = placed(primitives.cylinder(3.1, 4.3), 15, 15)                         # the model alone held off: no
     assert layout.auto_layout([bare], rect, o) == []
@@ -17331,3 +17331,88 @@ def test_bjm_uni_p_crown_carries_the_trial_cure_program_for_the_flash():
                     "Vacuum": "true", "Vacuum Target": "0.010", "Minimum Vacuum": "0.010", "Gas": "false",
                     "Gas Cycles": "1"}
     assert b"Slice Thickness Presets=[0.05, 0.075, 0.1,0.15]" in raw          # the official file's line (was 015)
+
+
+def test_an_islands_support_finds_the_underside_beside_its_point():
+    """Fix left islands at a steep edge of a jaw model (lab 22.12, plate 3): the point under the island missed
+    the part's own underside by 0.1-0.3 mm, so no support was placed, and a jaw model gets no pillar there."""
+    import inspect
+    from unislicer import sla_supports as ss
+    from unislicer.gui import main_window
+    slab = primitives.box(10, 10, 2).translated([0, 0, 10])
+    lo, hi = slab.bounds
+    caster = ss.caster_for(slab)
+    under = ss.island_contact(caster, np.array([hi[0] - 1, 0.0, lo[2] + 0.02]))
+    assert np.allclose(under, [hi[0] - 1, 0.0, lo[2]], atol=1e-6)                 # straight above: as before
+    beside = np.array([hi[0] + 0.25, 0.0, lo[2] + 0.02])
+    assert ss.underside_contact(caster, beside + [0, 0, 0.3]) is None
+    got = ss.island_contact(caster, beside)
+    assert got is not None and got[2] == pytest.approx(lo[2]) and got[0] <= hi[0] + 1e-6
+    assert np.hypot(*(got - beside)[:2]) <= ss.ISLAND_REACH + 1e-6
+    assert ss.island_contact(caster, np.array([hi[0] + 0.8, 0.0, lo[2]])) is None        # too far: not its own
+    assert ss.island_contact(caster, np.array([hi[0] + 0.25, 0.0, lo[2] - 3])) is None   # another height
+    for fn in (main_window.MainWindow.support_all_islands, main_window.MainWindow._slice_with_islands):
+        assert "island_contact(" in inspect.getsource(fn)
+
+
+def test_a_closed_surface_touching_itself_along_an_edge_is_closed_without_moving_anything():
+    """A jaw base with 3 edges of four faces (its surface touches itself) stayed "not watertight" after 47 s
+    of repairs, and was then remembered as one that cannot be closed: Fix did nothing (lab 22.12)."""
+    from unislicer import mesh_tools
+    a, b = primitives.box(10, 10, 10), primitives.box(10, 10, 10).translated([10, 10, 0])
+    v = np.round(np.vstack([a.vertices, b.vertices]), 6)
+    u, inv = np.unique(v, axis=0, return_inverse=True)
+    f = inv.reshape(-1)[np.vstack([a.faces, np.asarray(b.faces) + len(a.vertices)])]
+    both = Mesh(u, f, "two boxes along one edge")
+    assert not both.is_watertight() and mesh_tools._open_edges(f) == 0
+    closed, rep, ok = mesh_tools.make_watertight(both, 5.0)
+    assert ok and closed.is_watertight() and rep["steps"][0][0] == "parted"
+    assert np.allclose(closed.vertices[:len(u)], u) and np.allclose(closed.bounds, both.bounds)
+    z = [2.0, 7.0]
+    for p, q in zip(slice_mesh(both, z), slice_mesh(closed, z)):
+        assert p.area == pytest.approx(200, abs=0.01) and p.symmetric_difference(q).area < 0.01
+    # each box keeps its own faces: the pairs are the faces with material between them
+    lone, n = mesh_tools.part_touching_edges(Mesh(u, f[1:], "open"))
+    assert n == 0 and len(lone.faces) == len(f) - 1                             # an open mesh is left alone
+    assert mesh_tools.part_touching_edges(a)[1] == 0
+
+
+def test_arrange_keeps_only_the_room_each_raft_really_takes():
+    """Benny arranged five jaw models on a plate by hand where Arrange left one outside (22.12): it kept 3 mm
+    round every part for a raft bulge most parts do not have. The raft built under each part counts now, and
+    without one the most it can cover."""
+    import dataclasses
+    from unislicer import layout, sla_supports, zoe
+    from unislicer.gui import main_window
+    cfg = {"technology": "sla", "support_enable": True, "sla_raft_type": "solid_lite", "sla_raft_margin": 2.0,
+           "sla_elevation": 3.0, "sla_raft_thickness": 2.0}
+    user = layout.LayoutOptions(spacing=1.0, margin=1.0, anchor="front_left", rotation="none")
+    opts = main_window.MainWindow._raft_on_plate(user, cfg)
+    assert (opts.margin, opts.raft_slack, opts.spare_margin, opts.spacing) == (4.0, 3.0, 0.5, 1.0)
+    none = zoe.raft_on_plate(dataclasses.replace(user, margin=0.0), cfg)
+    assert none.margin - none.raft_slack == zoe.EDGE_GAP                        # never under the iron rule
+    solid = zoe.raft_on_plate(user, {**cfg, "sla_raft_type": "solid"})
+    assert solid.margin == 3.0 and solid.raft_slack == 0.0                      # other rafts as before
+    assert zoe.raft_on_plate(user, {**cfg, "support_enable": False}) is user
+    # two 20 mm boxes with rafts 1 mm round them on a 44.5 mm plate: only with the 0.5 mm edge
+    parts = [placed(primitives.box(20, 20, 5), 0, 0) for _ in range(2)]
+    plate = (0.0, 0.0, 44.5, 24.0)
+    fine = dataclasses.replace(opts, step=0.25, spacing=1.0)
+    assert layout.auto_layout(parts, plate, fine)                               # an estimate: no room
+    for o in parts:
+        layout.keep_built_raft(o, layout.footprint(o).buffer(1.0))
+    assert layout.auto_layout(parts, plate, fine) == []
+    prints = [layout.footprint(o) for o in parts]
+    assert prints[0].distance(prints[1]) >= 1.0 - 0.01
+    for o in parts:
+        b = layout.raft_reach(o).bounds
+        assert min(b[0], b[1], plate[2] - b[2], plate[3] - b[3]) >= zoe.EDGE_GAP - 0.01
+    # it turns with the part, goes to the layout's copies, and ends with a change of the supports
+    o = parts[0]
+    twin = o.duplicate()
+    layout.share_built_raft(o, twin)
+    twin.apply_world_rotation(layout._z_rotation(90))
+    assert layout.raft_reach(twin).area == pytest.approx(layout.raft_reach(o).area, rel=1e-6)
+    twin.support_points = np.zeros((1, 3))
+    assert layout.raft_reach(twin).area > layout.raft_reach(o).area + 10
+    assert sla_supports.FOOT_PAST_OUTLINE >= 2.0

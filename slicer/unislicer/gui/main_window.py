@@ -1832,8 +1832,8 @@ class MainWindow(QMainWindow):
                 world, geo = self._support_geometry(o, lift)
                 if "caster" not in geo:
                     geo["caster"] = sla_supports.caster_for(world)
-                contact = sla_supports.underside_contact(geo["caster"], p + [0, 0, 0.3])
-                if contact is None or abs(float(contact[2]) - float(p[2])) > 1.0:
+                contact = sla_supports.island_contact(geo["caster"], p)
+                if contact is None:
                     continue        # not the island's own underside (a surface further down): its pillar holds it
                 # a jaw model too, above its 3 mm zone: Fix is a click - the user's own decision, as "Support all
                 # marks" is (turned into red marks instead, the islands stayed and Fix seemed to do nothing)
@@ -2968,8 +2968,7 @@ class MainWindow(QMainWindow):
         opts = self._layout_defaults()
         options = layout.LayoutOptions(**{k: opts[k] for k in ("strategy", "spacing", "rotation", "anchor", "sort")},
                                        margin=zoe.EDGE_GAP)
-        border, _lift = zoe.raft_allowance(cfg)
-        return plate_area(cfg), zoe.with_allowance(options, border)
+        return plate_area(cfg), zoe.raft_on_plate(options, cfg)
 
     def fill_move_menu(self, menu, objs=None):
         """"Move to plate": every plate (this one greyed), and a new plate."""
@@ -3206,7 +3205,7 @@ class MainWindow(QMainWindow):
         17.12 printed cut there); the edge margin now grows by the raft's own width, as for jobs from ZOE.
         The gap between parts stays the user's."""
         from .. import zoe
-        return zoe.with_allowance(options, zoe.raft_allowance(cfg)[0])
+        return zoe.raft_on_plate(options, cfg)
 
     @staticmethod
     def _net_of_raft(stats, key, cfg):
@@ -3222,6 +3221,7 @@ class MainWindow(QMainWindow):
         places and turns are put on the parts: on the window's thread a full plate froze it ~3 s at every
         Arrange, duplicate and load. Copies, so nothing the window draws or checks meanwhile moves halfway.
         Returns what ``run`` returned, with copies in it changed back to the parts."""
+        from .. import layout
         parts = list(self.objects)
         selected = {id(o) for o in self.selected_objects()}
         twins = []
@@ -3229,6 +3229,7 @@ class MainWindow(QMainWindow):
             c = o.duplicate()
             c.locked = o.locked
             c.__dict__["raft_tab"] = o.__dict__.get("raft_tab", False)
+            layout.share_built_raft(o, c)
             twins.append(c)
         back = {id(c): o for c, o in zip(twins, parts)}
         sel = [c for c, o in zip(twins, parts) if id(o) in selected]
@@ -3249,6 +3250,25 @@ class MainWindow(QMainWindow):
         for o in self.objects:
             o.__dict__["raft_tab"] = bool(on and not o.direct and o.role != "cutter"
                                           and o.config(cfg)["sla_raft_type"] == "raft_label")
+        self._mark_built_rafts(cfg)
+
+    def _mark_built_rafts(self, cfg):
+        """Tell the layout how far each part's own raft reaches, from the supports already built for it (they
+        turn with the part); a part without supports yet gets the layout's estimate."""
+        from shapely.geometry import MultiPoint
+
+        from .. import layout
+        on = (cfg["technology"] == "sla" and cfg["support_enable"] and cfg["sla_raft_type"] == "solid_lite")
+        for o in self.objects:
+            shape = None
+            hit = self._support_cache.get(o.uid) if on and o.role != "cutter" and not o.direct \
+                and o.support_points is not None and len(o.support_points) else None
+            if hit is not None and hit[1] is not None and hit[0] == self._support_key(o, cfg):
+                v = np.asarray(hit[1].transform(self._display_matrix(o)).vertices)
+                v = v[v[:, 2] <= float(cfg["sla_raft_thickness"]) + 0.01]
+                if len(v) > 2:
+                    shape = MultiPoint(v[:, :2]).convex_hull
+            layout.keep_built_raft(o, shape)
 
     def learn_layout_now(self):
         """Assistant › Learn layout: take the arrangement now on the plate as the user's own layout."""
@@ -7526,8 +7546,8 @@ class MainWindow(QMainWindow):
                         continue
                     if "caster" not in geo:
                         geo["caster"] = sla_supports.caster_for(mesh.transform(matrix).translated([0, 0, lift]))
-                    contact = sla_supports.underside_contact(geo["caster"], p + [0, 0, 0.3])
-                    if contact is None or abs(float(contact[2]) - float(p[2])) > 1.0:
+                    contact = sla_supports.island_contact(geo["caster"], p)
+                    if contact is None:
                         continue
                     new.setdefault(mi, (uid, []))[1].append(contact)
                     placed = True

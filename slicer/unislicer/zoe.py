@@ -493,6 +493,23 @@ def with_allowance(options, border: float):
     return dataclasses.replace(options, margin=options.margin + border)
 
 
+def raft_on_plate(options, cfg: dict):
+    """Layout options that keep what is printed ``options.margin`` from the plate's edge (never under
+    ``EDGE_GAP``). A "solid lite" raft follows the part's outline: the layout works out how far each one really
+    reaches (``raft_slack``) - 3 mm kept round every part, for a bulge most do not have, left a jaw model
+    outside a plate that takes it (22.12). When parts still find no room, the edge margin goes down to
+    ``EDGE_GAP``, never below. Other rafts: the raft's margin all round."""
+    import dataclasses
+    border = raft_allowance(cfg)[0]
+    if border <= 0:
+        return options
+    options = dataclasses.replace(options, margin=max(options.margin, EDGE_GAP))
+    out = with_allowance(options, border)
+    if str(cfg.get("sla_raft_type", "") or "") == "solid_lite":
+        out = dataclasses.replace(out, raft_slack=border)
+    return dataclasses.replace(out, spare_margin=max(0.0, options.margin - EDGE_GAP))
+
+
 def too_tall(items, lift: float, max_z: float) -> bool:
     return bool(max_z) and any(float(o.world_size()[2]) + lift > max_z + 1e-6 for o, _ in items)
 
@@ -500,7 +517,8 @@ def too_tall(items, lift: float, max_z: float) -> bool:
 def _usable_area(plate, options) -> float:
     if isinstance(plate, (tuple, list)):
         x0, y0, x1, y1 = (float(v) for v in plate[:4])
-        m = options.margin if (x1 - x0) > 2 * options.margin and (y1 - y0) > 2 * options.margin else 0.0
+        m = options.margin - options.raft_slack - options.spare_margin
+        m = m if (x1 - x0) > 2 * m and (y1 - y0) > 2 * m else 0.0
         return max(0.0, (x1 - x0 - 2 * m) * (y1 - y0 - 2 * m))
     inner = plate.buffer(-options.margin) if options.margin > 0 else plate
     return float((inner if not inner.is_empty else plate).area)

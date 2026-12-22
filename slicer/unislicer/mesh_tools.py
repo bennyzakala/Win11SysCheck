@@ -1,6 +1,7 @@
 """Model editing: extruded text, cutting by height, splitting into parts and mesh repair."""
 from __future__ import annotations
 
+import math
 import os
 import time
 
@@ -1429,6 +1430,83 @@ def _same_turn(a, b) -> bool:
     return any(a == b[k:] + b[:k] for k in range(3))
 
 
+def part_touching_edges(mesh: Mesh, limit: int = 2000) -> tuple[Mesh, int]:
+    """A closed surface that touches itself along an edge (4, 6... faces on it, as many running each way): the
+    faces are paired round the edge, each pair with the material between them, and each pair gets a middle point
+    of its own there. No point moves and no face changes its place: the shape is the same, but every edge now
+    has its two faces. Returns (mesh, edges parted); the mesh as it was when an edge is open or odd.
+    (A jaw base with 3 such edges of 0.05-0.1 mm: 47 s of repairs left it "not watertight".)"""
+    v, f = np.asarray(mesh.vertices, dtype=np.float64), np.asarray(mesh.faces)
+    if len(f) == 0:
+        return mesh, 0
+    e = np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), axis=1)
+    u, inv, cnt = np.unique(e, axis=0, return_inverse=True, return_counts=True)
+    bad = np.flatnonzero(cnt != 2)
+    if not len(bad) or len(bad) > limit or np.any(cnt[bad] % 2):
+        return mesh, 0
+    inv = inv.reshape(-1)
+    touched = np.unique(np.flatnonzero(np.isin(inv, bad)) % len(f))
+    faces = [tuple(int(i) for i in row) for row in f[touched]]        # only these are worked on
+    points, new = [], len(v)
+    for a, b in u[bad].tolist():
+        p, q = v[a], v[b]
+        axis = q - p
+        n = float(np.linalg.norm(axis))
+        if n < 1e-12:
+            return mesh, 0
+        axis = axis / n
+        x = np.cross(axis, np.eye(3)[int(np.argmin(np.abs(axis)))])
+        x /= np.linalg.norm(x)
+        y = np.cross(axis, x)
+        around = []
+        for k, t in enumerate(faces):
+            if a in t and b in t:
+                i = t.index(a)
+                forward = t[(i + 1) % 3] == b
+                third = next(w for w in t if w not in (a, b))
+                d = (v[third] if third < len(v) else points[third - len(v)]) - p
+                around.append((math.atan2(float(d @ y), float(d @ x)) % (2 * math.pi), forward, k, third))
+        around.sort(key=lambda r: (r[0], r[1]))
+        m = len(around)
+        if m < 4 or sum(r[1] for r in around) * 2 != m:
+            return mesh, 0
+        # the outside of a face running a -> b lies on the side of growing angle: its material is between it
+        # and the face before it, so that one must run b -> a. Nested pairs are matched like brackets.
+        start = next((i for i in range(m) if _brackets([around[(i + j) % m][1] for j in range(m)])), None)
+        if start is None:
+            return mesh, 0
+        stack, pairs = [], []
+        for j in range(m):
+            r = around[(start + j) % m]
+            if not r[1]:
+                stack.append(r)
+            else:
+                pairs.append((stack.pop(), r))
+        for pair in pairs:
+            points.append((p + q) / 2)
+            mid, new = new, new + 1
+            for _ang, forward, k, third in pair:
+                s, t = (a, b) if forward else (b, a)
+                faces[k] = (s, mid, third)
+                faces.append((mid, t, third))
+    keep = np.ones(len(f), dtype=bool)
+    keep[touched] = False
+    out = Mesh(np.vstack([v, np.array(points)]), np.vstack([f[keep], np.array(faces, dtype=f.dtype)]), mesh.name)
+    return (out, len(bad)) if out.is_watertight() else (mesh, 0)
+
+
+def _brackets(forward: list) -> bool:
+    depth = 0
+    for x in forward:
+        depth += -1 if x else 1
+        if depth < 0:
+            return False
+    return depth == 0
+
+
+FEW_TOUCHING = 50             # so few self-touching edges are parted at once, before any repair
+
+
 WATERTIGHT_BUDGET = 12.0      # seconds the automatic closing (on load, in every check / slice) may spend
 
 
@@ -1439,6 +1517,7 @@ def _open_memo(mesh: Mesh) -> str:
     import hashlib
     import tempfile
     h = hashlib.blake2b(digest_size=16)
+    h.update(b"2")        # the closing learned something new: what it could not close before is tried again
     h.update(np.ascontiguousarray(mesh.vertices).tobytes())
     h.update(np.ascontiguousarray(mesh.faces).tobytes())
     return os.path.join(tempfile.gettempdir(), "unislicer-open", h.hexdigest())
@@ -1479,6 +1558,20 @@ def make_watertight(mesh: Mesh, budget: float | None = None) -> tuple[Mesh, dict
 
 
 def _make_watertight(mesh: Mesh, deadline: float | None) -> tuple[Mesh, dict, bool]:
+    if 0 < _bad_edges(np.asarray(mesh.faces)) <= FEW_TOUCHING:
+        parted, n = part_touching_edges(mesh)
+        if n:
+            return parted, {"steps": [("parted", {"edges": n})]}, True
+    best, rep, ok = _repair_watertight(mesh, deadline)
+    if not ok:                                   # no repair closed it: many self-touching edges parted too
+        parted, n = part_touching_edges(best)
+        if n:
+            rep["steps"].append(("parted", {"edges": n}))
+            return parted, rep, True
+    return best, rep, ok
+
+
+def _repair_watertight(mesh: Mesh, deadline: float | None) -> tuple[Mesh, dict, bool]:
     steps = []
     try:                                         # duplicate / stray faces over a nearly closed surface
         cleaned, n = drop_stray_faces(mesh)

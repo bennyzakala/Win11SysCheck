@@ -24,6 +24,9 @@ class LayoutOptions:
     scope: str = "all"            # all | selected | outside (only parts off the plate)
     anchor: str = "center"        # center | front_left | back_left | front_right | back_right
     sort: str = "area"            # area | height | name | none
+    raft_slack: float = 0.0       # part of ``margin`` kept for a "solid lite" raft: the raft's real reach is used instead
+    spare_margin: float = 0.0     # part of ``margin`` given up when parts find no room
+    other_corners: bool = True    # parts left: packed from the other corners too
     step: float = 0.0             # search grid for contour placement (mm); 0 = from the plate size
 
 
@@ -268,6 +271,71 @@ def with_raft_tab(o: SceneObject, shape, turn: float = 0.0):
         return shape
 
 
+def keep_built_raft(o: SceneObject, shape) -> None:
+    """The raft already built under the part (plate coordinates; None = not built): the layout then uses it
+    instead of an estimate, as long as the part keeps its mesh, tilt and support points."""
+    if shape is None or shape.is_empty:
+        o.__dict__.pop("_built_raft", None)
+        return
+    mat = o.world_matrix()
+    o.__dict__["_built_raft"] = (np.linalg.inv(mat[:3, :3]), affinity.translate(shape, -mat[0, 3], -mat[1, 3]),
+                                 o.mesh, o.support_points)
+
+
+def _same_points(a, b) -> bool:
+    return a is b or (a is not None and b is not None and np.array_equal(a, b))
+
+
+def share_built_raft(o: SceneObject, twin: SceneObject) -> None:
+    """The same for a copy of the part the layout works on (its points are a copy of the part's)."""
+    got = o.__dict__.get("_built_raft")
+    twin.__dict__.pop("_built_raft", None)
+    if got is not None and got[2] is o.mesh and _same_points(got[3], o.support_points):
+        twin.__dict__["_built_raft"] = (got[0], got[1], twin.mesh, twin.support_points)
+
+
+def _turned(rot, inv, shape, mat):
+    """``shape`` kept at another turn (``inv``: that turn undone) as the part is now; None when the part was
+    tilted or scaled since."""
+    t = rot @ inv
+    if abs(t[2, 2] - 1) > 1e-6 or not np.allclose(t @ t.T, np.eye(3), atol=1e-6) or np.linalg.det(t) < 0:
+        return None
+    return affinity.affine_transform(shape, [t[0, 0], t[0, 1], t[1, 0], t[1, 1], mat[0, 3], mat[1, 3]])
+
+
+def raft_reach(o: SceneObject):
+    """A "solid lite" raft's outline under the part as it is turned now, in plate coordinates: the raft built
+    under it, else what one may cover at most. Kept per part; another turn about Z is the known one turned."""
+    from .sla_supports import _tooth_sections, solid_lite_reach
+    mat = o.world_matrix()
+    rot = mat[:3, :3]
+    built = o.__dict__.get("_built_raft")
+    if built is not None and built[2] is o.mesh and _same_points(built[3], o.support_points):
+        shape = _turned(rot, built[0], built[1], mat)
+        if shape is not None:
+            return shape
+    store = o.mesh.__dict__.setdefault("_raft_reach", {})
+    if store.get("_v") is not o.mesh.vertices:
+        store.clear()
+        store["_v"] = o.mesh.vertices
+        store["shapes"] = []
+    for inv, kept in store["shapes"]:
+        shape = _turned(rot, inv, kept, mat)
+        if shape is not None:
+            return shape
+    try:
+        outline = _tooth_sections(o.world_mesh(), 16)
+    except Exception:
+        outline = Polygon()
+    base = footprint(o)
+    outline = base if outline.is_empty else outline
+    # the raster outline too: it covers what lies between the sections
+    shape = unary_union([solid_lite_reach(outline), base.buffer(1.0, quad_segs=6)])
+    shape = affinity.translate(shape.simplify(0.02), -mat[0, 3], -mat[1, 3])
+    store["shapes"] = store["shapes"][-5:] + [(np.linalg.inv(rot), shape)]
+    return affinity.translate(shape, mat[0, 3], mat[1, 3])
+
+
 CROWN_GAP = 4.0     # mm between two crowns / bridges (Benny 14.12, an iron rule); models keep the user's own gap
 
 
@@ -313,6 +381,11 @@ def _place_contour(objs, fixed, rect, opt: LayoutOptions, region=None) -> list[S
     ``region`` limits placement to a round plate or a ring tray."""
     def half(o):                                   # each part grown by half its own gap
         return part_gap(o, opt.spacing) / 2
+    # a "solid lite" raft's real reach: the margin goes round it, not round the part (rectangular plates)
+    real_raft = opt.raft_slack > 0 and region is None
+    if real_raft:
+        s = opt.raft_slack
+        rect = (rect[0] - s, rect[1] - s, rect[2] + s, rect[3] + s)
     rx0, ry0, rx1, ry1 = rect
     # the gap is between parts only: at the plate's edge the margin alone counts (Benny 14.12: what is printed
     # 0.5 mm from the edge), so the grid reaches half the largest gap past the margin, and each part may use
@@ -345,6 +418,10 @@ def _place_contour(objs, fixed, rect, opt: LayoutOptions, region=None) -> list[S
         occ_f = np.fft.rfft2((occ | edge(half(o))).astype(np.float32))
         best = None
         grown = with_raft_tab(o, base, 0.0).buffer(half(o), quad_segs=4)   # grown once; a turn of it is the same
+        raft = None
+        if real_raft:                    # a part with a raft type of its own: the whole margin round it
+            own = (getattr(o, "settings", None) or {}).get("sla_raft_type")
+            raft = (raft_reach(o) if own in (None, "", "solid_lite") else base.buffer(opt.raft_slack)).convex_hull
         for ang in _rotations(opt.rotation):
             shape = affinity.rotate(grown, ang, origin=c) if ang else grown
             sx0, sy0, sx1, sy1 = shape.bounds
@@ -356,6 +433,11 @@ def _place_contour(objs, fixed, rect, opt: LayoutOptions, region=None) -> list[S
             pad[:m.shape[0], :m.shape[1]] = m
             overlap = np.fft.irfft2(occ_f * np.conj(np.fft.rfft2(pad)), s=(H, W))
             ok = overlap[:H - mh + 1, :W - mw + 1] < 0.5
+            if raft is not None:
+                bx0, by0, bx1, by1 = (affinity.rotate(raft, ang, origin=c) if ang else raft).bounds
+                px, py = x0 + np.arange(ok.shape[1]) * res - sx0, y0 + np.arange(ok.shape[0]) * res - sy0
+                ok = ok & (((by0 + py >= ry0 - 1e-6) & (by1 + py <= ry1 + 1e-6))[:, None]
+                           & ((bx0 + px >= rx0 - 1e-6) & (bx1 + px <= rx1 + 1e-6))[None, :])
             if not ok.any():
                 continue
             rows, cols = np.nonzero(ok)
@@ -424,12 +506,35 @@ def _split_plate(plate, margin: float):
 
 def auto_layout(objects: list[SceneObject], plate, opt: LayoutOptions,
                 selected: list[SceneObject] | None = None) -> list[SceneObject]:
-    """Lay out parts on ``plate``: a rectangle (x0, y0, x1, y1) or a round / ring shape (shapely).
-    Returns the parts that could not be placed."""
+    """Lay out parts on ``plate``: a rectangle (x0, y0, x1, y1) or a round / ring shape (shapely). When some
+    find no room, once more with ``spare_margin`` less at the edge. Returns the parts not placed."""
+    if opt.spare_margin <= 0:
+        return _auto_layout(objects, plate, opt, selected)
+    start = [(o, o.state()) for o in objects]
+    # the smaller margin (it is allowed) is tried before the other corners: the user's own corner stays
+    failed = _auto_layout(objects, plate, LayoutOptions(**{**opt.__dict__, "other_corners": False}), selected)
+    if not failed:
+        return failed
+    first = [o.state() for o, _ in start]
+    for o, st in start:
+        o.restore(st)
+    less = LayoutOptions(**{**opt.__dict__, "margin": opt.margin - opt.spare_margin, "spare_margin": 0.0})
+    again = _auto_layout(objects, plate, less, selected)
+    if len(again) < len(failed):
+        return again
+    for (o, _), st in zip(start, first):
+        o.restore(st)
+    return failed
+
+
+def _auto_layout(objects: list[SceneObject], plate, opt: LayoutOptions,
+                 selected: list[SceneObject] | None = None) -> list[SceneObject]:
     plate, region = _split_plate(plate, opt.margin)
     x0, y0, x1, y1 = plate
     m = opt.margin if (x1 - x0) > 2 * opt.margin and (y1 - y0) > 2 * opt.margin else 0.0
     rect = (x0 + m, y0 + m, x1 - m, y1 - m)
+    if m < opt.raft_slack:               # a plate too small for the margin: none kept
+        opt = LayoutOptions(**{**opt.__dict__, "raft_slack": m})
     if opt.step <= 0:
         opt = LayoutOptions(**{**opt.__dict__, "step": max(0.5, min(x1 - x0, y1 - y0) / 120)})
     parts = [o for o in objects if o.role != "cutter"]
@@ -494,7 +599,7 @@ def _place_with_fallback(movable, fixed, rect, opt: LayoutOptions, region=None) 
     arrangement that fits the most parts (the chosen anchor wins ties)."""
     start = [o.state() for o in movable]
     failed = _place_contour(movable, fixed, rect, opt, region)
-    if not failed:
+    if not failed or not opt.other_corners:
         return failed
     best = (len(failed), [o.state() for o in movable], failed)
     for anchor in ("front_left", "back_left", "front_right", "back_right"):
@@ -523,6 +628,7 @@ def fill_plate(objects: list[SceneObject], source: SceneObject, plate, opt: Layo
     added = []
     for _ in range(limit):
         dup = source.duplicate()
+        share_built_raft(source, dup)
         rest = _place_contour([dup], [o for o in objects + added if o.role != "cutter"],
                               _inner(plate, opt.margin), opt, region)
         if rest:

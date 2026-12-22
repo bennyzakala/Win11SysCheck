@@ -517,7 +517,7 @@ class ZoeDialog(QDialog):
         for _case, items in groups:
             for o, _k in items:
                 o.__dict__["raft_tab"] = tab
-        return plate_area(cfg), zoe.with_allowance(options, border), border, lift, float(cfg.get("max_z", 0) or 0)
+        return plate_area(cfg), zoe.raft_on_plate(options, cfg), border, lift, float(cfg.get("max_z", 0) or 0)
 
     def _plate_and_options(self):
         plate, options, _b, _l, _z = self._fit_setup([])
