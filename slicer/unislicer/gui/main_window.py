@@ -2761,11 +2761,55 @@ class MainWindow(QMainWindow):
         freed is handed back to the system (a cleared plate still showed ~1.9 GB in Task Manager, ~1.0 GB of
         it nothing held). Not while a slice or a support build still uses them."""
         from .. import memory
-        busy = (self.task is not None and self.task.isRunning()) or \
-            (getattr(self, "_sup_task", None) is not None and self._sup_task.isRunning())
-        if not busy:
+        self._fix_result = None
+        old = self._running_tasks()
+        pre = self.__dict__.get("_pre_task")
+        if pre in old:
+            pre.cancel()                             # sliced ahead for a plate that is gone
+        if not old:
             memory.forget_plate_caches()
-        self._later(300, memory.give_back)
+            self._later(300, memory.give_back)
+        # ... and once more when the work still running for that plate has ended: it was skipped then, and a
+        # pre-slice ending after New project filled the caches again (~0.5 GB stayed, lab 22.12)
+        self._later(1500, lambda: self._release_rest(old, pre))
+
+    def _running_tasks(self) -> list:
+        """The slice, pre-slice, support builds and checks running now."""
+        out = []
+        for name in ("task", "_pre_task", "_sup_task", "_auto_island_task", "_thin_task", "_colmap_task"):
+            t = self.__dict__.get(name)
+            try:
+                if t is not None and t not in out and t.isRunning():
+                    out.append(t)
+            except RuntimeError:                     # Qt's side of an ended task is gone
+                continue
+        return out
+
+    def _release_rest(self, old: list, pre=None):
+        from .. import memory, parallel
+        running = self._running_tasks()
+        if any(t in running for t in old):
+            self._later(300, lambda: self._release_rest(old, pre))
+            return
+        # the next plate already being worked on, or sliced ahead: its work is in the caches now, they stay
+        if old and not running and self.__dict__.get("_pre_task") in (None, pre) and self.result is None:
+            memory.forget_plate_caches()
+        memory.give_back()
+        if not running:
+            parallel.trim_workers()
+        log = self.__dict__.get("_stall_log")
+        if log is not None and not self.objects and not running:      # an empty plate: what still stays, noted
+            from .perflog import memory_mb
+            memory.note_kept(os.path.dirname(log.path), mem_mb=memory_mb(), undo=len(self._undo),
+                             plates=self.plate_count())
+
+    def _trim_workers_when_idle(self):
+        """A while after a slice: the worker processes give back what they kept of it."""
+        from .. import parallel
+        if self._running_tasks():
+            self._worker_trim_timer.start()
+        else:
+            parallel.trim_workers()
 
     # ================================================================ plates (Benny 14.12)
     # The window holds several plates; the one shown is self.objects (with its slice, undo and redo), the others
@@ -8065,6 +8109,12 @@ class MainWindow(QMainWindow):
         self._update_export()
         from .. import memory
         self._later(1500, memory.give_back)      # what slicing used and freed goes back to the system
+        if self.__dict__.get("_worker_trim_timer") is None:
+            self._worker_trim_timer = QTimer(self)
+            self._worker_trim_timer.setSingleShot(True)
+            self._worker_trim_timer.setInterval(30_000)
+            self._worker_trim_timer.timeout.connect(self._trim_workers_when_idle)
+        self._worker_trim_timer.start()
         self.status.setText(f"{tr('stat_layers')}: {n} · {tr('estimate_note')}")
         self.set_mode("preview", slice_if_needed=False)
         self._on_layer(n - 1)
@@ -8269,6 +8319,8 @@ class MainWindow(QMainWindow):
         """Slice again once (not once per fix) so the check shows what is left."""
         if getattr(self, "_batch_fix", False):
             return
+        self._fix_result = None                      # the fixes have used it: the old slice is let go (it was
+        #                                              kept until the next Fix, also after New project)
         self.status.setText(tr("check_fixing"))
         if not getattr(self, "_fix_slice_pending", False):
             self._fix_slice_pending = True

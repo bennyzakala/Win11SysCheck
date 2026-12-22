@@ -5,6 +5,7 @@ import multiprocessing
 import os
 import sys
 import threading
+import time
 from concurrent.futures import Future, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from typing import Callable, Iterable, Sequence
@@ -115,6 +116,31 @@ def terminate(final: bool = False) -> None:
     except Exception:
         pass
     _end(procs)
+
+
+def _trim_here() -> None:
+    """In a worker process: let go of what it kept from its last jobs. The short wait leaves the next of these
+    jobs to another worker."""
+    from . import memory
+    memory.forget_plate_caches()
+    memory.give_back()
+    time.sleep(0.3)
+
+
+def trim_workers() -> bool:
+    """Idle worker processes give back the memory of their last jobs (8 of them held ~2.1 GB between them in
+    the lab, doing nothing). Only when no job runs in them; no workers are started for it, and nothing waits."""
+    with _lock:
+        ex = _pool
+        if ex is None or _active or _final:
+            return False
+        n = len(getattr(ex, "_processes", None) or {})
+    try:
+        for _ in range(n):
+            ex.submit(_trim_here)
+    except Exception:                    # the pool ended meanwhile
+        return False
+    return n > 0
 
 
 def chunk_ranges(n: int, min_chunk: int, max_chunks: int) -> list[tuple[int, int]]:

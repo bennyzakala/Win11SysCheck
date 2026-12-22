@@ -17416,3 +17416,73 @@ def test_arrange_keeps_only_the_room_each_raft_really_takes():
     twin.support_points = np.zeros((1, 3))
     assert layout.raft_reach(twin).area > layout.raft_reach(o).area + 10
     assert sla_supports.FOOT_PAST_OUTLINE >= 2.0
+
+
+def test_new_project_lets_go_of_the_slice_kept_for_fix_and_of_late_work(tmp_path):
+    """2.15 GB stayed after New project (lab 22.12): the slice before a Fix was kept until the next Fix, the
+    caches were not cleared while work for the old plate still ran, and idle workers kept their last jobs."""
+    import subprocess
+    import sys
+    import textwrap
+    code = textwrap.dedent('''
+        import json, os, time
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer import memory, primitives, sla, sla_supports
+        from unislicer.gui.main_window import MainWindow
+        from unislicer.gui.worker import Task
+        def spin(cond, limit=20):
+            t = time.time()
+            while not cond() and time.time() - t < limit:
+                app.processEvents(); time.sleep(0.01)
+            assert cond()
+        w = MainWindow(); app.processEvents()
+        w.add_mesh(primitives.box(10, 10, 5)); app.processEvents()
+        state = {"stop": False}
+        def late(progress, cancelled):                 # work for the old plate, ending after New project
+            while not state["stop"]:
+                time.sleep(0.01)
+            sla_supports.caster_for(primitives.box(5, 5, 5)); sla._cache_put(("x",), [1])
+        t = Task(late, w); w._sup_task = t; t.start()
+        spin(t.isRunning)
+        w._fix_result = ("sla", object(), None)
+        w.new_project()
+        assert w._fix_result is None
+        state["stop"] = True
+        spin(lambda: not t.isRunning())
+        w._sup_task = None
+        assert sla._cache
+        spin(lambda: not sla._cache and not sla_supports._CASTERS)
+        w._fix_result = ("sla", object(), None); w.slice = lambda: None
+        w._after_fix()
+        assert w._fix_result is None                    # used by the fixes: let go at once
+        memory.note_kept(os.environ["HOME"], mem_mb=1)
+        line = json.loads(open(os.path.join(os.environ["HOME"], "memory.jsonl"), encoding="utf-8").readlines()[-1])
+        assert line["mem_mb"] == 1 and line["slices"] == 0 and "meshes" in line
+        print("ok", flush=True)
+        os._exit(0)
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    home = tmp_path / "home2"
+    home.mkdir()
+    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), QT_QPA_PLATFORM="offscreen", UNISLICER_WORKERS="1")
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=240, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def test_idle_workers_are_asked_to_let_go_only_when_idle(monkeypatch):
+    from unislicer import parallel
+    asked = []
+
+    class Pool:
+        _processes = {1: None, 2: None, 3: None}
+
+        def submit(self, fn, *a):
+            asked.append(fn)
+    monkeypatch.setattr(parallel, "_pool", None)
+    assert not parallel.trim_workers()                  # no workers: none are started for it
+    monkeypatch.setattr(parallel, "_pool", Pool())
+    monkeypatch.setattr(parallel, "_active", 1)
+    assert not parallel.trim_workers() and not asked
+    monkeypatch.setattr(parallel, "_active", 0)
+    assert parallel.trim_workers() and asked == [parallel._trim_here] * 3
