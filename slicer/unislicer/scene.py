@@ -72,6 +72,13 @@ class SceneObject:
         own = self.effective_settings(cfg)
         return cfg.copy().update(own) if own else cfg
 
+    def lift(self, cfg) -> float:
+        """How far this model is raised onto its supports: its own support height (a crown stands lower than a
+        jaw model on the same plate) over the plate's raft - a part's own raft thickness only changes its raft,
+        its feet stand on it. The slicer raises it by the same (sla.model_lift)."""
+        from .sla import model_lift
+        return model_lift(cfg, self.config(cfg))
+
     def effective_settings(self, cfg) -> dict:
         """This model's own settings, plus - when Supports > Model type is Automatic - the model type found
         from its file name and shape (its supports come with it). The model's own choices win."""

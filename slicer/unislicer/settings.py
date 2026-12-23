@@ -268,6 +268,8 @@ SCHEMA: list[Setting] = [
       tip_en="On a jaw model the automatic supports (and the island pillars at slicing) are made only up to this height above "
              "the model's bottom. A higher overhang gets no support - it is marked red with a blinking frame, and a click on "
              "it adds one. 0 = the whole height"),
+    S("sla_crown_height", "float", 0.0, "internal", "sla", "גובה תמיכות לכתר / גשר (0 = כמו הפלטה)",
+      "Support height for crowns / bridges (0 = the plate's)", "mm", 0.0, 50.0, 0.5),       # a printer's own
     S("sla_support_zone", "float", 0.0, "internal", "sla", "אזור תמיכות אוטומטיות", "Automatic support zone", "mm", 0.0, 50.0, 0.5),
     S("sla_head_style", "enum", "upright", "support", "sla", "סגנון ראש התמיכה", "Support head style",
       options=(("adaptive", "מותאמת (נוטה לפני השטח)", "Adaptive (leans to the surface)"),
@@ -563,6 +565,17 @@ MODEL_SPACING_TYPES = ("model", "model_u")          # the types sla_model_spacin
 TYPE_RAFT = {"model": "solid_lite", "model_u": "solid_lite", "die": "solid_lite", "gingiva": "solid_lite"}
 # the raft thickness a type gets unless set by hand (the lab: 2 mm under models and dies)
 TYPE_RAFT_THICKNESS = {"model": 2.0, "model_u": 2.0, "die": 2.0}
+
+
+def type_stand(values: dict) -> dict:
+    """How a crown / bridge stands on a printer with a crown support height of its own (sla_crown_height; the lab
+    23.12: 3 mm on the CS+): that height, a 1 mm raft, straight pillars. Other printers and types: nothing."""
+    height = float(values.get("sla_crown_height") or 0.0)
+    if values.get("sla_model_type") != "cb" or height <= 0:
+        return {}
+    return {"sla_elevation": height, "sla_raft_thickness": 1.0, "sla_support_type": "pillar"}
+
+
 # the dental indication found from a file's name / shape -> its model type
 KIND_MODEL_TYPE = {"crown": "cb", "gingiva": "gingiva", "guide": "guide", "model": "model", "die": "die",
                    "splint": "splint_h", "denture": "denture"}
@@ -708,6 +721,11 @@ class Config:
             for k, v in typed.items():
                 if k not in overrides and (k not in user or k in keep_own):
                     self.values[k] = v
+            # the plate's own values, kept aside by type_stand below: on a plate set to crowns, a model with another type of its
+            # own gets the plate's height back, not the crowns'
+            for k, v in (self.values.pop("_plate_stand", None) or {}).items():
+                if k not in overrides:
+                    self.values[k] = v
             # models and dies: the printer's own spacing when it has one (the lab: 7 mm on Phrozen printers)
             raft = TYPE_RAFT.get(self.values.get("sla_model_type"))
             if raft and "sla_raft_type" not in overrides and not self.values.get("_raft_chosen"):
@@ -715,6 +733,11 @@ class Config:
             thick = TYPE_RAFT_THICKNESS.get(self.values.get("sla_model_type"))
             if thick and "sla_raft_thickness" not in overrides and "sla_raft_thickness" not in user:
                 self.values["sla_raft_thickness"] = thick
+            stand = {k: v for k, v in type_stand(self.values).items()
+                     if k not in overrides and k not in user}
+            if stand:
+                self.values["_plate_stand"] = {k: self.values[k] for k in stand}
+                self.values.update(stand)
             own = float(self.values.get("sla_model_spacing") or 0.0)
             own = max(own, SCHEMA_BY_KEY["sla_support_spacing"].minimum) if own > 0 else 0.0   # 0.01 mm: not a spacing
             if own > 0 and self.values.get("sla_model_type") in MODEL_SPACING_TYPES \

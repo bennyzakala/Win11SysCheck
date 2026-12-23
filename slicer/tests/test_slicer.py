@@ -9461,6 +9461,92 @@ def test_join_all_rafts_makes_the_plate_one_piece_on_screen_and_in_the_print(tmp
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
 
 
+def test_crowns_on_the_cs_plus_get_a_1_mm_raft_3_mm_height_and_straight_supports():
+    """The lab 23.12: crowns and bridges on the CS+ by themselves on a 1.0 mm raft, 3.0 mm support height (it was
+    4.0), straight pillars. Every other printer and every other type stays as it was; a value set by hand on
+    the plate or on the crown wins."""
+    from unislicer import profiles
+    keys = ("sla_raft_thickness", "sla_elevation", "sla_support_type")
+    get = lambda c: tuple(c[k] for k in keys)
+    others = 0
+    for pid in profiles.load("printers"):
+        cfg = profiles.build_config(pid, None, None, {})
+        if cfg["technology"] != "sla" or cfg["sla_process"] == "polyjet":
+            continue
+        cb = cfg.copy().update({"sla_model_type": "cb"})
+        if pid == "phrozen_sonic_cs_plus":
+            assert get(cfg) == (1.0, 4.0, "pillar") and get(cb) == (1.0, 3.0, "pillar")
+            for other in ("model", "die", "gingiva", "splint_h"):
+                c = cfg.copy().update({"sla_model_type": other})
+                assert c["sla_elevation"] == 4.0
+                assert get(cb.copy().update({"sla_model_type": other})) == get(c)    # on a plate set to crowns
+        else:
+            others += 1
+            assert get(cb) == get(cfg), pid
+    assert others > 20
+    hand = profiles.build_config("phrozen_sonic_cs_plus", None, None, {"sla_elevation": 6.0, "sla_support_type": "tree"})
+    assert get(hand.copy().update({"sla_model_type": "cb"})) == (1.0, 6.0, "tree")
+    assert hand.copy().update({"sla_model_type": "cb", "sla_elevation": 2.5})["sla_elevation"] == 2.5
+
+
+def test_a_crown_stands_lower_than_a_jaw_model_on_the_same_plate(tmp_path):
+    """Each model by its own support height, the same in the window and in the slice: the crown 3 mm over the
+    raft (CS+), the jaw model beside it at the printer's 4 mm as before - and with the crown chosen the side panel shows
+    and changes the crown's height only."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        import numpy as np
+        from shapely.geometry import box
+        from unislicer import primitives, sla
+        from unislicer.gui.main_window import MainWindow
+        w = MainWindow(); w.show(); app.processEvents()
+        w.store.setValue("preslice", "false")
+        w.settings.select_printer("phrozen_sonic_cs_plus"); app.processEvents()
+        crown = w.add_mesh(primitives.crown_cap(10.0, 8.0)); crown.settings["sla_model_type"] = "cb"
+        jaw = w.add_mesh(primitives.box(20, 20, 8)); jaw.settings["sla_model_type"] = "model"
+        crown.x, crown.y, jaw.x, jaw.y = -30.0, 0.0, 30.0, 0.0
+        w._select_uid(None); w.generate_supports(); w.wait_supports(); app.processEvents(); w.wait_supports()
+        cfg = w.settings.config()
+        assert cfg["sla_elevation"] == 4.0, "the plate's own height is untouched"
+        assert (w._lift(crown), w._lift(jaw)) == (4.0, 5.0)
+        assert w._display_matrix(crown)[2, 3] - crown.world_matrix()[2, 3] == 4.0
+        assert w._display_matrix(jaw)[2, 3] - jaw.world_matrix()[2, 3] == 5.0
+        for o in (crown, jaw):              # the supports reach the model as it stands
+            sup = w._built_supports(o, cfg).transform(w._display_matrix(o))
+            top, tips = sup.vertices[:, 2].max(), o.world_support_points(w._lift(o))[:, 2].max()
+            assert abs(sup.vertices[:, 2].min()) < 0.01 and tips - 0.1 <= top <= tips + 1.0, (o.name, top, tips)
+        models = [crown, jaw]
+        meshes, kw = w._sla_inputs(models)
+        kw["prebuilt_supports"] = [None, None]
+        job = sla.prepare(meshes, cfg, **kw)
+        for o, z0, area in ((crown, 4.0, None), (jaw, 5.0, 400.0)):
+            b = o.world_bounds(); room = box(b[0][0] - 3, b[0][1] - 3, b[1][0] + 3, b[1][1] + 3)
+            at = lambda z: job.layers[int(np.argmin(np.abs(np.asarray(job.layer_z) - z)))].intersection(room).area
+            under, over = at(z0 - 0.2), at(z0 + 0.3)
+            assert over > 2 * under, (o.name, z0, under, over)
+            assert area is None or abs(over - area) < 5, over
+            top = max(z for z, g in zip(job.layer_z, job.layers) if g.intersection(room).area > 0.5)
+            assert abs(top - (z0 + o.world_size()[2])) < 0.11, (o.name, top)
+        # the side panel: the crown's height with the crown chosen, and only the crown's is changed
+        w._select_uid(crown.uid); app.processEvents(); w.settings.show_scope()
+        assert w.settings.scoped_key("sla_elevation")
+        w._scope_edit("sla_elevation", 6.0); app.processEvents()
+        assert (w._lift(crown), w._lift(jaw)) == (7.0, 5.0) and w.settings.config()["sla_elevation"] == 4.0
+        w._scope_reset("sla_elevation")
+        assert w._lift(crown) == 4.0
+        print("ok", flush=True)
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _home = str(tmp_path / "home")
+    env = dict(os.environ, HOME=_home, USERPROFILE=_home, UNISLICER_NO_SEED="1")
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=240, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
 def test_a_part_with_its_own_raft_thickness_gets_supports_that_reach_it(tmp_path):
     """Review: a part's own raft thickness (one click from the side panel with it selected) raised its supports
     by that thickness while the model stands at the plate's - the tips ended short of it (or inside it), and
@@ -9488,7 +9574,7 @@ def test_a_part_with_its_own_raft_thickness_gets_supports_that_reach_it(tmp_path
         ready = w._ready_world_supports(o, cfg)
         if ready is None:                                      # as shown: the view's structure in bed coordinates
             e = w._support_cache[o.uid]; ready = e[1].transform(w._display_matrix(o))
-        lift = cfg["sla_elevation"] + cfg["sla_raft_thickness"]   # where the slicer puts the model
+        lift = o.config(cfg)["sla_elevation"] + cfg["sla_raft_thickness"]   # where the slicer puts the model
         world = o.world_mesh().translated([0, 0, lift])
         own = sla_supports.build_supports(world, o.config(cfg), o.world_support_points(lift))[0]
         assert abs(ready.vertices[:, 2].max() - own.vertices[:, 2].max()) < 0.05, (ready.vertices[:, 2].max(), own.vertices[:, 2].max())
@@ -11025,12 +11111,12 @@ def test_switching_support_shape_keeps_the_points_and_rafts_reuse_what_was_worke
         cfg = w.settings.config()
         assert all(w._support_cache[p.uid][0] == w._support_key(p, cfg) for p in parts)   # built as pillars
         # the first tiny raft: every part's outline worked out (at once), then the rafts
-        assert all(sla_supports.needs_outline(*w._support_geometry(p, w._lift(cfg))[:1],
+        assert all(sla_supports.needs_outline(*w._support_geometry(p, w._lift(p, cfg))[:1],
                                               cfg.copy().update({"sla_raft_type": "tiny"})) for p in parts)
         w.settings.set_value("sla_raft_type", "tiny"); w.apply_setting("sla_raft_type"); settle()
         cfg = w.settings.config()
         assert all(w._support_cache[p.uid][0] == w._support_key(p, cfg) for p in parts)
-        assert not any(sla_supports.needs_outline(w._support_geometry(p, w._lift(cfg))[0], cfg) for p in parts)
+        assert not any(sla_supports.needs_outline(w._support_geometry(p, w._lift(p, cfg))[0], cfg) for p in parts)
         # a setting the points come from still makes new points
         w.settings.set_value("sla_support_spacing", 1.2); w.apply_setting("sla_support_spacing"); settle()
         assert calls["n"] == 1
@@ -11877,7 +11963,7 @@ def test_fix_islands_supports_an_island_high_on_a_jaw_model_too(tmp_path):
                 w.objects.remove(o)
             o = w.add_mesh(jaw); o.settings["sla_model_type"] = kind; app.processEvents()
             o.support_points = None
-            cfg = w.settings.config(); lift = w._lift(cfg)
+            cfg = w.settings.config(); lift = w._lift(o, cfg)
             world = o.world_mesh().translated([0, 0, lift])
             b = world.bounds
             p = np.array([(b[0][0] + b[1][0]) / 2 + 5.0, (b[0][1] + b[1][1]) / 2 + 5.0, b[0][2] + 12.0])
@@ -12716,12 +12802,12 @@ def test_islands_left_after_a_slice_are_fixed_without_pressing_fix(tmp_path):
         w._auto_islands = lambda *a, **k: None          # the check after Auto-generate kept out of it
         w._generate_supports(); app.processEvents()
         import numpy as np
-        pts = o.world_support_points(w._lift(w.settings.config()))
+        pts = o.world_support_points(w._lift(o))
         b = o.world_bounds()
         # only the base's supports (on its underside, 4 mm below the cube's): the cube is left islanded. By
         # height, not by x - the layout may turn the part on the plate
         keep = pts[:, 2] < pts[:, 2].min() + 2.0
-        o.set_world_support_points(pts[keep], w._lift(w.settings.config()))
+        o.set_world_support_points(pts[keep], w._lift(o))
         w._objects_changed(); app.processEvents()
         for auto in (False, True):
             w.auto_complete_box.setChecked(auto)
@@ -14674,7 +14760,7 @@ def test_generate_supports_adds_the_learned_ones_in_green_and_learns_from_correc
         assert tr("sup_learned_applied").split("{")[0].strip() in w.status.text()
         assert w.settings.config()["sla_support_spacing"] == spacing       # the screen's spacing untouched
         # a learned support removed by hand: recorded with its zone, and its green dot goes
-        lift = w._lift(w.settings.config())
+        lift = w._lift(o)
         world = o.world_support_points(lift)
         k = len(world) - 1
         session = o.__dict__["support_session"]

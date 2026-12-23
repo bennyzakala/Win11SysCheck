@@ -70,9 +70,10 @@ def _hollowed_ml(volume_mm3: float, area_mm2: float, cfg: Config) -> float:
     return (shell + infill) / 1000.0
 
 
-def plate(objects: list, cfg: Config, supports: dict | None = None, lift: float = 0.0, result=None) -> PlateEstimate:
+def plate(objects: list, cfg: Config, supports: dict | None = None, lift=0.0, result=None) -> PlateEstimate:
     """Per-model estimate. ``supports`` maps an object's uid to its support mesh (resin), if any;
-    ``result`` is the sliced result tuple from the main window, used to calibrate the totals."""
+    ``result`` is the sliced result tuple from the main window, used to calibrate the totals.
+    ``lift``: how far the parts are raised, one number or a function of the part."""
     tech = cfg["technology"]
     est = PlateEstimate(tech)
     parts = [o for o in objects if o.role != "cutter"]
@@ -83,7 +84,7 @@ def plate(objects: list, cfg: Config, supports: dict | None = None, lift: float 
         m = o.world_mesh()
         vol = float(m.volume())
         area = float(m.face_areas().sum())
-        h = float(m.bounds[1][2]) + (0.0 if getattr(o, "direct", False) else lift)
+        h = float(m.bounds[1][2]) + (0.0 if getattr(o, "direct", False) else lift(o) if callable(lift) else lift)
         top = max(top, h)
         if tech == "sla":
             model_ml = _hollowed_ml(vol, area, o.config(cfg) if hasattr(o, "config") else cfg)

@@ -619,6 +619,7 @@
    "sla_model_spacing": 7.0,
    "support_enable": true,
    "sla_elevation": 4.0,
+   "sla_crown_height": 3.0,
    "sla_head_style": "adaptive",
    "sla_head_tilt": 45.0
   },

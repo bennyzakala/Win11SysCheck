@@ -1761,7 +1761,7 @@ class MainWindow(QMainWindow):
         flip = self.section_flip.isChecked()
         if axis == 2:
             lo = 0.0
-            hi = max((o.world_bounds()[1, 2] + (self._lift() if self._shows_supports(o) else 0) for o in self.objects),
+            hi = max((o.world_bounds()[1, 2] + (self._lift(o) if self._shows_supports(o) else 0) for o in self.objects),
                      default=1.0)
         else:
             boxes = [o.world_bounds() for o in self.objects] or [np.array([[0, 0, 0], [1, 1, 1]], dtype=float)]
@@ -1786,7 +1786,7 @@ class MainWindow(QMainWindow):
         for o in self.objects:
             if o.role == "cutter" or o.direct:
                 continue
-            lift = self._lift(cfg)
+            lift = self._lift(o, cfg)
             world, geo = self._support_geometry(o, lift)
             if o.support_points is not None:
                 pts = o.world_support_points(lift)
@@ -1826,7 +1826,6 @@ class MainWindow(QMainWindow):
                 return 0
             pts = sla_supports.island_points(job.layers, job.layer_z, job.islands)
         cfg = self.settings.config()
-        lift = self._lift(cfg)
         if undo:
             self._push_undo()
         added = 0
@@ -1837,6 +1836,7 @@ class MainWindow(QMainWindow):
                 b = o.world_bounds()
                 if not (b[0, 0] - 0.5 <= p[0] <= b[1, 0] + 0.5 and b[0, 1] - 0.5 <= p[1] <= b[1, 1] + 0.5):
                     continue
+                lift = self._lift(o, cfg)
                 world, geo = self._support_geometry(o, lift)
                 if "caster" not in geo:
                     geo["caster"] = sla_supports.caster_for(world)
@@ -3781,7 +3781,7 @@ class MainWindow(QMainWindow):
         if o is None:
             return
         self._push_undo()
-        lift = self._lift() if self._shows_supports(o) else 0.0
+        lift = self._lift(o) if self._shows_supports(o) else 0.0
         existing = o.world_drain_holes(lift)
         reach = max(2.0, self.settings.config()["drain_hole_diameter"])
         if len(existing):
@@ -3804,7 +3804,7 @@ class MainWindow(QMainWindow):
         if o is None:
             return
         self._push_undo()
-        lift = self._lift() if self._shows_supports(o) else 0.0
+        lift = self._lift(o) if self._shows_supports(o) else 0.0
         zones = o.world_keepout(lift)[:len(o.keepout)]          # the clicked zones, not the labels' own
         if len(zones):
             d = np.linalg.norm(zones[:, :3] - np.asarray(point), axis=1)
@@ -3853,7 +3853,7 @@ class MainWindow(QMainWindow):
         if o is None:
             return
         prefs = self._label_prefs()
-        lift = self._lift() if self._shows_supports(o) else 0.0
+        lift = self._lift(o) if self._shows_supports(o) else 0.0
         hit, best = None, None
         for k, (p, _n, lab) in enumerate(o.world_labels(lift)):
             reach = max(2.0, 0.5 * len(lab["text"]) * 0.62 * lab["height"], lab["height"])
@@ -3896,7 +3896,7 @@ class MainWindow(QMainWindow):
         """Supports already placed under a label (it was added, moved or grown) go away by themselves."""
         if o.support_points is None or len(o.support_points) == 0 or not o.labels:
             return
-        lift = self._lift() if self._shows_supports(o) else 0.0
+        lift = self._lift(o) if self._shows_supports(o) else 0.0
         kept = sla_supports.drop_keepout(o.world_support_points(lift), o.label_zones(lift))
         if len(kept) != len(o.support_points):
             o.set_world_support_points(kept, lift)
@@ -3907,7 +3907,7 @@ class MainWindow(QMainWindow):
         o = next((x for x in self.objects if x.uid == uid), None)
         if sel is None or o is None or sel[0] != uid or sel[1] >= len(o.labels):
             return
-        lift = self._lift() if self._shows_supports(o) else 0.0
+        lift = self._lift(o) if self._shows_supports(o) else 0.0
         if not getattr(self, "_label_dragged", False):
             self._push_undo()                      # the first move of a drag: Ctrl+Z puts the label back
         o.move_label(sel[1], point, normal, lift)
@@ -4122,7 +4122,7 @@ class MainWindow(QMainWindow):
         the surface, so it reads as a groove (``fit`` off: flat, instant - while dragging)."""
         if not o.labels:
             return None
-        lift = self._lift(cfg) if self._shows_supports(o) else 0.0
+        lift = self._lift(o, cfg) if self._shows_supports(o) else 0.0
         # in the object's own coordinates the result does not change when the part only moves: kept until its
         # mesh, labels, turn / scale or the support lift change (every edit rebuilt all labels: ~1 s a plate)
         key = (id(o.mesh), repr(o.labels), o.matrix()[:3, :3].tobytes(), round(lift, 6), fit)
@@ -4149,7 +4149,7 @@ class MainWindow(QMainWindow):
         """Red cylinders marking manual drain holes, in the object's own coordinates."""
         if len(o.drain_holes) == 0:
             return None
-        lift = self._lift(cfg) if self._shows_supports(o) else 0.0
+        lift = self._lift(o, cfg) if self._shows_supports(o) else 0.0
         tubes = sla.hole_meshes([o.world_drain_holes(lift)], cfg)
         return Mesh.merge(tubes).transform(np.linalg.inv(self._display_matrix(o)))
 
@@ -4158,7 +4158,7 @@ class MainWindow(QMainWindow):
         if len(o.keepout) == 0:
             return None
         from ..primitives import sphere
-        lift = self._lift(cfg) if self._shows_supports(o) else 0.0
+        lift = self._lift(o, cfg) if self._shows_supports(o) else 0.0
         balls = [sphere(float(z[3]), 10, 20).translated(z[:3] - [0, 0, z[3]]) for z in o.world_keepout(lift)]
         return Mesh.merge(balls).transform(np.linalg.inv(self._display_matrix(o)))
 
@@ -5639,7 +5639,7 @@ class MainWindow(QMainWindow):
         self.status.setText(tr("texture_done").format(len(group), sum(len(o.mesh.faces) for o in group)))
 
     # ------------------------------------------------------------ per-model settings (GrabCAD model-level)
-    MODEL_KEYS_SLA = ("sla_model_type", "sla_avoid_fit", "sla_support_preset", "sla_support_spacing", "support_angle", "sla_support_type",
+    MODEL_KEYS_SLA = ("sla_model_type", "sla_avoid_fit", "sla_support_preset", "sla_support_spacing", "support_angle", "sla_support_type", "sla_elevation",
                       "sla_tip_diameter", "sla_pillar_diameter", "sla_density", "hollow_enable", "hollow_wall",
                       "hollow_mode", "hollow_infill", "hollow_infill_spacing", "hollow_infill_thickness", "drain_holes",
                       "sla_raft_type", "sla_raft_thickness", "sla_raft_margin", "sla_raft_label_teeth")
@@ -6102,9 +6102,9 @@ class MainWindow(QMainWindow):
         self._objects_changed(refresh_list=False)
 
     # ================================================================ supports
-    def _lift(self, cfg=None) -> float:
-        cfg = cfg or self.settings.config()
-        return cfg["sla_elevation"] + cfg["sla_raft_thickness"]
+    def _lift(self, o: SceneObject, cfg=None) -> float:
+        """How far ``o`` is raised onto its supports (each model by its own support height, as the slicer)."""
+        return o.lift(cfg or self.settings.config())
 
     def _shows_supports(self, o: SceneObject) -> bool:
         return (o.support_points is not None and self.viewer.technology == "sla" and not o.direct
@@ -6114,7 +6114,7 @@ class MainWindow(QMainWindow):
         """Where the model is drawn: raised onto its supports when it has edited supports."""
         m = o.world_matrix()
         if self._shows_supports(o):
-            m[2, 3] += self._lift()
+            m[2, 3] += self._lift(o)
         return m
 
     @staticmethod
@@ -6229,7 +6229,7 @@ class MainWindow(QMainWindow):
         ocfg = o.config(cfg)
         # raised as the slicer raises it: by the plate's raft (a part's own raft thickness only changes its raft,
         # its feet stand on it) - at its own, the tips ended short of the model or inside it, in the print too
-        lift = self._lift(cfg)
+        lift = self._lift(o, cfg)
         world, geo = self._support_geometry(o, lift)
         label = self._raft_label_text(o, ocfg)
         if label:
@@ -6471,8 +6471,8 @@ class MainWindow(QMainWindow):
         twin = self._twin_supports(o, key)
         if twin is not None:
             return twin[1]
+        lift = self._lift(o, cfg)
         cfg = o.config(cfg)                    # the model's own support settings, if any
-        lift = self._lift(cfg)
         disp = self._display_matrix(o)
         world, geo = self._support_geometry(o, lift)
         owners = {}
@@ -6527,12 +6527,11 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "viewer") or not hasattr(self.viewer, "set_learned"):
             return
         cfg = self.settings.config()
-        lift = self._lift(cfg)
         dots = {}
         for o in self.objects:
             if o.role == "cutter" or not self._shows_supports(o):
                 continue
-            w = self._learned_world(o, lift)
+            w = self._learned_world(o, self._lift(o, cfg))
             if w is not None:
                 dots[o.uid] = w
         self.viewer.set_learned(dots)
@@ -6558,12 +6557,11 @@ class MainWindow(QMainWindow):
         if not hasattr(self, "viewer"):
             return
         cfg = self.settings.config()
-        lift = self._lift(cfg)
         marks = {}
         for o in self.objects:
             if o.role == "cutter" or not self._shows_supports(o):
                 continue
-            w = self._marks_world(o, lift)
+            w = self._marks_world(o, self._lift(o, cfg))
             if w is not None:
                 marks[o.uid] = w
         self.viewer.set_marks(marks)
@@ -6583,9 +6581,10 @@ class MainWindow(QMainWindow):
         if undo:
             self._push_undo()
         self._ensure_supports_enabled()
-        lift = self._lift(self.settings.config())
+        cfg = self.settings.config()
         added = 0
         for o in targets:
+            lift = self._lift(o, cfg)
             p = self._marks_world(o, lift)
             if o.support_points is None:
                 o.support_points = np.zeros((0, 3))
@@ -6605,7 +6604,7 @@ class MainWindow(QMainWindow):
             return
         self._push_undo()
         self._ensure_supports_enabled()
-        lift = self._lift(self.settings.config())
+        lift = self._lift(o)
         p = self._marks_world(o, lift)[index]
         if o.support_points is None:
             o.support_points = np.zeros((0, 3))
@@ -6632,7 +6631,6 @@ class MainWindow(QMainWindow):
         self._push_undo()
         self._ensure_supports_enabled()
         cfg = self.settings.config()
-        lift = self._lift(cfg)
         chosen = self.selected_objects()
         skipped = 0
         upside = []                               # parts whose fitting surface faces the plate
@@ -6650,6 +6648,7 @@ class MainWindow(QMainWindow):
         # the part's own settings (a crown's or a model's preset) with the density and angle learned from earlier
         # edits on top: laid under them, the preset replaced what was learned and dental parts never got it
         ocfgs = [self.assistant.learned_config(o.config(cfg)) for o, _m, _x in jobs]
+        lifts = [self._lift(o, cfg) for o, _m, _x in jobs]
         # what was learned from the user's own corrections, per part type (support_learning): extra / fewer
         # points where they always add / remove them - shown green, the settings on screen untouched
         from .. import support_learning
@@ -6661,18 +6660,18 @@ class MainWindow(QMainWindow):
             from .. import parallel
             if parallel.busy():                      # behind a (pre-)slice it would wait: here, as before
                 return [(*support_learning.points_job(mesh, matrix, lift, ocfg, rule), ocfg)
-                        for (_o, mesh, matrix), ocfg, rule in zip(jobs, ocfgs, rules)]
+                        for (_o, mesh, matrix), lift, ocfg, rule in zip(jobs, lifts, ocfgs, rules)]
             # the geometry only: the mesh carries the view's picking tables (~3x its size) to the workers otherwise
             got = parallel.run_chunks(support_learning.points_job,
                                       [(Mesh(mesh.vertices, mesh.faces, mesh.name), matrix, lift, ocfg, rule)
-                                       for (_o, mesh, matrix), ocfg, rule in zip(jobs, ocfgs, rules)],
+                                       for (_o, mesh, matrix), lift, ocfg, rule in zip(jobs, lifts, ocfgs, rules)],
                                       weights=[len(mesh.faces) + 1 for _o, mesh, _x in jobs])
             return [(pts, report, ocfg) for (pts, report), ocfg in zip(got, ocfgs)]
 
         results = self._in_background(work) if jobs else []
         marked_total = 0
         learned_added = learned_removed = 0
-        for (o, _mesh, _matrix), (pts, report, ocfg) in zip(jobs, results):
+        for (o, _mesh, _matrix), lift, (pts, report, ocfg) in zip(jobs, lifts, results):
             n_new = int(report.get("learned_added", 0) or 0)
             learned_removed += int(report.get("learned_removed", 0) or 0)
             new_pts = pts[len(pts) - n_new:] if n_new else np.zeros((0, 3))
@@ -6708,7 +6707,7 @@ class MainWindow(QMainWindow):
             msg = tr("sup_learned_applied").format(", ".join(what)) + " " + msg
         if marked_total:
             msg = "⚠ " + tr("sup_marked").format(marked_total, f"{cfg['sla_jaw_zone']:g}") + " " + msg
-        if cfg["sla_elevation"] < 0.5 and jobs:
+        if any(c["sla_elevation"] < 0.5 for c in ocfgs):
             # no room under the parts: the points are there but no support can stand under them
             msg = "⚠ " + tr("sup_no_height") + " " + msg
         self.status.setText(msg)
@@ -6739,8 +6738,7 @@ class MainWindow(QMainWindow):
 
         # the parts' raised meshes here (cheap); their ray casters are built in the background with the check,
         # only for parts an island is over - built on the window's thread they held it 1.2-1.9 s
-        lift = self._lift(cfg)
-        parts = [(o.world_bounds(), *self._support_geometry(o, lift)) for o in models
+        parts = [(o.world_bounds(), *self._support_geometry(o, self._lift(o, cfg))) for o in models
                  if o.role != "cutter" and not o.direct]
 
         def work(progress, cancelled):
@@ -6825,7 +6823,7 @@ class MainWindow(QMainWindow):
     RAFT_KEYS = ("sla_raft_type", "sla_raft_thickness", "sla_raft_margin", "sla_raft_area_ratio", "sla_raft_slope",
                  "sla_raft_bar_spacing", "sla_raft_bar_width", "sla_raft_group_reach", "sla_elevation",
                  "sla_raft_join", "sla_raft_join_mode", "sla_raft_join_width", "sla_raft_join_reach")
-    PLATE_RAFT_KEYS = ("sla_elevation", "sla_raft_join", "sla_raft_join_mode", "sla_raft_join_width", "sla_raft_join_reach")
+    PLATE_RAFT_KEYS = ("sla_raft_join", "sla_raft_join_mode", "sla_raft_join_width", "sla_raft_join_reach")
 
     def _schedule_joints(self):
         t = self.__dict__.get("_joints_timer")
@@ -7038,7 +7036,7 @@ class MainWindow(QMainWindow):
         self._push_undo()
         self._ensure_supports_enabled()
         cfg = self.settings.config()
-        lift = self._lift(cfg)
+        lift = self._lift(o, cfg)
         # the click is on the drawn model, which is raised only once it has edited supports
         p = self._add_point(o, point, lift)
         if p is None:
@@ -7172,7 +7170,7 @@ class MainWindow(QMainWindow):
                 continue                      # raft or brace: shared, not one support
             group = owners["groups"][g]
             hit = origin + direction * r[0]
-            pts = o.world_support_points(self._lift(cfg))
+            pts = o.world_support_points(self._lift(o, cfg))
             k = min(group, key=lambda i: np.linalg.norm(pts[i, :2] - hit[:2])) if len(group) > 1 else group[0]
             mine = [i for i, grp in enumerate(owners["groups"]) if grp == (k,) or (len(grp) > 1 and grp == group)]
             mask = np.isin(owners["faces"], mine)
@@ -7182,7 +7180,7 @@ class MainWindow(QMainWindow):
 
     def _nearest_support(self, origin, direction):
         """(distance, object, index) of the support whose head or pillar passes closest to the view ray."""
-        lift = self._lift()
+        cfg = self.settings.config()
         origin = np.asarray(origin, dtype=float)
         direction = np.asarray(direction, dtype=float)
         direction = direction / (np.linalg.norm(direction) or 1.0)
@@ -7191,7 +7189,7 @@ class MainWindow(QMainWindow):
         for o in self.objects:
             if not self._shows_supports(o) or len(o.support_points) == 0:
                 continue
-            pts = o.world_support_points(lift)
+            pts = o.world_support_points(self._lift(o, cfg))
             foot = pts.copy()
             foot[:, 2] = 0.0
             # sample each support from the contact point down to the plate; the nearest sample to the ray wins
@@ -7232,7 +7230,7 @@ class MainWindow(QMainWindow):
             if o is None:
                 self.viewer.set_marker(None)
                 return
-            lift = self._lift()
+            lift = self._lift(o)
             p = self._add_point(o, point, lift)
             if p is not None and self._shows_supports(o):
                 self.viewer.set_marker(p)
@@ -7255,14 +7253,14 @@ class MainWindow(QMainWindow):
         self.viewer.set_highlight(None)
         self._hover_key = None
         self.status.setText(tr("sup_removed_one"))
-        world = o.world_support_points(self._lift(self.settings.config()))
+        world = o.world_support_points(self._lift(o))
         o.support_points = np.delete(o.support_points, k, axis=0)
         session = o.__dict__.get("support_session")
         if session is not None:
             session["removed"] += 1
             if world is not None and k < len(world):
                 self._note_correction(o, session, world[k], np.delete(world, k, axis=0),
-                                      self._lift(self.settings.config()), added=False)
+                                      self._lift(o), added=False)
         self._objects_changed(refresh_list=False)
 
     def _update_support_info(self):
@@ -7539,13 +7537,12 @@ class MainWindow(QMainWindow):
         # islands were left for Fix, or a second slice ran after this one)
         auto_isl = (cfg["technology"] == "sla" and cfg["support_enable"] and cfg["sla_process"] != "polyjet"
                     and self.auto_complete_box.isChecked())
-        lift = self._lift(cfg) if auto_isl else 0.0
         isl_parts = []
         if auto_isl:                             # the raised meshes are made in the slice's thread, and only
             for mi, o in enumerate(models):      # if there are islands (made here they held the window ~0.1 s)
                 if o.direct or o.support_points is None:
                     continue
-                isl_parts.append((mi, o.uid, o.world_bounds(), o.mesh, o.world_matrix().copy(), {}))
+                isl_parts.append((mi, o.uid, o.world_bounds(), o.mesh, o.world_matrix().copy(), self._lift(o, cfg), {}))
 
         def work(progress, cancelled):
             if cfg["technology"] == "sla":
@@ -7559,7 +7556,7 @@ class MainWindow(QMainWindow):
                 if not auto_isl:
                     job = sla.prepare(meshes, cfg, progress, cancelled, defer_thin=True, **kw)
                     return ("sla", job, cfg)
-                return ("sla", *self._slice_with_islands(meshes, cfg, kw, isl_parts, lift, progress, cancelled))
+                return ("sla", *self._slice_with_islands(meshes, cfg, kw, isl_parts, progress, cancelled))
             parts = [mt for o in models for mt in o.print_meshes()]
             fdm_meshes, tools = [m for m, _t in parts], [t for _m, t in parts]
             plan = fdm.plan(fdm_meshes, cfg, progress, cancelled, cutters=cutters, tools=tools)
@@ -7575,7 +7572,7 @@ class MainWindow(QMainWindow):
     # islands the rest (with no island the bar runs on to the end)
     ISLAND_PASS_SHARE = 0.93
 
-    def _slice_with_islands(self, meshes, cfg, kw, parts, lift, progress, cancelled):
+    def _slice_with_islands(self, meshes, cfg, kw, parts, progress, cancelled):
         """(job, cfg) - sliced, and each island found supported: a support under it where its underside is the
         model's own and a support from the plate reaches; else the thin pillars under islands. At most three
         passes. What was added is kept on ``job.auto_islands`` for the window to take over."""
@@ -7595,6 +7592,7 @@ class MainWindow(QMainWindow):
         share = self.ISLAND_PASS_SHARE
         job = sla.prepare(meshes, cfg, bar(0.0, share), cancelled, defer_thin=True, **kw)
         added: dict = {}
+        lifts = {p[0]: p[5] for p in parts}
         pillars = False
         spans = ((share, share + (1 - share) / 2), (share + (1 - share) / 2, 1.0), (0.97, 1.0))
         for rnd in range(3):
@@ -7605,7 +7603,7 @@ class MainWindow(QMainWindow):
             unreached = 0
             for p in pts:
                 placed = False
-                for mi, uid, b, mesh, matrix, geo in parts:
+                for mi, uid, b, mesh, matrix, lift, geo in parts:
                     if not (b[0, 0] - 0.5 <= p[0] <= b[1, 0] + 0.5 and b[0, 1] - 0.5 <= p[1] <= b[1, 1] + 0.5):
                         continue
                     if "caster" not in geo:
@@ -7621,7 +7619,7 @@ class MainWindow(QMainWindow):
                 cs = np.asarray(cs, dtype=np.float64)
                 base = kw["support_points"][mi]
                 base = np.zeros((0, 3)) if base is None else np.asarray(base, dtype=np.float64).reshape(-1, 3)
-                kw["support_points"][mi] = np.vstack([base, cs - [0, 0, lift]])
+                kw["support_points"][mi] = np.vstack([base, cs - [0, 0, lifts[mi]]])
                 kw["prebuilt_supports"][mi] = None
                 added.setdefault(uid, []).extend(cs)
             if (unreached or rnd >= 1 or not new) and not cfg["sla_island_pillars"]:
@@ -7633,7 +7631,7 @@ class MainWindow(QMainWindow):
             job = sla.prepare(meshes, cfg, bar(lo, hi), cancelled, defer_thin=True, **kw)
         progress("@preview", 1.0)
         job.auto_islands = {"added": {u: np.asarray(v) for u, v in added.items()}, "pillars": pillars,
-                            "lift": lift}
+                            "lifts": {p[1]: p[5] for p in parts}}
         return job, cfg
 
     def _later(self, ms: int, fn) -> None:
@@ -8019,11 +8017,11 @@ class MainWindow(QMainWindow):
         try:
             self._push_undo()                        # Ctrl+Z gives back the plate without them
             by_uid = {o.uid: o for o in self.objects}
-            lift = extra["lift"]
             for uid, pts in extra["added"].items():
                 o = by_uid.get(uid)
                 if o is None or o.support_points is None or not len(pts):
                     continue
+                lift = extra["lifts"][uid]
                 o.set_world_support_points(np.vstack([o.world_support_points(lift), pts]), lift)
             if extra["pillars"] and not self.settings.config()["sla_island_pillars"]:
                 self.settings.set_value("sla_island_pillars", True)
@@ -8487,7 +8485,7 @@ class MainWindow(QMainWindow):
         for v in job.cup_vents:
             best = None
             for o in models:
-                lift = self._lift(cfg) if cfg["support_enable"] and not o.direct else 0.0
+                lift = self._lift(o, cfg) if cfg["support_enable"] and not o.direct else 0.0
                 lo, hi = o.world_mesh().bounds
                 if lo[0] - 0.5 <= v["x"] <= hi[0] + 0.5 and lo[1] - 0.5 <= v["y"] <= hi[1] + 0.5 \
                         and lo[2] - 0.5 <= v["z_surface"] - lift <= hi[2] + 0.5:
@@ -8693,7 +8691,7 @@ class MainWindow(QMainWindow):
                 if session.get("zone_adds") or session.get("zone_removes"):
                     # corrected: the supports it has now are what the corrections are measured against
                     try:
-                        lift = self._lift(cfg)
+                        lift = self._lift(o, cfg)
                         now = o.world_support_points(lift)
                         zones = self._zone_context(o, lift).zones(now) if now is not None else []
                     except Exception:
@@ -9392,7 +9390,7 @@ class MainWindow(QMainWindow):
             for o in chosen:
                 m = o.world_mesh()
                 if mode == "none" and cfg["technology"] == "sla" and cfg["support_enable"] and not o.direct:
-                    lift = self._lift(cfg)
+                    lift = self._lift(o, cfg)
                     m = m.translated([0, 0, lift])
                     ocfg = o.config(cfg)       # each model's own supports (its type, its own settings), as shown
                     sup, _ = sla_supports.build_supports(m, ocfg, o.world_support_points(lift), label=self._raft_label_text(o, ocfg), label_frame=o.plate_frame())
@@ -9425,9 +9423,9 @@ class MainWindow(QMainWindow):
         models = [o for o in chosen if o.role != "cutter"]
         meshes = [o.world_mesh() for o in models]
         if cfg["technology"] == "sla" and cfg["support_enable"] and cfg["sla_process"] != "polyjet":
-            lift = self._lift(cfg)
             parts = []
             for o, m in zip(models, meshes):
+                lift = self._lift(o, cfg)
                 lifted = m.translated([0, 0, lift])
                 ocfg = o.config(cfg)           # each model's own supports (its type, its own settings), as shown
                 sup, _ = sla_supports.build_supports(lifted, ocfg, o.world_support_points(lift), label=self._raft_label_text(o, ocfg), label_frame=o.plate_frame())
@@ -9455,7 +9453,7 @@ class MainWindow(QMainWindow):
                     local = None
                 if local is not None and len(local.faces):
                     supports[o.uid] = local.transform(self._display_matrix(o))
-        return estimate.plate(self.objects, cfg, supports, self._lift(cfg) if cfg["technology"] == "sla" else 0.0,
+        return estimate.plate(self.objects, cfg, supports, (lambda o: self._lift(o, cfg)) if cfg["technology"] == "sla" else 0.0,
                               self.result)
 
     def estimate_dialog(self):

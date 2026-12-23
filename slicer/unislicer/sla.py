@@ -1463,6 +1463,25 @@ def raft_joints_for(models, on_plate, own, cfgs, cfg):
     return joints
 
 
+def model_lift(cfg, ocfg) -> float:
+    """How far a model is raised: its own support height (``ocfg``) over the plate's raft (``cfg``)."""
+    return float(ocfg["sla_elevation"]) + float(cfg["sla_raft_thickness"])
+
+
+def _cutter_lift(cutter: Mesh, models: list, lifts: list, default: float) -> float:
+    """A cutter goes up with the model it cuts: the one its box shares the most room with (``models`` not
+    raised yet)."""
+    if len(set(lifts)) < 2:
+        return lifts[0] if lifts else default
+    best, out = 0.0, default
+    for m, up in zip(models, lifts):
+        size = np.minimum(cutter.bounds[1], m.bounds[1]) - np.maximum(cutter.bounds[0], m.bounds[0])
+        room = float(np.prod(size)) if (size > 0).all() else 0.0
+        if room > best:
+            best, out = room, up
+    return out
+
+
 def prepare(meshes: list[Mesh], cfg: Config, progress: Callable[[str, float], None] | None = None,
             cancelled: Callable[[], bool] | None = None,
             support_points: list[np.ndarray | None] | None = None, direct: list[bool] | None = None,
@@ -1516,13 +1535,15 @@ def prepare(meshes: list[Mesh], cfg: Config, progress: Callable[[str, float], No
     models = [_shrink_compensate(m, cfg) for m in meshes]
     process = cfg["sla_process"]
     jetting = process == "polyjet"
-    lift = 0.0 if jetting else cfg["sla_elevation"] + cfg["sla_raft_thickness"]
+    # each model by its own support height (a crown lower than a jaw model), nothing without supports
+    lifts = [0.0 if jetting or not cfg["support_enable"] else model_lift(cfg, c) for c in cfgs]
+    cutter_lifts = [_cutter_lift(c, models, lifts, 0.0) for c in (cutters or [])]
     supports = None
     points = []
     if cfg["support_enable"] and not jetting:     # PolyJet support is gel filling, computed per layer below
         # models marked "direct" stay on the plate without supports (e.g. flat-based dental models)
         on_plate = [bool(direct and i < len(direct) and direct[i]) for i in range(len(models))]
-        models = [m if on_plate[i] else m.translated([0, 0, lift]) for i, m in enumerate(models)]
+        models = [m if on_plate[i] else m.translated([0, 0, lifts[i]]) for i, m in enumerate(models)]
 
     def build_all_supports():
         """Supports for every model (cached)."""
@@ -1534,7 +1555,7 @@ def prepare(meshes: list[Mesh], cfg: Config, progress: Callable[[str, float], No
                 continue
             manual = support_points[i] if support_points and i < len(support_points) else None
             if manual is not None:
-                manual = np.asarray(manual, dtype=np.float64).reshape(-1, 3) + [0, 0, lift]
+                manual = np.asarray(manual, dtype=np.float64).reshape(-1, 3) + [0, 0, lifts[i]]
             ready = prebuilt_supports[i] if prebuilt_supports and i < len(prebuilt_supports) else None
             if ready is not None and manual is not None:   # what the window shows: no second build
                 parts.append(ready)
@@ -1544,7 +1565,7 @@ def prepare(meshes: list[Mesh], cfg: Config, progress: Callable[[str, float], No
             zones = keepout[i] if keepout and i < len(keepout) else None
             if zones is not None and len(zones):
                 from .sla_supports import auto_support_points, drop_keepout
-                zones = np.asarray(zones, dtype=np.float64).reshape(-1, 4) + [0, 0, lift, 0]
+                zones = np.asarray(zones, dtype=np.float64).reshape(-1, 4) + [0, 0, lifts[i], 0]
                 # automatic or edited points alike: none inside a support-free zone or under a label
                 manual = drop_keepout(auto_support_points(m, cfgs[i]) if manual is None else manual, zones)
             if raft_labels is not None:               # chosen per model by the caller (e.g. SOD code on teeth)
@@ -1665,12 +1686,11 @@ def prepare(meshes: list[Mesh], cfg: Config, progress: Callable[[str, float], No
             g_layers = list(hit[0])
             pillar_segments += hit[1]
         layers = g_layers if len(groups) == 1 else _per_layer(_union_chunk, list(zip(layers, g_layers)))
-    lifted = lift if cfg["support_enable"] and not jetting else 0.0
     hole_tubes = []
     for i, group in enumerate(holes or []):
         flat = jetting or (cfg["support_enable"] and direct and i < len(direct) and direct[i])
-        hole_tubes += hole_meshes([group], cfg, 0.0 if flat else lifted)
-    cutter_meshes = hole_tubes + [c.translated([0, 0, lifted]) for c in (cutters or [])]
+        hole_tubes += hole_meshes([group], cfg, 0.0 if flat else lifts[i])
+    cutter_meshes = hole_tubes + [c.translated([0, 0, up]) for c, up in zip(cutters or [], cutter_lifts)]
     # labels: (embossed, engraved) text per model, raised with its model
     raised_text = []
     for i, pair in enumerate(labels or []):
@@ -1679,9 +1699,9 @@ def prepare(meshes: list[Mesh], cfg: Config, progress: Callable[[str, float], No
         flat = jetting or (cfg["support_enable"] and direct and i < len(direct) and direct[i])
         up, cut = pair
         if cut is not None:
-            cutter_meshes.append(cut.translated([0, 0, 0.0 if flat else lifted]))
+            cutter_meshes.append(cut.translated([0, 0, 0.0 if flat else lifts[i]]))
         if up is not None:
-            raised_text.append(up.translated([0, 0, 0.0 if flat else lifted]))
+            raised_text.append(up.translated([0, 0, 0.0 if flat else lifts[i]]))
     if cutter_meshes:
         cut_layers = _cached_slice(cutter_meshes, planes, cfg["resolution"])
         layers = [as_multipolygon(g.difference(c)) if not c.is_empty and not g.is_empty else g
