@@ -6,7 +6,9 @@ import io
 import json
 import math
 import os
+import time
 import zipfile
+from concurrent.futures import CancelledError, TimeoutError as FutureTimeout
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -1295,20 +1297,64 @@ class _Done:
         return self._value
 
 
-def _closed_copy(mesh: Mesh) -> Mesh | None:
+def _closed_copy(mesh: Mesh, cancelled: Callable[[], bool] | None = None) -> Mesh | None:
     """The mesh with its holes filled (cached), or None when the repair cannot make it watertight."""
     key = ("closed", mesh_key(mesh))
     hit = _cache_get(key)
     if hit is None:
-        from .mesh_tools import WATERTIGHT_BUDGET, make_watertight
+        from .mesh_tools import WATERTIGHT_BUDGET, watertight_job, make_watertight
+        done = _in_worker(key, watertight_job, (mesh.vertices, mesh.faces, mesh.name), cancelled)
         try:
-            fixed, _rep, ok = make_watertight(mesh, WATERTIGHT_BUDGET)
-            fixed.name = mesh.name
+            if done is None:
+                fixed, _rep, ok = make_watertight(mesh, WATERTIGHT_BUDGET)
+                fixed.name = mesh.name
+            else:
+                v, f, ok = done
+                fixed = Mesh(v, f, mesh.name)
             hit = (fixed if ok else False,)
         except Exception:
             hit = (False,)
         _cache_put(key, hit)
     return hit[0] or None
+
+
+_working: "dict" = {}            # what a worker process is at work on now: key -> its future
+
+
+def _in_worker(key, fn, args: tuple, cancelled: Callable[[], bool] | None = None):
+    """``fn(*args)`` in a worker process, or None when it has to be done here (no worker processes, or they
+    failed). On a thread of the window's own process the repair held the window for about a second again and
+    again (lab 23.12: 10 s and 8 s in all after loading). Asked for again while a worker is still at it (the
+    plate changed, the slice started over), the same work is waited for, not started twice."""
+    from . import parallel
+    if cancelled and cancelled():
+        raise InterruptedError
+    ex = parallel.pool()                         # None inside a worker process (no pool of its own)
+    if ex is None:
+        return None
+    stops, limit, t0 = parallel._stops, parallel.hang_limit(), time.monotonic()
+    fut = _working.get(key)
+    try:
+        if fut is None:
+            fut = _working[key] = ex.submit(fn, *args)
+            fut.add_done_callback(lambda _f: _working.pop(key, None))
+        while True:
+            try:
+                return fut.result(timeout=0.2)
+            except FutureTimeout:
+                if fut.done():                   # finished this moment, or the work itself ran out of time
+                    return fut.result()
+                if cancelled and cancelled():
+                    raise InterruptedError
+                if time.monotonic() - t0 > limit:
+                    _working.pop(key, None)
+                    return None
+    except InterruptedError:
+        raise
+    except (Exception, CancelledError) as exc:
+        if parallel._stops != stops:             # the workers were ended on purpose: the program is closing
+            raise InterruptedError from exc
+        return None
 
 
 def _slice_clean(mesh: Mesh) -> bool:
@@ -1520,7 +1566,7 @@ def prepare(meshes: list[Mesh], cfg: Config, progress: Callable[[str, float], No
         if m.is_watertight():
             closed.append(m)
             continue
-        fixed = _closed_copy(m)
+        fixed = _closed_copy(m, cancelled)
         if fixed is not None:
             closed.append(fixed)
         else:

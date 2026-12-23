@@ -17603,3 +17603,62 @@ def test_idle_workers_are_asked_to_let_go_only_when_idle(monkeypatch):
     assert not parallel.trim_workers() and not asked
     monkeypatch.setattr(parallel, "_active", 0)
     assert parallel.trim_workers() and asked == [parallel._trim_here] * 3
+
+
+def test_unique_rows_answers_as_numpy_does():
+    """The repair's edge counting (lab 23.12: ~1.2 s each time on a large jaw model, holding the window): the
+    quick way gives exactly what np.unique(axis=0) gives, also where it hands the work back to it."""
+    import numpy as np
+    from unislicer.mesh_tools import unique_rows
+    rng = np.random.default_rng(3)
+    for rows in (rng.integers(0, 40, (900, 2)), rng.integers(0, 9, (700, 3)).astype(np.int32),
+                 np.zeros((0, 2), dtype=np.int64), rng.integers(-5, 5, (300, 2)),
+                 rng.integers(0, 2 ** 40, (50, 3)), np.array([[3, 3]])):
+        want = np.unique(rows, axis=0, return_index=True, return_inverse=True, return_counts=True)
+        got = unique_rows(rows, return_index=True, return_inverse=True, return_counts=True)
+        assert got[0].dtype == rows.dtype
+        for a, b in zip(want, got):
+            assert np.array_equal(np.asarray(a).ravel(), np.asarray(b).ravel())
+        assert np.array_equal(unique_rows(rows), want[0])
+
+
+def test_the_closing_before_a_slice_runs_in_a_worker_and_is_not_started_twice(monkeypatch):
+    """lab 23.12: the background slice closed an open model on a thread of the window's own process, and the
+    window stopped for about a second again and again. A cancelled slice stops waiting at once, and the next
+    one waits for the closing already under way."""
+    from concurrent.futures import Future
+    import numpy as np
+    import pytest
+    from unislicer import mesh_tools, parallel, sla
+    from unislicer.mesh import Mesh
+    v = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], dtype=float)
+    open_mesh = Mesh(v, np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2]]), "base")
+    closed = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
+    sent = []
+
+    class Pool:
+        def submit(self, fn, *args):
+            sent.append((fn, Future()))
+            return sent[-1][1]
+    monkeypatch.setattr(parallel, "pool", lambda: Pool())
+    monkeypatch.setattr(mesh_tools, "make_watertight", lambda *a, **k: pytest.fail("closed in the window's process"))
+    sla.clear_cache()
+    asked = []
+    with pytest.raises(InterruptedError):
+        sla._closed_copy(open_mesh, lambda: asked.append(1) or len(asked) > 1)
+    assert len(sent) == 1 and sent[0][0] is mesh_tools.watertight_job
+    import threading
+    threading.Timer(0.1, lambda: sent[0][1].set_result((v, closed, True))).start()
+    m = sla._closed_copy(open_mesh)
+    assert len(sent) == 1 and len(m.faces) == 4 and m.name == "base" and not sla._working
+    assert sla._closed_copy(open_mesh) is m                 # kept: not asked for again
+    # the workers ended on purpose while it waits (the program closing): not done here instead
+    sla.clear_cache()
+
+    def closing():
+        parallel._stops += 1
+        sent[1][1].cancel()
+    threading.Timer(0.1, closing).start()
+    with pytest.raises(InterruptedError):
+        sla._closed_copy(open_mesh)
+    sla.clear_cache()

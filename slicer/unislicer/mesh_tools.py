@@ -13,6 +13,31 @@ from .mesh import Mesh
 from .slicing import _chain, _segments_at, as_multipolygon, loops_to_geometry, polygons_of
 
 
+def unique_rows(rows: np.ndarray, return_index: bool = False, return_inverse: bool = False,
+                return_counts: bool = False):
+    """np.unique(rows, axis=0, ...) for an (N, 2) or (N, 3) array of vertex numbers, with the same answer in the
+    same order: each row is packed into one whole number and those are sorted. np.unique(axis=0) sorts the rows
+    as opaque bytes - 1.2 s for the edges of a 445k-face model against 0.07 s here, holding the whole program
+    meanwhile, and one repair asks for it again and again (lab 23.12)."""
+    rows = np.asarray(rows)
+    n = int(rows.max()) + 1 if rows.size else 1
+    if rows.size == 0 or not np.issubdtype(rows.dtype, np.integer) or int(rows.min()) < 0 \
+            or n ** rows.shape[1] >= 2 ** 62:
+        return np.unique(rows, axis=0, return_index=return_index, return_inverse=return_inverse,
+                         return_counts=return_counts)
+    k = rows[:, 0].astype(np.int64)
+    for c in range(1, rows.shape[1]):
+        k = k * n + rows[:, c]
+    got = np.unique(k, return_index=return_index, return_inverse=return_inverse, return_counts=return_counts)
+    u = got[0] if isinstance(got, tuple) else got
+    cols = []
+    for _ in range(rows.shape[1]):
+        cols.append(u % n)
+        u = u // n
+    out = np.stack(cols[::-1], axis=1).astype(rows.dtype)
+    return (out, *got[1:]) if isinstance(got, tuple) else out
+
+
 # ------------------------------------------------------------- extrusion
 def _cap_triangles(poly: Polygon) -> np.ndarray:
     """Triangles (K, 3, 2) filling a polygon with holes, using only its own vertices."""
@@ -656,7 +681,7 @@ def repair(mesh: Mesh, fill_holes: bool = True) -> tuple[Mesh, dict]:
         first[1:] = ks[1:] != ks[:-1]
         keep = order[first]
     else:
-        _, keep = np.unique(key, axis=0, return_index=True)
+        _, keep = unique_rows(key, return_index=True)
     report["duplicates"] = len(f) - len(keep)
     f = f[np.sort(keep)]
     v = mesh.vertices
@@ -774,7 +799,7 @@ def analyze(mesh: Mesh) -> dict:
         fk = np.sort((fs[:, 0] * nv + fs[:, 1]) * nv + fs[:, 2])
         duplicates = int(np.count_nonzero(fk[1:] == fk[:-1]))
     else:
-        duplicates = len(f) - len(np.unique(fs, axis=0))
+        duplicates = len(f) - len(unique_rows(fs))
     return {"faces": len(f), "open_edges": int((counts == 1).sum()), "nonmanifold_edges": int((counts > 2).sum()),
             "degenerate": degenerate, "duplicates": duplicates, "shells": shell_count(mesh),
             "watertight": bool(np.all(counts == 2))}
@@ -868,7 +893,7 @@ def repair_advanced(mesh: Mesh, weld: float = 1e-4, remove_shells_below: float =
     f = f[keep]
     # duplicates, and pairs facing each other on the same three vertices (an inner double wall)
     key = np.sort(f, axis=1)
-    uniq, inv, cnt = np.unique(key, axis=0, return_inverse=True, return_counts=True)
+    uniq, inv, cnt = unique_rows(key, return_inverse=True, return_counts=True)
     inv = inv.ravel()
     first = np.full(len(uniq), -1)
     keep = np.zeros(len(f), dtype=bool)
@@ -1317,7 +1342,7 @@ def close_open_mask(mesh: Mesh, flat: float = 0.2, cut: float = 1.0) -> Mesh | N
     faces = np.vstack([f, np.array(walls, dtype=np.int64).reshape(-1, 3), np.array(bottom, dtype=np.int64)])
     # a fold in the flat rim: a bottom triangle on the very corners of a surface one - both go (no thickness)
     key = np.sort(faces, axis=1)
-    _u, inv, cnt = np.unique(key, axis=0, return_inverse=True, return_counts=True)
+    _u, inv, cnt = unique_rows(key, return_inverse=True, return_counts=True)
     faces = faces[cnt[inv.ravel()] == 1]
     out = Mesh(allv, faces, mesh.name)
     if not out.is_watertight():
@@ -1348,7 +1373,7 @@ def _open_edges(faces: np.ndarray) -> int:
     if len(faces) == 0:
         return 0
     e = np.sort(np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), axis=1)
-    _u, c = np.unique(e, axis=0, return_counts=True)
+    _u, c = unique_rows(e, return_counts=True)
     return int((c == 1).sum())
 
 
@@ -1357,7 +1382,7 @@ def _bad_edges(faces: np.ndarray) -> int:
     if len(faces) == 0:
         return 0
     e = np.sort(np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), axis=1)
-    _u, c = np.unique(e, axis=0, return_counts=True)
+    _u, c = unique_rows(e, return_counts=True)
     return int((c != 2).sum())
 
 
@@ -1370,7 +1395,7 @@ def defects_slice_clean(mesh: Mesh) -> bool:
         return True
     e = np.sort(np.stack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]], axis=1), axis=2)
     flat = e.reshape(-1, 2)
-    _u, inv, cnt = np.unique(flat, axis=0, return_inverse=True, return_counts=True)
+    _u, inv, cnt = unique_rows(flat, return_inverse=True, return_counts=True)
     touched = np.any(cnt[inv].reshape(-1, 3) != 2, axis=1)
     if not touched.any():
         return True
@@ -1391,7 +1416,7 @@ def drop_stray_faces(mesh: Mesh, rounds: int = 6) -> tuple[Mesh, int]:
     if start == 0:
         return mesh, 0
     key = np.sort(f, axis=1)
-    _u, inv, cnt = np.unique(key, axis=0, return_inverse=True, return_counts=True)
+    _u, inv, cnt = unique_rows(key, return_inverse=True, return_counts=True)
     keep = np.ones(len(f), dtype=bool)
     for g in np.flatnonzero(cnt > 1):
         idx = np.flatnonzero(inv == g)
@@ -1410,7 +1435,7 @@ def drop_stray_faces(mesh: Mesh, rounds: int = 6) -> tuple[Mesh, int]:
     for _ in range(rounds):
         e = np.sort(np.stack([f2[:, [0, 1]], f2[:, [1, 2]], f2[:, [2, 0]]], axis=1), axis=2)
         flat = e.reshape(-1, 2)
-        _u, inv, cnt = np.unique(flat, axis=0, return_inverse=True, return_counts=True)
+        _u, inv, cnt = unique_rows(flat, return_inverse=True, return_counts=True)
         per_edge = cnt[inv].reshape(-1, 3)
         stray = np.all(per_edge != 2, axis=1)
         if not stray.any():
@@ -1440,7 +1465,7 @@ def part_touching_edges(mesh: Mesh, limit: int = 2000) -> tuple[Mesh, int]:
     if len(f) == 0:
         return mesh, 0
     e = np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), axis=1)
-    u, inv, cnt = np.unique(e, axis=0, return_inverse=True, return_counts=True)
+    u, inv, cnt = unique_rows(e, return_inverse=True, return_counts=True)
     bad = np.flatnonzero(cnt != 2)
     if not len(bad) or len(bad) > limit or np.any(cnt[bad] % 2):
         return mesh, 0
