@@ -1890,5 +1890,10 @@
  "Export, files and reports": "Экспорт, файлы и отчёты",
  "Printers and jobs": "Принтеры и задания",
  "Model tools": "Инструменты модели",
- "Help and updates": "Справка и обновления"
+ "Help and updates": "Справка и обновления",
+ "Remove": "Удалить",
+ "Manual": "Вручную",
+ "{} points": "{} точек",
+ "Marks and islands too": "Метки и островки тоже",
+ "Use what I learned": "Применять изученное"
 }

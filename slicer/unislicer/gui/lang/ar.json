@@ -1890,5 +1890,10 @@
  "Export, files and reports": "التصدير والملفات والتقارير",
  "Printers and jobs": "الطابعات والمهام",
  "Model tools": "أدوات النموذج",
- "Help and updates": "المساعدة والتحديثات"
+ "Help and updates": "المساعدة والتحديثات",
+ "Remove": "إزالة",
+ "Manual": "يدوي",
+ "{} points": "{} نقطة",
+ "Marks and islands too": "العلامات والجزر أيضاً",
+ "Use what I learned": "استخدام ما تعلّمته"
 }

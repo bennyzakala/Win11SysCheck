@@ -17693,3 +17693,38 @@ def test_slice_export_and_send_are_the_same_size(tmp_path):
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=180,
                        cwd=str(Path(__file__).resolve().parents[1]))
     assert "EVEN-OK" in r.stdout, r.stdout + r.stderr
+
+
+def test_the_supports_card_has_six_equal_tiles(tmp_path):
+    """Auto, Add, Remove, Manual, Raft and Clear are the same size in every language, and the title counts the points."""
+    import subprocess, sys, textwrap
+    from pathlib import Path
+    code = textwrap.dedent('''
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer import primitives
+        from unislicer.gui import i18n
+        from unislicer.gui.main_window import MainWindow
+        for lang in ("he", "en", "ru", "ar"):
+            i18n.set_language(lang)
+            w = MainWindow(); w.store.setValue("preslice", "false"); w.settings.select_printer("phrozen_sonic_cs_plus")
+            w.resize(1400, 860); w.show(); app.processEvents()
+            tiles = (w.sup_auto_btn, w.sup_add_btn, w.sup_remove_btn, w.sup_manual_btn, w.sup_raft_btn, w.sup_clear_btn)
+            assert max(b.width() for b in tiles) - min(b.width() for b in tiles) <= 1, lang
+            assert len({b.height() for b in tiles}) == 1 and len({b.text() for b in tiles}) == 6, lang
+            assert all(b.toolTip() for b in tiles)
+            assert w.sup_info.isHidden()
+            height = w.supports_card.sizeHint().height()
+            w._show_support_count(186, "tip"); app.processEvents()
+            assert not w.sup_info.isHidden() and "186" in w.sup_info.text()
+            assert w.supports_card.sizeHint().height() == height            # it does not jump
+            w.sup_add_btn.click(); assert w.viewer.pick_mode == "add"
+            w.sup_remove_btn.click(); assert w.viewer.pick_mode == "remove" and not w.sup_add_btn.isChecked()
+            w.hide()
+        print("TILES-OK"); import sys; sys.stdout.flush(); os._exit(0)
+    ''')
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=180,
+                       cwd=str(Path(__file__).resolve().parents[1]))
+    assert "TILES-OK" in r.stdout, r.stdout + r.stderr

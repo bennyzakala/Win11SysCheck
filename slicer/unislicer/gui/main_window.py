@@ -8,7 +8,7 @@ import sys
 
 import numpy as np
 from PySide6.QtCore import QEvent, QEventLoop, QObject, QItemSelectionModel, QSettings, QSize, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QAction, QIcon, QImage, QKeySequence, QPixmap
+from PySide6.QtGui import QAction, QColor, QIcon, QImage, QKeySequence, QPixmap
 from PySide6.QtWidgets import (QApplication, QDialog, QCheckBox, QDoubleSpinBox, QFileDialog, QInputDialog, QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QListWidget, QListWidgetItem, QScrollArea, QMainWindow, QMenu, QMessageBox, QProgressBar,
                                QPushButton, QSizePolicy, QSlider, QToolButton, QVBoxLayout, QWidget)
@@ -958,52 +958,69 @@ class MainWindow(QMainWindow):
         sl = QVBoxLayout(sup)
         sl.setContentsMargins(12, 12, 12, 12)
         sl.setSpacing(8)
-        sl.addWidget(_title(tr("supports_card")))
+        head = QHBoxLayout()
+        head.addWidget(_title(tr("supports_card")))
+        head.addStretch(1)
+        self.sup_info = QLabel("")                    # how many points; its tooltip tells the rest
+        self.sup_info.setStyleSheet(f"color: {theme.TEXT}; background: {theme.SURFACE_3}; border-radius: 9px; "
+                                    "padding: 2px 9px; font-size: 11px; font-weight: 700;")
+        keep = self.sup_info.sizePolicy()
+        keep.setRetainSizeWhenHidden(True)            # the card does not jump when the first supports come
+        self.sup_info.setSizePolicy(keep)
+        self.sup_info.hide()
+        head.addWidget(self.sup_info)
+        sl.addLayout(head)
+        # six equal tiles, a picture over one word (the lab chose it 23.12); Clear in red, far from Auto
         row = QGridLayout()
         row.setSpacing(6)
-        self.sup_auto_btn = QPushButton(theme.icon("pillar", theme.TEXT, 16), tr("sup_auto"))
-        self.sup_auto_btn.setToolTip(tr("sup_auto_tip"))
-        self.sup_auto_btn.clicked.connect(self.generate_supports)
-        self.sup_add_btn = QPushButton(theme.icon("plus", theme.TEXT, 16), tr("sup_add"))
-        self.sup_add_btn.setToolTip(tr("sup_add_tip"))
-        self.sup_remove_btn = QPushButton(theme.icon("x", theme.TEXT, 16), tr("sup_remove"))
-        self.sup_remove_btn.setToolTip(tr("sup_remove_tip"))
+
+        def tile(icon, key, tip, slot=None):
+            b = ActionButton(icon, tr(key), height=54)
+            b.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)      # the columns stay equal whatever the word
+            b.setToolTip(tip)
+            if slot is not None:
+                b.clicked.connect(slot)
+            k = row.count()
+            row.addWidget(b, k // 3, k % 3)
+            return b
+
+        self.sup_auto_btn = tile("pillar", "sup_t_auto", tr("sup_auto") + "\n" + tr("sup_auto_tip") + "\n" + tr("sup_none"),
+                                 self.generate_supports)
+        self.sup_auto_btn.setObjectName("Primary")
+        self.sup_add_btn = tile("plus", "sup_t_add", tr("sup_add_tip"))
+        self.sup_remove_btn = tile("x", "sup_t_remove", tr("sup_remove_tip"))
         for b, mode in ((self.sup_add_btn, "add"), (self.sup_remove_btn, "remove")):
             b.setCheckable(True)
             b.toggled.connect(lambda on, mode=mode: self._set_pick_mode(mode if on else None))
-        self.sup_clear_btn = QPushButton(theme.icon("trash", theme.TEXT, 16), tr("sup_clear"))
-        self.sup_clear_btn.clicked.connect(self.clear_supports)
-        self.sup_manual_btn = QPushButton(theme.icon("anchor", theme.ACCENT, 16), tr("sup_manual"))
-        self.sup_manual_btn.setToolTip(tr("sup_manual_tip"))
-        self.sup_manual_btn.clicked.connect(self.manual_supports)
-        for k, b in enumerate((self.sup_auto_btn, self.sup_clear_btn, self.sup_add_btn, self.sup_remove_btn)):
-            b.setCursor(Qt.PointingHandCursor)
-            row.addWidget(b, k // 2, k % 2)
-        self.sup_manual_btn.setCursor(Qt.PointingHandCursor)
-        row.addWidget(self.sup_manual_btn, 2, 0)
-        raft_btn = QPushButton(theme.icon("grid", theme.ACCENT, 16), tr("raft_menu"))
-        raft_btn.setToolTip(tr("raft_menu_tip"))
-        raft_btn.setCursor(Qt.PointingHandCursor)
-        raft_btn.clicked.connect(self.raft_menu)
-        row.addWidget(raft_btn, 2, 1)
+        self.sup_manual_btn = tile("anchor", "sup_t_manual", tr("sup_manual_tip"), self.manual_supports)
+        self.sup_raft_btn = tile("grid", "raft_menu", tr("raft_menu_tip"), self.raft_menu)
+        self.sup_clear_btn = tile("trash", "sup_t_clear", tr("sup_clear"), self.clear_supports)
+        self.sup_clear_btn.setStyleSheet(f"color: {theme.DANGER};")
+        for k in range(3):
+            row.setColumnStretch(k, 1)
+        sl.addLayout(row)
         # the red marks (high overhangs a jaw model's supports leave): all of them supported at once
-        self.sup_marks_btn = QPushButton(theme.icon("pillar", theme.ACCENT, 16), tr("sup_all_marks").format(0))
+        self.sup_marks_btn = QPushButton(theme.icon("pillar", theme.DANGER, 16), tr("sup_all_marks").format(0))
         self.sup_marks_btn.setToolTip(tr("sup_all_marks_tip"))
         self.sup_marks_btn.setCursor(Qt.PointingHandCursor)
+        red = QColor(theme.DANGER)
+        self.sup_marks_btn.setStyleSheet(
+            f"QPushButton {{ background: rgba({red.red()},{red.green()},{red.blue()},0.20); border: 1px solid {theme.DANGER}; "
+            f"color: {theme.TEXT}; font-weight: 700; }} "
+            f"QPushButton:hover {{ background: rgba({red.red()},{red.green()},{red.blue()},0.34); }}")
         self.sup_marks_btn.clicked.connect(self.support_all_marks)
         self.sup_marks_btn.setVisible(False)
-        row.addWidget(self.sup_marks_btn, 3, 0, 1, 2)
-        sl.addLayout(row)
-        self.auto_complete_box = QCheckBox(tr("sup_auto_complete"))
-        self.auto_complete_box.setToolTip(tr("sup_auto_complete_tip"))
+        sl.addWidget(self.sup_marks_btn)
+        self.auto_complete_box = QCheckBox(tr("sup_auto_complete_short"))
+        self.auto_complete_box.setToolTip(tr("sup_auto_complete") + "\n" + tr("sup_auto_complete_tip"))
         self.auto_complete_box.setChecked(self.store.value("auto_complete_supports", "true") != "false")
         self.auto_complete_box.toggled.connect(
             lambda on: self.store.setValue("auto_complete_supports", "true" if on else "false"))
         sl.addWidget(self.auto_complete_box)
         # what was learned from the user's own corrections (support_learning): added to "Generate supports" as
         # extra / fewer points (green), never by changing the spacing or angle on screen
-        self.learned_sup_box = QCheckBox(tr("sup_learned_apply"))
-        self.learned_sup_box.setToolTip(tr("sup_learned_apply_tip"))
+        self.learned_sup_box = QCheckBox(tr("sup_learned_short"))
+        self.learned_sup_box.setToolTip(tr("sup_learned_apply") + "\n" + tr("sup_learned_apply_tip"))
         self.learned_sup_box.setChecked(self.assistant.support_zone_apply)
         self.learned_sup_box.toggled.connect(self._toggle_learned_supports)
         sl.addWidget(self.learned_sup_box)
@@ -1012,10 +1029,6 @@ class MainWindow(QMainWindow):
         self.learned_sup_note.setWordWrap(True)
         self.learned_sup_note.setVisible(False)
         sl.addWidget(self.learned_sup_note)
-        self.sup_info = QLabel(tr("sup_none"))
-        self.sup_info.setObjectName("Faint")
-        self.sup_info.setWordWrap(True)
-        sl.addWidget(self.sup_info)
         self.supports_card = sup          # pinned under the scrolling part (see below)
 
         self.pos_x.valueChanged.connect(lambda v: self._edit("x", v))
@@ -7254,6 +7267,11 @@ class MainWindow(QMainWindow):
                                       self._lift(o), added=False)
         self._objects_changed(refresh_list=False)
 
+    def _show_support_count(self, count: int, tip: str) -> None:
+        self.sup_info.setText(tr("sup_points").format(count))
+        self.sup_info.setToolTip(tip)
+        self.sup_info.setVisible(count > 0)
+
     def _update_support_info(self):
         sla_mode = self.viewer.technology == "sla" and self.settings.config()["sla_process"] != "polyjet"
         self.supports_card.setVisible(sla_mode)
@@ -7261,10 +7279,7 @@ class MainWindow(QMainWindow):
             self._set_pick_mode(None)
             return
         counts = [len(o.support_points) for o in self.objects if o.support_points is not None]
-        if counts:
-            self.sup_info.setText(tr("sup_count").format(sum(counts)))
-        else:
-            self.sup_info.setText(tr("sup_none"))
+        self._show_support_count(sum(counts), tr("sup_count").format(sum(counts)))
         self._update_learned_note()
 
     # ================================================================ settings
@@ -8065,7 +8080,7 @@ class MainWindow(QMainWindow):
                 self.stat_material.set(f"{job.volume_ml:.1f} ml", tr("stat_resin"))
                 split = tr("resin_split").format(f"{job.model_ml:.1f}", f"{max(0.0, job.volume_ml - job.model_ml):.1f}",
                                                  f"{job.raft_ml:.1f}", len(job.support_points))
-                self.sup_info.setText(split)
+                self._show_support_count(len(job.support_points), split)
                 if getattr(self, "slice_info", None) is not None:
                     self.slice_info.setToolTip(split)
             self.stat_weight.set(f"{job.weight_g:.1f} g")

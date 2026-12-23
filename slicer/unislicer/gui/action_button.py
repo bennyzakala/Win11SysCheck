@@ -14,9 +14,9 @@ class ActionButton(QPushButton):
     """``words`` are all the words the buttons of the row may show: each is as wide as the longest needs, so the
     row stays even in every language and does not move when Slice turns into Cancel."""
 
-    def __init__(self, icon: str, text: str, words=()):
+    def __init__(self, icon: str, text: str, words=(), height: int = HEIGHT):
         super().__init__(text)
-        self._icon, self._words = icon, tuple(words) or (text,)
+        self._icon, self._words, self._height = icon, tuple(words) or (text,), height
         self.setCursor(Qt.PointingHandCursor)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
@@ -33,7 +33,7 @@ class ActionButton(QPushButton):
 
     def sizeHint(self) -> QSize:
         fm = QFontMetrics(self._font())
-        return QSize(max(fm.horizontalAdvance(w) for w in self._words) + 2 * SIDE, HEIGHT)
+        return QSize(max(fm.horizontalAdvance(w) for w in self._words) + 2 * SIDE, self._height)
 
     minimumSizeHint = sizeHint
 
@@ -46,7 +46,10 @@ class ActionButton(QPushButton):
         if not self.text():                       # the busy snake is writing its own phrase over the button
             return
         colour = self.palette().color(QPalette.Active if self.isEnabled() else QPalette.Disabled, QPalette.ButtonText)
-        p.setFont(self._font())
+        f = self._font()
+        while f.pixelSize() > 9 and QFontMetrics(f).horizontalAdvance(self.text()) > self.width() - 8:
+            f.setPixelSize(f.pixelSize() - 1)     # a long word in a narrow tile: smaller, never cut
+        p.setFont(f)
         p.setPen(colour)
         line = p.fontMetrics().height()
         top = (self.height() - ICON - GAP - line) // 2
