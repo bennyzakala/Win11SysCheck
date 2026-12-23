@@ -51,11 +51,11 @@ CHAPTERS = (
     ("screen", "המסך הראשי", """
 <h3>הסרגל העליון</h3>
 <ul>
-<li>{t:open} - פתיחת קבצים. {t:shapes} - צורות מוכנות, {t:add_text} ו{t:void_title}.</li>
-<li>{t:ocp_button} ו{t:auto_prepare} - הכנת הפלטה בלחיצה אחת (פרק 10).</li>
+<li>{t:open} - פתיחת קבצים.</li>
+<li>{t:quick_actions} - {t:ocp_button} ו{t:auto_prepare} (הכנת הפלטה בלחיצה אחת, פרק 10) ו{t:duplicate}.</li>
 <li>{t:arrange} - סידור על הפלטה; החץ שלידו פותח את {t:auto_layout}, {t:lay_fill} ו{t:align_menu}.</li>
-<li>{t:duplicate}, {t:delete}, {t:undo} ו{t:redo}.</li>
-<li>{t:more} - פרויקט חדש, פתיחה ושמירה, וכל שאר הפקודות בחמש קבוצות: {t:more_g_export}, {t:more_g_printers}, {t:more_g_model}, {t:more_g_settings} ו{t:more_g_help}.</li>
+<li>{t:delete}, {t:undo} ו{t:redo}.</li>
+<li>{t:more} - פרויקט חדש, פתיחה ושמירה, וכל שאר הפקודות בשש קבוצות: {t:more_g_export}, {t:more_g_printers}, {t:shapes} (צורות מוכנות, {t:add_text} ו{t:void_title}), {t:more_g_model}, {t:more_g_settings} ו{t:more_g_help}.</li>
 <li>במרכז: המעבר בין {t:prepare} ל{t:preview} (השכבות אחרי החיתוך).</li>
 <li>בקצה הסרגל: {t:assistant}, {t:theme} (בהיר / כהה / לוגו של המעבדה) ושפה (עברית, English, Русский, العربية).</li>
 </ul>
@@ -182,7 +182,7 @@ CHAPTERS = (
 <li><b>מדידה</b> ({k:tool_measure}): שתי לחיצות - המרחק מוצג בתצוגה.</li>
 <li>{t:cut_height}, {t:split_parts}, {t:repair_mesh}, {t:repair_advanced}, {t:texture_title}.</li>
 <li>{t:cutter_role} - חלק שלא מודפס אלא נחתך מהמודלים שהוא חופף (לחריטה וחורים בצורה חופשית).</li>
-<li>{t:void_title} ו{t:add_text} בתפריט {t:shapes}.</li>
+<li>{t:void_title} ו{t:add_text} ב{t:more} › {t:shapes}.</li>
 </ul>
 """),
     ("oneclick", "פלטה בלחיצה אחת והכנה אוטומטית", """

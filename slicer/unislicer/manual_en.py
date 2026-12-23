@@ -32,11 +32,11 @@ to the program gets a new number.</p>
     ("screen", "The main window", """
 <h3>The top bar</h3>
 <ul>
-<li>{t:open} - open files. {t:shapes} - ready-made shapes, {t:add_text} and {t:void_title}.</li>
-<li>{t:ocp_button} and {t:auto_prepare} - the plate in one click (chapter 10).</li>
+<li>{t:open} - open files.</li>
+<li>{t:quick_actions} - {t:ocp_button} and {t:auto_prepare} (the plate in one click, chapter 10) and {t:duplicate}.</li>
 <li>{t:arrange} - arranging on the plate; its arrow opens {t:auto_layout}, {t:lay_fill} and {t:align_menu}.</li>
-<li>{t:duplicate}, {t:delete}, {t:undo} and {t:redo}.</li>
-<li>{t:more} - new, open and save project, and every other command in five groups: {t:more_g_export}, {t:more_g_printers}, {t:more_g_model}, {t:more_g_settings} and {t:more_g_help}.</li>
+<li>{t:delete}, {t:undo} and {t:redo}.</li>
+<li>{t:more} - new, open and save project, and every other command in six groups: {t:more_g_export}, {t:more_g_printers}, {t:shapes} (ready-made shapes, {t:add_text} and {t:void_title}), {t:more_g_model}, {t:more_g_settings} and {t:more_g_help}.</li>
 <li>In the middle: switching between {t:prepare} and {t:preview} (the layers after slicing).</li>
 <li>On the right: {t:assistant}, {t:theme} (light / dark / your lab's logo) and the language (עברית, English,
 Русский, العربية).</li>
@@ -174,7 +174,7 @@ turns it.</li>
 <li>{t:cut_height}, {t:split_parts}, {t:repair_mesh}, {t:repair_advanced}, {t:texture_title}.</li>
 <li>{t:cutter_role} - a part that is not printed but cut out of the models it overlaps (for engraving and holes
 of any shape).</li>
-<li>{t:void_title} and {t:add_text} in the {t:shapes} menu.</li>
+<li>{t:void_title} and {t:add_text} in {t:more} › {t:shapes}.</li>
 </ul>
 """),
     ("oneclick", "One-click plate and auto prepare", """

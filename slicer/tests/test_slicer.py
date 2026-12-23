@@ -17728,3 +17728,37 @@ def test_the_supports_card_has_six_equal_tiles(tmp_path):
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=180,
                        cwd=str(Path(__file__).resolve().parents[1]))
     assert "TILES-OK" in r.stdout, r.stdout + r.stderr
+
+
+def test_the_top_bar_groups_quick_actions_and_shapes(tmp_path):
+    """One-click plate, Auto prepare and Duplicate are one menu of the top bar; Shapes is in More (lab 23.12)."""
+    import subprocess, sys, textwrap
+    from pathlib import Path
+    code = textwrap.dedent('''
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer.gui import i18n
+        from unislicer.gui.i18n import tr
+        from unislicer.gui.main_window import MainWindow
+        i18n.set_language("en")
+        called = []
+        MainWindow.one_click_plate = lambda self, *a: called.append("plate")
+        MainWindow.auto_prepare = lambda self, *a: called.append("prepare")
+        w = MainWindow(); w.store.setValue("preslice", "false"); w.show(); app.processEvents()
+        names = [b.text() for b in w._top_tools]
+        for key in ("ocp_button", "auto_prepare", "duplicate", "shapes"):
+            assert tr(key) not in names, names
+        quick = w.quick_btn.menu().actions()
+        assert [a.text().split("\\t")[0] for a in quick] == [tr("ocp_button"), tr("auto_prepare"), tr("duplicate")]
+        quick[0].trigger(); quick[1].trigger(); assert called == ["plate", "prepare"]
+        more = next(b for b in w._top_tools if b.text() == tr("more")).menu()
+        shapes = next(a for a in more.actions() if a.text() == tr("shapes")).menu().actions()
+        shapes[0].trigger(); app.processEvents(); assert len(w.objects) == 1
+        quick[2].trigger(); app.processEvents(); assert len(w.objects) == 2
+        print("BAR-OK"); import sys; sys.stdout.flush(); os._exit(0)
+    ''')
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=180,
+                       cwd=str(Path(__file__).resolve().parents[1]))
+    assert "BAR-OK" in r.stdout, r.stdout + r.stderr
