@@ -21,6 +21,7 @@ from ..scene import SceneObject, out_of_bounds, plate_area, plate_rect, plate_re
 from ..settings import SCHEMA_BY_KEY
 from ..slicing import MultiPolygon
 from . import i18n, theme
+from .action_button import ActionButton
 from .assistant_panel import AssistantPanel
 from .i18n import label as setting_label, tr
 from .preview_data import toolpath_vertices
@@ -122,12 +123,6 @@ def _spin(lo, hi, step, decimals, suffix="", width=72) -> QDoubleSpinBox:
     s.setAlignment(Qt.AlignCenter)
     s.setFixedWidth(width)
     return s
-
-
-def _two_lines(text: str) -> str:
-    """'Export print file' as 'Export' over 'print file' (the button keeps its full label in a narrow panel)."""
-    first, _, rest = text.strip().partition(" ")
-    return f"{first}\n{rest}" if rest else first
 
 
 class BarGrip(QLabel):
@@ -1628,28 +1623,24 @@ class MainWindow(QMainWindow):
         self.slice_info.setToolTip(tr("slice_info_tip"))
         self.slice_info.hide()
         al.addWidget(self.slice_info, 0, Qt.AlignLeading)
-        self.slice_btn = QPushButton(theme.icon("layers", "#ffffff", 18), " " + tr("slice"))
+        # three equal buttons, a picture over one word each (the lab chose it 23.12)
+        words = [tr(k) for k in ("slice", "cancel", "action_export", "net_send_btn")]
+        self.slice_btn = ActionButton("layers", tr("slice"), words)
         self.slice_btn.setObjectName("Primary")
-        self.slice_btn.setIconSize(QSize(18, 18))
-        self.slice_btn.setCursor(Qt.PointingHandCursor)
         self.slice_btn.clicked.connect(lambda: self._act("slice", "button", self.slice_or_cancel))
-        self.export_btn = QPushButton(theme.icon("download", "#08251a", 18), _two_lines(tr("export_gcode")))
+        self.export_btn = ActionButton("download", tr("action_export"), words)
         self.export_btn.setObjectName("Success")
-        self.export_btn.setIconSize(QSize(18, 18))
-        self.export_btn.setCursor(Qt.PointingHandCursor)
+        self.export_btn.setToolTip(tr("export_gcode"))
         self.export_btn.setEnabled(False)
         self.export_btn.clicked.connect(lambda: self._act("export", "button", self.export))
-        self.send_btn = QPushButton(theme.icon("wifi", theme.TEXT, 18), "")
+        self.send_btn = ActionButton("wifi", tr("net_send_btn"), words)
+        self.send_btn.setObjectName("Success")
         self.send_btn.setToolTip(tr("net_send_tip"))
-        self.send_btn.setIconSize(QSize(18, 18))
-        self.send_btn.setCursor(Qt.PointingHandCursor)
         self.send_btn.setEnabled(False)
         self.send_btn.clicked.connect(lambda: self._act("send", "button", self.send_to_printer))
         btns.setSpacing(6)
-        btns.addWidget(self.slice_btn, 1)
-        btns.addWidget(self.export_btn, 1)
-        self.export_btn.setMinimumWidth(self.export_btn.sizeHint().width())
-        btns.addWidget(self.send_btn)
+        for b in (self.slice_btn, self.export_btn, self.send_btn):
+            btns.addWidget(b, 1)
         al.addLayout(btns)
         lay.addWidget(action)
         return panel
@@ -7309,8 +7300,7 @@ class MainWindow(QMainWindow):
             self.viewer.view_preset("iso")
         self._plate = rect
         self.stat_material.set("—", tr("stat_resin") if tech == "sla" else tr("stat_filament"))
-        self.export_btn.setText(_two_lines(tr("export_sla") if tech == "sla" else tr("export_gcode")))
-        self.export_btn.setMinimumWidth(self.export_btn.sizeHint().width())   # never clip "Export print file"
+        self.export_btn.setToolTip(tr("export_sla") if tech == "sla" else tr("export_gcode"))
         self._update_overhang()
         self._objects_changed(refresh_list=False)
 
@@ -7919,8 +7909,7 @@ class MainWindow(QMainWindow):
         self.progress.show()
         self.progress_label.setText(busy_text)
         self.progress_label.show()
-        self.slice_btn.setText("  " + tr("cancel"))
-        self.slice_btn.setIcon(theme.icon("x", "#ffffff", 18))
+        self.slice_btn.set_face("x", tr("cancel"))
         self._update_export()
         self.task.start()
 
@@ -7972,8 +7961,7 @@ class MainWindow(QMainWindow):
             self._later(900, self._hide_progress)    # the fill (up to 0.45 s) seen to its end
         else:
             self._hide_progress()
-        self.slice_btn.setText(" " + tr("slice"))
-        self.slice_btn.setIcon(theme.icon("layers", "#ffffff", 18))
+        self.slice_btn.set_face("layers", tr("slice"))
         self._update_export()
 
     def _hide_progress(self):

@@ -17662,3 +17662,34 @@ def test_the_closing_before_a_slice_runs_in_a_worker_and_is_not_started_twice(mo
     with pytest.raises(InterruptedError):
         sla._closed_copy(open_mesh)
     sla.clear_cache()
+
+
+def test_slice_export_and_send_are_the_same_size(tmp_path):
+    """The three main buttons are exactly the same size in every language, also when Slice turns into Cancel."""
+    import subprocess
+    import sys
+    import textwrap
+    from pathlib import Path
+    code = textwrap.dedent('''
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer.gui import i18n, theme
+        theme.set_theme("neon"); theme.apply(app)
+        from unislicer.gui.main_window import MainWindow
+        for lang in ("he", "en", "ru", "ar"):
+            i18n.set_language(lang)
+            w = MainWindow(); w.resize(1400, 860); w.show(); app.processEvents()
+            row = (w.slice_btn, w.export_btn, w.send_btn)
+            before = [b.geometry() for b in row]
+            assert max(b.width() for b in row) - min(b.width() for b in row) <= 1, (lang, before)   # a leftover pixel
+            assert len({b.height() for b in row}) == 1 and all(b.text() for b in row)
+            w.slice_btn.set_face("x", i18n.tr("cancel")); app.processEvents()
+            assert [b.geometry() for b in row] == before
+            w.hide()
+        print("EVEN-OK"); import sys; sys.stdout.flush(); os._exit(0)
+    ''')
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=180,
+                       cwd=str(Path(__file__).resolve().parents[1]))
+    assert "EVEN-OK" in r.stdout, r.stdout + r.stderr

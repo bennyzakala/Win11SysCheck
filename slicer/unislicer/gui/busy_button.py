@@ -236,7 +236,8 @@ class SnakeBusy(QWidget):
         f.setPointSizeF(max(8.0, f.pointSizeF() if f.pointSizeF() > 0 else 10.0))
         p.setFont(f)
         p.setPen(QColor(255, 255, 255))
-        p.drawText(self.rect(), Qt.AlignCenter, self._phrase)
+        phrase = self._phrase.replace(" ", "\n", 1) if self.width() < 150 else self._phrase   # clear of the snake
+        p.drawText(self.rect(), Qt.AlignCenter, phrase)
         try:
             self._figure(p, self._perimeter(), self._pos, self._tick_n)
         except Exception:
