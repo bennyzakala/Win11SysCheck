@@ -7599,7 +7599,7 @@ class MainWindow(QMainWindow):
             return
         if not self._confirm_supports(cfg, models):
             return
-        self._check_collisions()
+        self._collisions_now()
         if getattr(self, "_collision_pairs", None):
             ans = QMessageBox.warning(self, tr("collision_title"), getattr(self, "_collision_text", self.collision_label.text()) + "\n\n" + tr("collision_slice_q"),
                                       QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
@@ -8896,6 +8896,23 @@ class MainWindow(QMainWindow):
             cache[o.uid] = hit
         d = disp[:3, 3] - hit[2]
         return hit[1].shifted(d[0], d[1], d[2])
+
+    def _collisions_now(self):
+        """The collision check as the parts stand at this moment, for Slice. The usual check leaves its answer to a
+        later round while a part's outline is still being worked out, and Slice then went by the round before:
+        parts long moved apart were still called touching, and ones just moved together were not (25.12)."""
+        from .. import collision
+        parts = [o for o in self.objects if o.role != "cutter"]
+        if 1 < len(parts) <= 80:
+            jobs = [(o.uid, self._column_map_key(o), o.mesh, self._display_matrix(o)) for o in parts
+                    if not self._column_map_ready(o)]
+            if jobs:
+                made = self._in_background(lambda: [(uid, key, collision.ColumnMap(mesh.transform(disp)),
+                                                     disp[:3, 3].copy()) for uid, key, mesh, disp in jobs])
+                cache = self.__dict__.setdefault("_column_maps", {})
+                for uid, key, cmap, at in made:
+                    cache[uid] = (key, cmap, at)
+        self._check_collisions()
 
     def _check_collisions(self):
         """Parts touching or closer than 0.5 mm turn red, with a warning above the view."""

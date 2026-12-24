@@ -18487,14 +18487,8 @@ def _exact_check(tmp: str) -> None:
             time.sleep(0.01)
         assert cond()
     import time
-
-    def sliced():                       # a late change of the plate (printer just chosen) throws a slice away: once more
-        if w.task is not None and w.task.isRunning():
-            return False
-        if w.result is None:
-            w.slice()
-        return w.result is not None
-    wait(sliced)
+    w.slice()
+    wait(lambda: w.result is not None and not (w.task is not None and w.task.isRunning()))
     w.send_to_printer()                                       # a real slice and a real print file, to a stand-in
     wait(lambda: len(history.read_all(log)) == 2)
     w._keep_thread.join(30)
@@ -18682,3 +18676,37 @@ def test_the_update_check_does_not_use_up_githubs_hourly_limit(monkeypatch):
     flow = os.path.join(root, ".github", "workflows", "unislicer-windows.yml")
     if os.path.isfile(flow):                          # the build publishes that file
         assert "dist/latest.json --draft" in open(flow, encoding="utf-8").read()
+
+
+def _stale_collision_check() -> None:
+    from PySide6.QtWidgets import QApplication
+    from unislicer import primitives
+    from unislicer.gui.main_window import MainWindow
+    app = QApplication([])
+    w = MainWindow()
+    w.settings.select_printer("phrozen_sonic_cs_plus")
+    for n in "ab":
+        w.add_mesh(primitives.box(6, 6, 5, n + ".stl"))
+    a, b = w.objects
+    a.x, a.y, b.x, b.y = 40.0, 35.0, 90.0, 35.0
+    # the round before said they touch, and no outline is ready yet: Slice goes by where they stand now
+    w._collision_pairs, w._column_maps = [(a.uid, b.uid)], {}
+    w._collisions_now()
+    assert w._collision_pairs == []
+    b.x = 43.0                                    # and moved onto each other just before Slice: seen
+    w._collision_pairs, w._column_maps = [], {}
+    w._collisions_now()
+    assert len(w._collision_pairs) == 1
+    app.processEvents()
+
+
+def test_slice_goes_by_where_the_parts_stand_now_not_by_the_last_collision_check(tmp_path):
+    """Build 770: Slice asked about two parts touching that stood 50 mm apart, from a check before they were moved."""
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
+            "import test_slicer; test_slicer._stale_collision_check(); print('ok'); test_slicer._end_now()")
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path), UNISLICER_ISOLATED_SETTINGS="1",
+               UNISLICER_NO_SEED="1")
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, env=env, capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-1500:] + r.stderr[-3000:]
