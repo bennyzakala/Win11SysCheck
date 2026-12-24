@@ -240,15 +240,17 @@ def is_dental_printer(printer: dict | None) -> bool:
     return bool(printer) and "(dental)" in str(printer.get("name") or "").lower()
 
 
-def hidden_on(printer_id: str | None, material: dict) -> bool:
+def hidden_on(printer_id: str | None, material: dict, printer: dict | None = None) -> bool:
     """A resin left out of the list on this printer. On a Phrozen dental printer the list holds only resins made
     for it - each with its own values for this printer (the dental makers', Phrozen Dental's) or a dental
     starting point linked to it: Phrozen's consumer / engineering resins and any resin not made for this
     printer (consumer makers', generic ones, with general values) are left out. The lab's own resins are always
-    shown."""
+    shown. A list of resins gives the ``printer``'s profile itself: read here, the printer files were read again
+    for every resin."""
     if material.get("user"):
         return False
-    printer = load("printers").get(printer_id or "")
+    if printer is None:
+        printer = load("printers").get(printer_id or "")
     if printer and (printer.get("values") or {}).get("sla_format") == "asiga":
         # an Asiga printer prints with Asiga's own materials (their signed files go into the build): only those
         return not (material.get("values") or {}).get("asiga_material")

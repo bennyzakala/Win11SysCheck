@@ -6008,6 +6008,7 @@ def test_the_support_head_style_is_picked_from_three_pictures():
         from unislicer.gui.support_pictures import StylePicker
         w = MainWindow(); app.processEvents()
         w.settings.printer_id = "phrozen_sonic_xl_4k_plus"; w.settings.rebuild(); app.processEvents()
+        w.settings._rows["sla_head_style"]                           # behind its tile: made when asked for
         pickers = w.settings.findChildren(StylePicker)
         assert len(pickers) == 1, len(pickers)
         p = pickers[0]
@@ -17762,3 +17763,50 @@ def test_the_top_bar_groups_quick_actions_and_shapes(tmp_path):
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=180,
                        cwd=str(Path(__file__).resolve().parents[1]))
     assert "BAR-OK" in r.stdout, r.stdout + r.stderr
+
+
+def test_choosing_a_printer_or_a_material_makes_no_hidden_setting_rows():
+    """Every choice of a printer or a material made the panel's ~90 setting rows again though they are behind
+    the tiles, and read the printer files once per resin: the window stopped 1-2 s (the lab's log, 24.12). A row
+    is made when asked for, with the values of then; a search still shows its matches."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer import profiles
+        from unislicer.gui import settings_panel as sp
+        p = sp.SettingsPanel("phrozen_sonic_xl_4k_plus", None, None, {}, False)
+        made, reads = [], []
+        init, load = sp.SettingRow.__init__, profiles.load
+        def counted(self, setting, *a, **k):
+            made.append(setting.key); init(self, setting, *a, **k)
+        sp.SettingRow.__init__ = counted
+        profiles.load = lambda kind: (reads.append(kind), load(kind))[1]
+        p.printer_combo.setCurrentIndex(p.printer_combo.findData("phrozen_sonic_cs_plus"))
+        assert p.printer_id == "phrozen_sonic_cs_plus" and not made, made
+        assert reads.count("printers") < 40, reads.count("printers")          # it was once per resin: ~280
+        mats = [p.material_combo.itemData(i) for i in range(p.material_combo.count())]
+        other = next(m for m in mats if m and m != p.material_id)
+        p.material_combo.setCurrentIndex(p.material_combo.findData(other))
+        assert p.material_id == other and not made, made
+        assert len(p._rows) > 40 and "exposure_time" in p._rows and not made
+        # changed before its row exists: no new panel, and the row comes with the changed value and its mark
+        rows = p._rows
+        p.set_value("exposure_time", 7.5)
+        assert p._rows is rows and not made and p.config()["exposure_time"] == 7.5
+        row = p._rows["exposure_time"]
+        assert made == ["exposure_time"] and row.editor_value() == 7.5 and not row.reset_btn.isHidden()
+        assert p._rows["exposure_time"] is row
+        p.set_value("exposure_time", 8.0)                                       # and follows from then on
+        assert row.editor_value() == 8.0
+        p.search.setText("spacing"); app.processEvents()
+        assert p._rows and set(p._rows.built) == set(p._rows)                   # the matches are all there
+        print("ok")
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _home = str(__import__("tempfile").mkdtemp())
+    env = dict(os.environ, HOME=_home, USERPROFILE=_home)
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=240, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]

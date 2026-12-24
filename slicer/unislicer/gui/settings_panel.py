@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon
@@ -421,6 +422,33 @@ class SettingRow(QWidget):
         if self.staged:                             # Enter in the box = Apply
             w.lineEdit().returnPressed.connect(lambda: QTimer.singleShot(0, self.apply))
         return w
+
+
+class SettingRows(Mapping):
+    """The panel's settings, key -> SettingRow, each row made when it is first asked for. Shown as tiles, the
+    panel shows none of its ~90 rows (a tile opens its own window with its own rows), and making them all again
+    stopped the window 1-2 s on every choice of a printer or a material (the lab's log, 24.12)."""
+
+    def __init__(self):
+        self._make = {}
+        self.built: dict[str, SettingRow] = {}       # the rows that exist: only these need new values shown
+
+    def add(self, key: str, make):
+        self._make[key] = make
+
+    def __getitem__(self, key) -> SettingRow:
+        if key not in self.built:
+            self.built[key] = self._make[key]()
+        return self.built[key]
+
+    def __contains__(self, key) -> bool:             # Mapping's own would make the row
+        return key in self._make
+
+    def __iter__(self):
+        return iter(self._make)
+
+    def __len__(self) -> int:
+        return len(self._make)
 
 
 class SettingsPanel(QWidget):
@@ -1212,6 +1240,7 @@ class SettingsPanel(QWidget):
     def _fill_dependent(self):
         self._building = True
         tech = self.technology
+        printer = profiles.load("printers").get(self.printer_id or "") or {}
         for combo, kind, attr in ((self.material_combo, "materials", "material_id"), (self.quality_combo, "qualities", "quality_id")):
             combo.clear()
             available = profiles.for_technology(kind, tech, self.process)
@@ -1227,7 +1256,7 @@ class SettingsPanel(QWidget):
             for pid, p in ordered:
                 if p.get("printers_only") and not linked(p):     # e.g. Phrozen DS resins: only on their printers
                     continue
-                if kind == "materials" and profiles.hidden_on(self.printer_id, p):
+                if kind == "materials" and profiles.hidden_on(self.printer_id, p, printer):
                     continue                     # Phrozen's non-dental resins on a Phrozen dental printer
                 vendor = p.get("vendor", "")
                 group = (linked(p), vendor)
@@ -1347,7 +1376,7 @@ class SettingsPanel(QWidget):
         # printers with their own validated resins start on one of them
         printer = profiles.load("printers")[pid]
         mats = profiles.for_technology("materials", profiles.technology_of(printer), profiles.process_of(printer))
-        linked = [m for m, prof in mats.items() if pid in prof.get("printers", []) and not profiles.hidden_on(pid, prof)]
+        linked = [m for m, prof in mats.items() if pid in prof.get("printers", []) and not profiles.hidden_on(pid, prof, printer)]
         if linked and self.material_id not in linked:
             # the same resin made for this printer when there is one (Phrozen · Washable Dental Model on the XL ->
             # Phrozen Dental · Washable Dental Model on the LS+), not just the first in the list
@@ -1552,7 +1581,7 @@ class SettingsPanel(QWidget):
         cfg = self.config()
         self._building = True
         try:
-            for key, row in self._rows.items():
+            for key, row in self._rows.built.items():
                 row.set_value(cfg[key])
                 modified = key in self.overrides
                 row.reset_btn.setVisible(modified)
@@ -1613,9 +1642,11 @@ class SettingsPanel(QWidget):
             self._programmatic = False
         if key.startswith("filament_"):
             self._refresh_filament_panel()
-        row = self._rows.get(key)
-        if row is None or key in ("sla_process", "sla_support_preset", "sla_model_type", "technology"):
+        if key not in self._rows or key in ("sla_process", "sla_support_preset", "sla_model_type", "technology"):
             self.rebuild()
+            return
+        row = self._rows.built.get(key)
+        if row is None:                      # behind its tile: made with the value of then
             return
         row.set_value(self.config()[key])
         if self.scoped_key(key):
@@ -1628,7 +1659,7 @@ class SettingsPanel(QWidget):
             self.overrides.pop(key, None)
         else:
             self.overrides[key] = value
-        row = self._rows.get(key)
+        row = self._rows.built.get(key)
         if row is not None:
             row.set_value(value)
             row.reset_btn.setVisible(key in self.overrides)
@@ -1645,11 +1676,38 @@ class SettingsPanel(QWidget):
         except Exception:
             return []
 
+    def _shown(self, key, cfg, view, group) -> tuple:
+        """The value a support / raft row shows, and whether it was set by hand: the first selected model's, or
+        the plate's with nothing selected (``view`` is the settings that model prints with)."""
+        if not group:
+            return cfg[key], key in self.overrides
+        own = key in group[0].settings
+        if key == "sla_model_type":
+            # the model's own choice ("Automatic" unless one was set), not the type Automatic found from its
+            # file name: a crown selected showed "Crown / bridge" as if it had become the setting, and an
+            # Apply then gave every selected model crown / bridge supports (the lab, 2026-12-06)
+            return group[0].settings.get(key, cfg[key]), own
+        return view[key], own
+
+    def _make_row(self, s, sec) -> SettingRow:
+        """The row of setting ``s`` in its section, with the value it has now."""
+        cfg = self.config()
+        value, own = cfg[s.key], s.key in self.overrides
+        if self.scoped_key(s.key):
+            group = self.scope_group()
+            value, own = self._shown(s.key, cfg, group[0].config(cfg) if group else cfg, group)
+        row = SettingRow(s, value, own, cfg, staged=True)
+        row.changed.connect(self._on_changed)
+        row.applied.connect(self.settingApplied.emit)
+        row.reset.connect(self._on_reset)
+        sec.add_row(row)
+        return row
+
     def show_scope(self):
         """The support / raft rows show the first selected model's values (its own ones marked), or the
         plate's with nothing selected; a note on top says which."""
         group = self.scope_group() if self.technology == "sla" else []
-        rows = getattr(self, "_rows", {})
+        rows = getattr(self, "_rows", None) or SettingRows()
         cfg = self.config()
         # only when the selection, its own values, the plate or the rows changed: ~25 ms on a full panel, and
         # it would drop a value being typed in a row whenever the plate is refreshed
@@ -1661,16 +1719,10 @@ class SettingsPanel(QWidget):
         same_selection = last is not None and last[0] == memo[0] and last[1] == memo[1]
         self._scope_memo = memo
         view = group[0].config(cfg) if group else cfg
-        for key, row in rows.items():
+        for key, row in rows.built.items():
             if not self.scoped_key(key):
                 continue
-            own = (key in group[0].settings) if group else key in self.overrides
-            shown = view[key]
-            if key == "sla_model_type" and group:
-                # the model's own choice ("Automatic" unless one was set), not the type Automatic found from its
-                # file name: a crown selected showed "Crown / bridge" as if it had become the setting, and an
-                # Apply then gave every selected model crown / bridge supports (the lab, 2026-12-06)
-                shown = group[0].settings.get(key, cfg[key])
+            shown, own = self._shown(key, cfg, view, group)
             if not (same_selection and getattr(row, "_has_pending", False)):
                 row.set_value(shown)                 # a value typed in another row (not applied yet) stays
             row.reset_btn.setVisible(own)
@@ -1733,7 +1785,7 @@ class SettingsPanel(QWidget):
             QTimer.singleShot(0, self.rebuild)
         # a value set by hand wins over the model types key by key (settings.Config.update): the plate's type
         # is no longer switched to "As the support settings", which dropped every type's other values
-        row = self._rows.get(key)
+        row = self._rows.built.get(key)
         if row is not None:
             modified = key in self.overrides
             row.reset_btn.setVisible(modified)
@@ -1901,7 +1953,7 @@ class SettingsPanel(QWidget):
             for c in range(TILE_COLUMNS):
                 grid.setColumnStretch(c, 1)
             v.addWidget(grid_box)
-        self._rows: dict[str, SettingRow] = {}
+        self._rows = SettingRows()
         self._sections = {}
         simple = getattr(self, "simple", False) and not self.filter_text
         for cat in CATEGORIES:
@@ -1926,12 +1978,9 @@ class SettingsPanel(QWidget):
                 lambda pos, c=cat, h=sec.header: self._section_menu(c, h.mapToGlobal(pos)))
             sec.openRequested.connect(lambda c=cat: self.open_section_window(c))
             for s in items:
-                row = SettingRow(s, cfg[s.key], s.key in self.overrides, cfg, staged=True)
-                row.changed.connect(self._on_changed)
-                row.applied.connect(self.settingApplied.emit)
-                row.reset.connect(self._on_reset)
-                sec.add_row(row)
-                self._rows[s.key] = row
+                self._rows.add(s.key, lambda s=s, sec=sec: self._make_row(s, sec))
+                if expanded:                 # behind a tile no row is seen: made only if one is asked for
+                    self._rows[s.key]
             if grid is not None:
                 sec.as_tile(category_label(cat))
                 k = len(self._sections)
