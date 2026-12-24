@@ -5,7 +5,7 @@ import os
 import subprocess
 import sys
 
-from PySide6.QtCore import QSettings, Qt, QTimer
+from PySide6.QtCore import QEventLoop, QSettings, Qt, QTimer
 from PySide6.QtWidgets import QApplication
 
 from . import i18n, theme
@@ -210,8 +210,9 @@ def run(paths: list[str] | None = None) -> int:
             app.setLayoutDirection(direction)
         _trace("creating main window")
         win = MainWindow(objects, carry=carry)
-        win.languageSwitchRequested.connect(lambda code: switch_language(win, code))
-        win.themeChangeRequested.connect(lambda name, logo: switch_theme(win, name, logo))
+        # through ``state``: a signal holding its own window kept every replaced window in the memory
+        win.languageSwitchRequested.connect(lambda code: switch_language(state["window"], code))
+        win.themeChangeRequested.connect(lambda name, logo: switch_theme(state["window"], name, logo))
         win.viewer.glFailed.connect(on_gl_failed)
         theme.decorate(win)
         state["window"] = win
@@ -220,6 +221,11 @@ def run(paths: list[str] | None = None) -> int:
         else:
             win.show()
         if old is not None:
+            # the new window is drawn before the old one closes: closing waits for the old one's background work,
+            # and until then the new window stood empty - white (Benny 24.12)
+            old.being_replaced()
+            for _ in range(3):
+                app.processEvents(QEventLoop.ExcludeUserInputEvents)
             old.close()
             old.release()                              # its plate data is the new window's now: let it go
             old.deleteLater()                          # a closed window stayed in memory (~1 GB a full plate)

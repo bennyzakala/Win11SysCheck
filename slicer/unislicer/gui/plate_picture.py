@@ -11,9 +11,11 @@ EDGE = "#3a4252"
 
 
 def render(groups: list, bounds: tuple, width: int = 720, fmt: str = "PNG", quality: int = -1,
-           legend: bool = True) -> bytes:
+           legend: bool = True, colours: tuple | None = None) -> bytes:
     """``groups`` = [(label, colour, [shapely polygons in plate mm])], ``bounds`` = (x0, y0, x1, y1) of the
-    plate. The plate's front is at the bottom (as on the board)."""
+    plate. The plate's front is at the bottom (as on the board). ``colours`` = (behind the plate, the plate, its
+    edge): the window's card gives its theme's; the picture sent to ZOE and Go keeps the dark ones."""
+    back, face, edge = colours or (BACK, PLATE, EDGE)
     x0, y0, x1, y1 = (float(v) for v in bounds)
     pad = 8
     s = (width - 2 * pad) / max(1.0, x1 - x0)
@@ -26,11 +28,11 @@ def render(groups: list, bounds: tuple, width: int = 720, fmt: str = "PNG", qual
     legend_h = ((len(groups) + cols - 1) // cols) * line + 8 if groups and legend else 0
     height = plate_h + legend_h
     img = QImage(width, height, QImage.Format_ARGB32)
-    img.fill(QColor(BACK))
+    img.fill(QColor(back))
     p = QPainter(img)
     p.setRenderHint(QPainter.Antialiasing)
-    p.setPen(QPen(QColor(EDGE), 2))
-    p.setBrush(QBrush(QColor(PLATE)))
+    p.setPen(QPen(QColor(edge), 2))
+    p.setBrush(QBrush(QColor(face)))
     p.drawRoundedRect(QRectF(pad, pad, width - 2 * pad, plate_h - 2 * pad), 8, 8)
 
     def pt(x, y):

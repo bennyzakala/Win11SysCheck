@@ -339,6 +339,16 @@ class MainWindow(QMainWindow):
                 "closing": [t._uid for t in getattr(self, "_close_tasks", []) if t.isRunning()],
                 "plates": self._plates_handover()}
 
+    def being_replaced(self):
+        """A new window took this one's place (language / theme switch): nothing new starts here any more, and the
+        Go page is not told that UniSlicer closed (a wait of up to 3 s, for something that is not so)."""
+        self._replaced = True
+        self._sup_pending.clear()
+        for t in self.findChildren(QTimer):
+            t.stop()
+        if getattr(self, "_stall_log", None) is not None:
+            self._stall_log.stop()
+
     def release(self):
         """A window replaced by a language / theme switch drops what it held - the plate, its supports, the
         history, the slice, the model data in the 3D view - so it can be freed (it was kept, and every switch
@@ -10459,7 +10469,7 @@ class MainWindow(QMainWindow):
             go_task.wait(3000)
         if getattr(self, "_go_camera", None) is not None:   # a camera still open on a phone: turned off
             self._go_camera.stop(2.0)
-        if go_pub is not None:                       # the page says "UniSlicer closed", not "disconnected"
+        if go_pub is not None and not getattr(self, "_replaced", False):    # the page says "UniSlicer closed", not "disconnected"
             import threading
             bye = threading.Thread(target=go_pub.goodbye, name="go-goodbye", daemon=True)
             bye.start()

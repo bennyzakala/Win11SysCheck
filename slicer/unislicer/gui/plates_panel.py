@@ -4,14 +4,26 @@ Cases from ZOE fill the plate the user is on and go on to the next plates by the
 from __future__ import annotations
 
 from PySide6.QtCore import QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QLinearGradient, QPainter, QPen, QPixmap, QRegion
+from PySide6.QtGui import QBrush, QColor, QFont, QIcon, QLinearGradient, QPainter, QPen, QPixmap, QRegion
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QToolButton, QVBoxLayout, QWidget
 
 from . import theme
 from .i18n import tr
 
-PINK = "#ff4fae"
 PIC_H = 110
+
+
+def _gradient() -> str:
+    """The rounds' fill, in the theme's own colour (it was one pink in every theme, Benny 24.12)."""
+    return (f"qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {theme.ACCENT_HOVER},"
+            f" stop:1 {theme.ACCENT_PRESSED})")
+
+
+def _arrow(name: str) -> QIcon:
+    """An arrow's picture, with its own colour when it is off (Qt's grey was lost on the dark themes)."""
+    ic = QIcon(theme.icon(name, theme.ON_ACCENT, 18))
+    ic.addPixmap(theme.icon(name, theme.ACCENT_DISABLED_TEXT, 18).pixmap(18, 18), QIcon.Disabled)
+    return ic
 
 
 def plate_thumb(objects, cfg, width: int = 280, colour_of=None) -> bytes:
@@ -37,7 +49,8 @@ def plate_thumb(objects, cfg, width: int = 280, colour_of=None) -> bytes:
         colour = (colour_of(o) if colour_of else None) or "#7f8cff"
         groups.setdefault(colour, []).append(shape)
     pic = [("", c, shapes) for c, shapes in groups.items()]
-    return render(pic, plate_rect(cfg), width=width, legend=False)
+    return render(pic, plate_rect(cfg), width=width, legend=False,
+                  colours=(theme.SURFACE_2, theme.SURFACE_3, theme.BORDER_HOVER))
 
 
 class _Pic(QLabel):
@@ -86,7 +99,8 @@ class PlatesCard(QWidget):
         self.pic = _Pic()
         self.pic.setAlignment(Qt.AlignCenter)
         self.pic.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.pic.setStyleSheet(f"border: 2px solid {PINK}; border-radius: 8px; background: #161a22;")
+        self.pic.setStyleSheet(f"border: 2px solid {theme.ACCENT}; border-radius: 8px;"
+                               f" background: {theme.SURFACE_2};")
         self.pic.setCursor(Qt.PointingHandCursor)
         lay.addWidget(self.pic)
         row = QHBoxLayout()
@@ -107,8 +121,9 @@ class PlatesCard(QWidget):
         from PySide6.QtWidgets import QPushButton
         self.move_btn = QPushButton("")             # "Move N chosen to a plate…" - only with models chosen
         self.move_btn.setCursor(Qt.PointingHandCursor)
-        self.move_btn.setStyleSheet(f"QPushButton {{ border: 1px solid {PINK}; border-radius: 8px; padding: 5px;"
-                                    f" color: #ffffff; font-weight: 700; background: #e8399a; }}"
+        self.move_btn.setStyleSheet(f"QPushButton {{ border: 1px solid {theme.ACCENT}; border-radius: 8px;"
+                                    f" padding: 5px; color: {theme.ON_ACCENT}; font-weight: 700;"
+                                    f" background: {theme.ACCENT}; }}"
                                     f" QPushButton::menu-indicator {{ width: 0; }}")
         self.move_btn.setVisible(False)
         lay.addWidget(self.move_btn)
@@ -120,16 +135,17 @@ class PlatesCard(QWidget):
 
     def _round(self, icon, tip, flat=False) -> QToolButton:
         b = QToolButton()
-        b.setIcon(theme.icon(icon, PINK if flat else "#ffffff", 18))
+        b.setIcon(theme.icon(icon, theme.ACCENT, 18) if flat else _arrow(icon))
         b.setIconSize(QSize(18, 18))
         b.setFixedSize(34, 34)
         b.setToolTip(tip)
         b.setCursor(Qt.PointingHandCursor)
         b.setStyleSheet(
-            f"QToolButton {{ border-radius: 17px; border: 1px dashed {PINK}; background: transparent; }}"
+            f"QToolButton {{ border-radius: 17px; border: 1px dashed {theme.ACCENT};"
+            f" background: transparent; }}"
             if flat else
-            f"QToolButton {{ border-radius: 17px; border: none; background: qlineargradient(x1:0, y1:0, x2:1, y2:1,"
-            f" stop:0 {theme.ACCENT}, stop:1 {PINK}); }} QToolButton:disabled {{ background: #3a3360; }}")
+            f"QToolButton {{ border-radius: 17px; border: none; background: {_gradient()}; }}"
+            f" QToolButton:disabled {{ background: {theme.ACCENT_DISABLED}; }}")
         return b
 
     def show_state(self, index: int, total: int, png: bytes | None = None):
@@ -139,8 +155,8 @@ class PlatesCard(QWidget):
         else:
             self.count.setText(tr("plates_n").format(index + 1, total))
         rtl = self.layoutDirection() == Qt.RightToLeft          # the arrows point the way they go
-        self.prev.setIcon(theme.icon("chevron" if rtl else "chevron_left", "#ffffff", 18))
-        self.next.setIcon(theme.icon("chevron_left" if rtl else "chevron", "#ffffff", 18))
+        self.prev.setIcon(_arrow("chevron" if rtl else "chevron_left"))
+        self.next.setIcon(_arrow("chevron_left" if rtl else "chevron"))
         self.prev.setEnabled(index > 0)
         self.next.setEnabled(index < total - 1)
         self.trash.setVisible(total > 1)                   # one plate: nothing to delete (New project clears it)
@@ -186,15 +202,16 @@ class PlateBadge(QWidget):
             w = fm.horizontalAdvance(text) + 24
             box = QRectF((self.width() - w) / 2, self.PILL + 1, w, self.CAPTION)
             p.setPen(Qt.NoPen)
-            p.setBrush(QColor(20, 16, 40, 170))
+            p.setBrush(QColor(*theme.OVERLAY, 190))
             p.drawRoundedRect(box, 10, 10)
-            p.setPen(QColor("#d9d0ff"))
+            p.setPen(QColor(theme.TEXT))
             p.drawText(box, Qt.AlignCenter, text)
         r = QRectF((self.width() - 252 * k) / 2, 2, 252 * k, 72 * k)
-        p.setPen(QPen(QColor(255, 255, 255, 60), 1))
+        glass = (255, 255, 255) if theme.DARK else theme.OVERLAY     # a light theme: a white pill, dark words
+        p.setPen(QPen(QColor(255, 255, 255, 60) if theme.DARK else QColor(theme.BORDER_HOVER), 1))
         g = QLinearGradient(r.topLeft(), r.bottomRight())
-        g.setColorAt(0, QColor(255, 255, 255, 40))
-        g.setColorAt(1, QColor(255, 255, 255, 12))
+        g.setColorAt(0, QColor(*glass, 40 if theme.DARK else 235))
+        g.setColorAt(1, QColor(*glass, 12 if theme.DARK else 190))
         p.setBrush(QBrush(g))
         p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
         word = QFont()
@@ -202,15 +219,15 @@ class PlateBadge(QWidget):
         word.setBold(True)
         word.setLetterSpacing(QFont.AbsoluteSpacing, 5 * k)
         p.setFont(word)
-        p.setPen(QColor("#e8e3ff"))
+        p.setPen(QColor(theme.TEXT))
         p.drawText(QRectF(r.left() + 22 * k, r.top(), 110 * k, r.height()), Qt.AlignVCenter | Qt.AlignLeft, "PLATE")
         d = r.height() - 12 * k
         circle = QRectF(r.left() + 130 * k, r.top() + 6 * k, d, d)
         cg = QLinearGradient(circle.topLeft(), circle.bottomRight())
-        cg.setColorAt(0, QColor(theme.ACCENT))
-        cg.setColorAt(1, QColor(PINK))
+        cg.setColorAt(0, QColor(theme.ACCENT_HOVER))
+        cg.setColorAt(1, QColor(theme.ACCENT_PRESSED))
         p.setPen(Qt.NoPen)
-        glow = QColor(PINK)
+        glow = QColor(theme.ACCENT)
         glow.setAlpha(70)
         p.setBrush(glow)
         p.drawEllipse(circle.adjusted(-3, -3, 3, 3))
@@ -220,12 +237,12 @@ class PlateBadge(QWidget):
         num.setPixelSize(int(d * 0.62) if self.number < 10 else int(d * 0.48))
         num.setBold(True)
         p.setFont(num)
-        p.setPen(QColor("#ffffff"))
+        p.setPen(QColor(theme.ON_ACCENT))
         p.drawText(circle, Qt.AlignCenter, str(self.number))
         of = QFont()
         of.setPixelSize(12)
         p.setFont(of)
-        p.setPen(QColor("#b9a8ff"))
+        p.setPen(QColor(theme.TEXT_DIM))
         p.drawText(QRectF(circle.right() + 10 * k, r.top(), 60, r.height()), Qt.AlignVCenter | Qt.AlignLeft,
                    f"/ {self.total}")
         p.end()
@@ -233,7 +250,7 @@ class PlateBadge(QWidget):
 
 class PlateNumbers(QWidget):
     """The plates' numbers under the badge, a click shows that plate (Benny 22.12): 1..N from left to right, ten
-    in a row, the plate shown in pink. Hidden with one plate. Only the rounds take the mouse: between them the
+    in a row, the plate shown in the theme's colour. Hidden with one plate. Only the rounds take the mouse: between them the
     3D view is turned and moved as anywhere else."""
     goto = Signal(int)                         # index of the plate to show
     SIZE, GAP, ROW = 30, 8, 10
@@ -282,10 +299,11 @@ class PlateNumbers(QWidget):
         r = self.SIZE // 2
         base = f"border-radius: {r}px; font-size: 14px; font-weight: 700; padding: 0;"
         if shown:
-            return (f"QToolButton {{ {base} color: #ffffff; border: 2px solid #b03a86; background:"
-                    f" qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {theme.ACCENT}, stop:1 {PINK}); }}")
-        return (f"QToolButton {{ {base} color: #d9d0ff; border: 1px solid #7d70b8; background: #1e183a; }}"
-                f" QToolButton:hover {{ color: #ffffff; border: 2px solid {PINK}; background: #3a2f6b; }}")
+            return (f"QToolButton {{ {base} color: {theme.ON_ACCENT}; border: 2px solid"
+                    f" {theme.ACCENT_PRESSED}; background: {_gradient()}; }}")
+        return (f"QToolButton {{ {base} color: {theme.TEXT}; border: 1px solid {theme.BORDER_HOVER};"
+                f" background: {theme.SURFACE_2}; }}"
+                f" QToolButton:hover {{ border: 2px solid {theme.ACCENT}; background: {theme.SURFACE_3}; }}")
 
 
 def debounce(parent, ms: int, fn) -> QTimer:

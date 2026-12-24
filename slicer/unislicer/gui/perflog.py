@@ -145,6 +145,14 @@ class StallLog:
         self._stop.set()
         if self._timer is not None:
             self._timer.stop()
+        # the click filter goes too: the one of every window replaced by a theme or language switch stayed on the
+        # program, saw every event again, and each switch took longer than the one before (Benny 24.12)
+        f = self.__dict__.pop("_filter", None)
+        if f is not None:
+            from PySide6.QtCore import QCoreApplication
+            app = QCoreApplication.instance()
+            if app is not None:
+                app.removeEventFilter(f)
 
     def clicked(self, what: str) -> None:
         self._click = (_clean(what), time.monotonic())

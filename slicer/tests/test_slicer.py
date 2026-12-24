@@ -17810,3 +17810,104 @@ def test_choosing_a_printer_or_a_material_makes_no_hidden_setting_rows():
     env = dict(os.environ, HOME=_home, USERPROFILE=_home)
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=240, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def test_the_plates_card_badge_and_numbers_take_the_themes_colours():
+    """The Plates card, the PLATE badge and the plates' numbers were one fixed pink in every theme
+    (Benny 24.12)."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtGui import QColor
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer.gui import theme, plates_panel as pp
+        looks = set()
+        for name in theme.THEME_NAMES:
+            theme.set_theme(name)
+            card, nums, badge = pp.PlatesCard(), pp.PlateNumbers(), pp.PlateBadge()
+            card.show_state(0, 3); nums.show_state(0, 3); badge.set_plate(1, 3, "XL", "resin")
+            sheets = [w.styleSheet() for w in (card.pic, card.plus, card.trash, card.move_btn, nums.buttons[1])]
+            assert all(theme.ACCENT in s for s in sheets), (name, sheets)
+            assert theme.ACCENT_PRESSED in card.next.styleSheet() and theme.ACCENT_PRESSED in nums.buttons[0].styleSheet()
+            img = badge.grab().toImage()                      # the number's round, just inside its left edge
+            k = badge.SCALE; r = (72 - 12) * k / 2
+            x = (badge.width() - 252 * k) / 2 + 130 * k + 3; y = 2 + 6 * k + r
+            got = img.pixelColor(int(x), int(y)); lo, hi = QColor(theme.ACCENT_PRESSED), QColor(theme.ACCENT_HOVER)
+            for a, b, c in zip(got.getRgb()[:3], lo.getRgb()[:3], hi.getRgb()[:3]):
+                assert min(b, c) - 6 <= a <= max(b, c) + 6, (name, got.name(), lo.name(), hi.name())
+            looks.add(card.pic.styleSheet())
+        assert len(looks) == len(theme.THEME_NAMES), "two themes look the same"
+        print("ok")
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _home = str(__import__("tempfile").mkdtemp())
+    env = dict(os.environ, HOME=_home, USERPROFILE=_home)
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=240, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def test_theme_after_theme_leaves_nothing_behind_and_draws_before_the_old_window_closes():
+    """Theme changed several times in a row (Benny 24.12: UniSlicer then opened white): each replaced window left
+    its click filter on the program and stayed in the memory, so every switch took longer than the last, and
+    the new window waited for the old one's closing before it was drawn."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import gc, os, sys, weakref
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"; os.environ["UNISLICER_SOFTWARE_GL"] = "1"
+        os.environ["UNISLICER_PERFLOG"] = "1"                 # the click filter is part of it
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication
+        from unislicer import primitives
+        from unislicer.gui import app as A, theme, main_window as M, perflog
+        A._listen_for_files = lambda *a: None
+        A._hold_app_mutex = lambda *a: None
+        app = QApplication([])
+        filters, drawn, order, windows, widgets = set(), set(), [], [], []
+        start, stop = perflog.StallLog.start, perflog.StallLog.stop
+        def started(self, parent):
+            start(self, parent); filters.add(id(self))
+        def stopped(self):
+            stop(self)
+            assert "_filter" not in self.__dict__; filters.discard(id(self))
+        perflog.StallLog.start, perflog.StallLog.stop = started, stopped
+        paint, close = M.MainWindow.paintEvent, M.MainWindow.closeEvent
+        def painted(self, e):
+            drawn.add(id(self)); return paint(self, e)
+        def closing(self, e):
+            new = [w for w in QApplication.topLevelWidgets() if isinstance(w, M.MainWindow) and w is not self and w.isVisible()]
+            order.append(bool(new) and id(new[-1]) in drawn); return close(self, e)
+        M.MainWindow.paintEvent, M.MainWindow.closeEvent = painted, closing
+        def cur():
+            return [w for w in QApplication.topLevelWidgets() if isinstance(w, M.MainWindow) and w.isVisible()][-1]
+        names = ["hud", "light", "neon", "dark", "cyber"]
+        def step():
+            try:
+                w = cur(); gc.collect()
+                windows.append(weakref.ref(w)); widgets.append(len(QApplication.allWidgets()))
+                assert len(filters) == 1, len(filters)
+                k = len(windows) - 1
+                if k == 0:
+                    w.add_mesh(primitives.box(20, 20, 8))
+                assert len(w.objects) == 1
+                if k == len(names):
+                    assert theme.CURRENT == names[-1]
+                    assert order == [True] * len(names), order
+                    alive = sum(r() is not None for r in windows)
+                    assert alive <= 2, f"{alive} windows still in the memory"
+                    assert widgets[-1] <= widgets[1] + 5, widgets
+                    print("ok", flush=True); os._exit(0)
+                w.themeChangeRequested.emit(names[k], "")
+                QTimer.singleShot(400, step)
+            except BaseException:
+                import traceback
+                traceback.print_exc(); sys.stderr.flush(); os._exit(1)
+        QTimer.singleShot(800, step)
+        A.run([])
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _home = str(__import__("tempfile").mkdtemp())
+    env = dict(os.environ, HOME=_home, USERPROFILE=_home)
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=240, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
