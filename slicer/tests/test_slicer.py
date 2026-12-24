@@ -9490,6 +9490,55 @@ def test_crowns_on_the_cs_plus_get_a_1_mm_raft_3_mm_height_and_straight_supports
     assert hand.copy().update({"sla_model_type": "cb", "sla_elevation": 2.5})["sla_elevation"] == 2.5
 
 
+def test_a_raft_thickness_set_on_one_printer_stays_with_it(tmp_path):
+    """The lab 24.12: 2 mm of raft set by hand on the Asiga came along to the CS+, and the crowns there stood on
+    2 mm instead of 1, again and again. It stays with its printer (any resin), is there on the way back and
+    after a restart; a thickness set on the CS+ itself still wins there."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer.gui.main_window import MainWindow
+        CS, ASIGA, XL = "phrozen_sonic_cs_plus", "asiga_max2_53", "phrozen_sonic_xl_4k_plus"
+        def raft(kind="cb"):
+            return w.settings.config().copy().update({"sla_model_type": kind})["sla_raft_thickness"]
+        def go(pid):
+            assert w.settings.select_printer(pid); app.processEvents(); assert w.settings.printer_id == pid
+        w = MainWindow(); w.show(); app.processEvents()
+        go(ASIGA); w.settings.set_value("sla_raft_thickness", 2.0); assert raft() == 2.0
+        w.settings.set_value("sla_raft_margin", 3.5)
+        combo = w.settings.material_combo                           # another resin on the same printer: still there
+        if combo.count() > 1:
+            combo.setCurrentIndex((combo.currentIndex() + 1) % combo.count()); app.processEvents()
+        assert raft() == 2.0
+        go(CS)
+        assert raft() == 1.0 and raft("model") == 2.0, (raft(), raft("model"))
+        assert w.settings.config()["sla_raft_margin"] == 3.5         # the shared ones come along as before
+        go(XL); assert raft() == 1.0 and raft("model") == 2.0
+        go(ASIGA); assert raft() == 2.0
+        go(CS); w.settings.set_value("sla_raft_thickness", 1.5)      # by hand on the CS+ itself
+        go(XL); assert raft() == 1.0
+        go(CS); assert raft() == 1.5
+        w.settings.set_value("sla_raft_thickness", 1.0)              # put back: gone for good
+        go(XL); go(CS); assert raft() == 1.0 and raft("model") == 2.0
+        # a plate that was saved on the Asiga with its 2 mm, then given the CS+
+        state = w.settings.state(); state.update(printer=ASIGA, overrides={"sla_raft_thickness": 2.0})
+        w.settings.load_state(state); app.processEvents(); assert raft() == 2.0
+        go(CS); assert raft() == 1.0
+        w._save_state(); w = MainWindow(); w.show(); app.processEvents()
+        assert w.settings.printer_id == CS and raft() == 1.0
+        go(ASIGA); assert raft() == 2.0
+        print("ok", flush=True)
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _home = str(tmp_path / "home")
+    env = dict(os.environ, HOME=_home, USERPROFILE=_home, UNISLICER_NO_SEED="1", UNISLICER_ISOLATED_SETTINGS="1")
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=240, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
 def test_a_crown_stands_lower_than_a_jaw_model_on_the_same_plate(tmp_path):
     """Each model by its own support height, the same in the window and in the slice: the crown 3 mm over the
     raft (CS+), the jaw model beside it at the printer's 4 mm as before - and with the crown chosen the side panel shows

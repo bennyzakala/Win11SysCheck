@@ -98,6 +98,9 @@ PLATE_KEYS = ("plate_width", "plate_depth", "plate_offset_x", "plate_offset_y")
 # the machine's own values: changed on one printer, they are its own (and its resin's) - the lab changed the
 # exposure on the LS+ and every other printer took it. Kept per printer + material, the rest stays shared
 MACHINE_KEYS = ("resolution_x", "resolution_y", "mirror_x", "mirror_y", "max_z", "bed_x", "bed_y", "sla_format")
+# set by hand on one printer, they stay that printer's, whatever its resin: 2 mm of raft set on the Asiga came
+# along to the CS+, and its crowns stood on 2 mm instead of 1 (the lab, 24.12)
+PRINTER_KEYS = ("sla_raft_thickness",)
 
 
 def per_printer_key(key: str) -> bool:
@@ -1336,6 +1339,23 @@ class SettingsPanel(QWidget):
             self.overrides.pop(k, None)
         self.overrides.update(self._machine_store().get(f"{self.printer_id}|{self.material_id or ''}", {}))
 
+    def _stash_printer(self):
+        """The same for what belongs to the printer with any resin (PRINTER_KEYS): called when the printer changes."""
+        if not self.printer_id:
+            return
+        own = {k: self.overrides.pop(k) for k in PRINTER_KEYS if k in self.overrides}
+        store, key = self._machine_store(), f"{self.printer_id}|*"
+        if own:
+            store[key] = own
+        else:
+            store.pop(key, None)
+        self._save_machine_store()
+
+    def _unstash_printer(self):
+        for k in PRINTER_KEYS:
+            self.overrides.pop(k, None)
+        self.overrides.update(self._machine_store().get(f"{self.printer_id}|*", {}))
+
     def _save_machine_store(self):
         import json as _json
         try:
@@ -1358,6 +1378,7 @@ class SettingsPanel(QWidget):
             return
         old_tech = self.technology
         self._stash_machine()                   # the old printer's own exposure / machine values stay its own
+        self._stash_printer()
         self.printer_id = pid
         printer_now = profiles.load("printers").get(pid, {})
         self._prefs().setValue(f"last_printer_{printer_kind(printer_now)}", pid)
@@ -1385,6 +1406,7 @@ class SettingsPanel(QWidget):
             self.material_id = (same or linked)[0]
         self._fill_dependent()                  # (may change the material to one the printer takes)
         self._unstash_machine()                 # what was changed on this printer before comes back
+        self._unstash_printer()
         self.rebuild()
         if self.technology != old_tech:
             self.technologyChanged.emit(self.technology)
