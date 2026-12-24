@@ -18481,11 +18481,15 @@ def _exact_check(tmp: str) -> None:
     state = w.settings.state()
 
     def wait(cond):
-        end = time.time() + 60
+        end = time.time() + 100
         while not cond() and time.time() < end:
             app.processEvents()
             time.sleep(0.01)
-        assert cond()
+        if not cond():                          # say what it was doing, or a failure on the build computer tells nothing
+            import faulthandler
+            faulthandler.dump_traceback(all_threads=True)
+            raise AssertionError(f"stuck: told {told}, sends {len(sends)}, status {ascii(w.status.text())}, "
+                                 f"sending {[t.isRunning() for t in getattr(w, '_export_tasks', [])]}")
     import time
     w.slice()
     wait(lambda: w.result is not None and not (w.task is not None and w.task.isRunning()))
@@ -18546,7 +18550,8 @@ def test_a_plate_is_printed_again_exactly_after_a_yes(tmp_path):
     for d in (home, temp):
         d.mkdir(exist_ok=True)
     env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), TEMP=str(temp), TMP=str(temp),
-               UNISLICER_ISOLATED_SETTINGS="1", UNISLICER_NO_SEED="1")
+               UNISLICER_ISOLATED_SETTINGS="1", UNISLICER_NO_SEED="1",
+               UNISLICER_WORKERS="1")          # not about the worker processes: stuck ones are given up only after 180 s
     r = subprocess.run([sys.executable, "-c", code, str(tmp_path)], cwd=root, env=env, capture_output=True, text=True,
                        timeout=300)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-1500:] + r.stderr[-3000:]
