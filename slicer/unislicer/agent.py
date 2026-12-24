@@ -89,8 +89,12 @@ def read_cards(path: str, now: float | None = None, fresh_for: float = FRESH_FOR
         return None
     if not isinstance(data.get("cards"), list) or now - at > fresh_for or at - now > fresh_for:
         return None
-    cards = [card_from_dict(d) for d in data["cards"]]
-    return [c for c in cards if c is not None]
+    cards = [c for c in (card_from_dict(d) for d in data["cards"]) if c is not None]
+    # the time left is of the moment the agent looked, up to 3 minutes ago: counted from now it made every
+    # end time that much late (the lab 24.12: an Asiga's card did not always match the printer's screen)
+    age = max(0.0, now - at)
+    return [dataclasses.replace(c, remaining_s=max(0.0, c.remaining_s - age))
+            if c.kind == fleet.PRINTING_K and c.remaining_s is not None else c for c in cards]
 
 
 def file_from_status_root(status_root: str) -> str:

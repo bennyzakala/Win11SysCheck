@@ -15542,6 +15542,28 @@ def test_rtsp_video_from_the_cs_plus_becomes_pictures(tmp_path):
         list(network.video_frames("rtsp://127.0.0.1:1/video"))
 
 
+def test_the_end_time_of_a_print_does_not_run_late_with_the_agents_file(tmp_path):
+    """The lab 24.12: an Asiga's end time on its card did not always match the printer's screen. The agent's file is
+    up to 3 minutes old and its time left was counted from now; and a build sent from the queue was counted from
+    its sending, though an Asiga starts it only when told to at the printer."""
+    import json
+    from unislicer import agent, fleet, network, print_queue
+    f = tmp_path / "agent.json"
+    row = lambda **k: agent.card_to_dict(fleet.Card(**{"key": "a", "name": "MAX 2", "kind": fleet.PRINTING_K, **k}))
+    f.write_text(json.dumps({"version": 1, "at": 1000.0, "cards": [
+        row(remaining_s=600.0), row(key="b", remaining_s=30.0), row(key="c", remaining_s=None),
+        row(key="d", kind=fleet.PAUSED_K, remaining_s=600.0)]}))
+    left = lambda now: [c.remaining_s for c in agent.read_cards(str(f), now=now)]
+    assert left(1000.0) == [600.0, 30.0, None, 600.0]
+    assert left(1120.0) == [480.0, 0.0, None, 600.0]             # the same end time; a paused print does not run on
+    assert left(980.0) == [600.0, 30.0, None, 600.0]             # the server's clock a little ahead
+    p = network.NetPrinter("MAX 2", "asiga", "192.168.10.243", 0)
+    q = print_queue.Queue(str(tmp_path / "q.json"))
+    q.jobs.append(print_queue.Job(printer=p.id, path="crowns.zip", name="crowns", time_s=3600.0, state="sent", sent=1000.0))
+    st = {"state": "printing", "file": "crowns", "layer": 10, "layers": 100, "remaining_s": 3000.0}
+    assert fleet.network_card(p, st, "", fleet.Tracker(), q, now=3000.0).remaining_s == 3000.0
+
+
 def test_go_camera_relay_sends_small_pictures_only_while_the_phone_watches(monkeypatch):
     import base64, json, threading, time
     from PIL import Image
