@@ -128,6 +128,11 @@ class HistoryDialog(QDialog):
         self.again_btn.clicked.connect(self._again)
         self.again_btn.setVisible(hasattr(parent, "reprint"))
         acts.addWidget(self.again_btn)
+        self.exact_btn = QPushButton(tr("exact_title") + "…")
+        self.exact_btn.setToolTip(tr("exact_tip"))
+        self.exact_btn.clicked.connect(self._exactly)
+        self.exact_btn.setVisible(hasattr(parent, "print_exactly"))
+        acts.addWidget(self.exact_btn)
         acts.addStretch(1)
         self.count = QLabel("")
         self.count.setObjectName("Faint")
@@ -211,6 +216,7 @@ class HistoryDialog(QDialog):
         for b in (self.ok_btn, self.fail_btn, self.plate_ok_btn):
             b.setEnabled(bool(sel))
         self.again_btn.setEnabled(bool(sel))
+        self.exact_btn.setEnabled(len({j.get("plate") for j in sel}) == 1 and sel[0].get("via") == "network")
         if len(sel) != 1:
             self.detail.setText(tr("hist_pick"))
             return
@@ -285,6 +291,12 @@ class HistoryDialog(QDialog):
         jobs = self.selected()
         self.accept()
         self.parent().reprint(jobs)
+
+    def _exactly(self):
+        """The whole plate of the chosen row sent once more, the same print file; asked first."""
+        job = self.selected()[0]
+        if self.parent().print_exactly(job):
+            self.accept()
 
     def _csv(self):
         last = str(self.store.value("export_dir", os.path.expanduser("~")))

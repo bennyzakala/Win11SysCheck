@@ -18420,3 +18420,116 @@ def test_only_the_failed_case_goes_on_a_plate_again(tmp_path):
     r = subprocess.run([sys.executable, "-c", code, str(tmp_path)], cwd=root, env=env, capture_output=True, text=True,
                        timeout=300)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-1500:] + r.stderr[-3000:]
+
+
+def _exact_check(tmp: str) -> None:
+    import datetime as dt
+    from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+    from unislicer import history, network, primitives, sent_plates, zoe
+    from unislicer.gui import network_dialog
+    from unislicer.gui.history_dialog import HistoryDialog
+    from unislicer.gui.main_window import MainWindow, _same_model
+    app = QApplication([])
+    P = network.NetPrinter
+    printers = [P(name="Sonic CS+ /1", kind="sdcp", host="1.1.1.1"), P(name="Sonic CS+/2", kind="sdcp", host="1.1.1.2"),
+                P(name="Sonic LS+", kind="sdcp", host="1.1.1.3"),
+                P(name="XL1", kind="sdcp", host="1.1.1.4", printer_id="phrozen_sonic_xl_4k_plus")]
+    assert _same_model(printers[0], printers[1]) and not _same_model(printers[0], printers[2])
+    assert not _same_model(printers[0], printers[3])
+    network.load_printers = lambda: printers
+    sends, asked, told, answer = [], [], [], [QDialog.Accepted]
+
+    def send(p, path, name=None, start=False, progress=None, cancelled=None, time_s=None):
+        with open(path, "rb") as fh:
+            sends.append((p.name, name, start, time_s, fh.read()))
+        assert os.path.basename(path) == name
+        return name
+    network.send = send
+
+    def ask(self):
+        asked.append(([p.name for p in self.items], self.name.text(), self.windowTitle()))
+        return answer[0]
+    network_dialog.SendDialog.exec = ask
+    QMessageBox.information = QMessageBox.warning = staticmethod(lambda *a, **k: told.append(a[2]))
+    w = MainWindow()
+    log = os.path.join(tmp, "share", "history")
+    w.store.setValue("history_dir", log)
+    w.store.setValue("zoe_status", os.path.join(tmp, "status"))
+    w._sent_box = lambda *a, **k: None
+    w.settings.select_printer("phrozen_sonic_cs_plus")
+    w.add_mesh(primitives.box(6, 6, 5, "AAA-SOD260099001-M.stl"))
+    w.add_mesh(primitives.box(6, 6, 5, "AAA-SOD260099002-M.stl"))
+    day = dt.date(2026, 12, 24)
+    w._zoe_case, w._zoe_day = {w.objects[0].uid: ("SOD260099001", "11")}, {w.objects[0].uid: day}
+    state = w.settings.state()
+
+    def wait(cond):
+        end = time.time() + 60
+        while not cond() and time.time() < end:
+            app.processEvents()
+            time.sleep(0.01)
+        assert cond()
+    import time
+    w.slice()
+    wait(lambda: w.result is not None and not (w.task is not None and w.task.isRunning()))
+    w.send_to_printer()                                       # a real slice and a real print file, to a stand-in
+    wait(lambda: len(history.read_all(log)) == 2)
+    w._keep_thread.join(30)
+    first = history.read_all(log)[0]
+    path = sent_plates.find(sent_plates.root(log), first["plate"])
+    assert sent_plates.print_note(path)["name"] == sends[0][1] and len(sends[0][4]) > 1000
+    history.mark(log, [first["id"]], "failed", "x")
+    # another printer and another plate on screen: the same file goes out all the same, and only after a yes
+    w.settings.select_printer("phrozen_sonic_xl_4k_plus")
+    w.objects = []
+    answer[0] = QDialog.Rejected
+    job = next(j for j in history.read_all(log) if j["id"] == first["id"])
+    assert w.print_exactly(job) is False and len(sends) == 1
+    assert asked[-1][0] == ["Sonic CS+ /1", "Sonic CS+/2"]      # not the LS+, not the XL
+    answer[0] = QDialog.Accepted
+    h = HistoryDialog(w.store, w)
+    h.table.selectRow(0)
+    assert w.print_exactly(job) is True
+    wait(lambda: len(history.read_all(log)) == 4)
+    w._keep_thread.join(30)
+    assert sends[1][4] == sends[0][4] and sends[1][3] == sends[0][3] and "_R" in sends[1][1]
+    jobs = history.read_all(log)
+    new = [j for j in jobs if j["plate"] != first["plate"]]
+    assert {j["case"] for j in new} == {"SOD260099001", "SOD260099002"} and new[0]["profile"] == first["profile"]
+    assert new[0]["material"] == first["material"] and new[0]["est_min"] == first["est_min"]
+    assert next(j for j in jobs if j["id"] == first["id"])["again"]
+    assert zoe.read_status(os.path.join(tmp, "status"), day)["SOD260099001"]["plate"] == new[0]["plate"]
+    second = sent_plates.find(sent_plates.root(log), new[0]["plate"])
+    assert sent_plates.whole(second)[1] == state              # kept again, and can be printed again from there
+    # a damaged copy is never sent
+    base = second[:-len(".unislicer")]
+    ext = sent_plates.print_note(second)["ext"]
+    with open(base + ext, "r+b") as fh:
+        fh.seek(500)
+        fh.write(b"xxxx")
+    told.clear()
+    w.print_exactly(new[0])
+    wait(lambda: told)
+    assert len(sends) == 2
+    os.remove(base + ext)
+    assert w.print_exactly(new[0]) is False and len(sends) == 2
+    import glob
+    import tempfile
+    assert not glob.glob(os.path.join(tempfile.gettempdir(), "unislicer_send_*"))
+
+
+def test_a_plate_is_printed_again_exactly_after_a_yes(tmp_path):
+    """Print log stage 2, part 4: the very print file that was sent, checked, to the same model of printer only."""
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
+            "import test_slicer; test_slicer._exact_check(sys.argv[1]); print('ok'); sys.stdout.flush(); os._exit(0)")
+    home = tmp_path / "home"
+    temp = tmp_path / "temp"
+    for d in (home, temp):
+        d.mkdir(exist_ok=True)
+    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), TEMP=str(temp), TMP=str(temp),
+               UNISLICER_ISOLATED_SETTINGS="1", UNISLICER_NO_SEED="1")
+    r = subprocess.run([sys.executable, "-c", code, str(tmp_path)], cwd=root, env=env, capture_output=True, text=True,
+                       timeout=300)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-1500:] + r.stderr[-3000:]

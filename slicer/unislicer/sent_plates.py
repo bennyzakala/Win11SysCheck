@@ -1,13 +1,15 @@
 """Every plate that was sent, kept for three months (proposal 1, stage 2; Benny 24.12), so a case that failed can be
 printed again from the very models, supports and settings that were sent - next to the lab's shared print log, in
 ``<shared folder>\\sent\\<YYYY-MM>\\<plate>.unislicer`` (an ordinary project file) with ``<plate>.json`` beside it:
-which part belongs to which case. Never inside the production folders.
+which part belongs to which case. Never inside the production folders. The print file itself is kept too, with its
+checksum, so the whole plate can be printed again exactly, without slicing it anew.
 
 A plate whose folder cannot be reached waits in ~/.unislicer/sent_waiting and moves later. Only copies this computer
 made are ever deleted, by the date in their own name; the print log itself is kept for ever."""
 from __future__ import annotations
 
 import datetime as _dt
+import hashlib
 import json
 import os
 import re
@@ -19,7 +21,8 @@ from . import history, project
 KEEP_DAYS = 92
 WAITING = os.path.join(os.path.expanduser("~"), ".unislicer", "sent_waiting")
 WAIT_MAX = 30                  # plates kept on this computer while the lab's folder is away; the oldest go first
-_NAME = re.compile(r"^P-(\d{6})-\d{6}-(.+)\.(unislicer|json)$")
+PRINT_FILES = ("sl1", "ctb", "goo", "prz", "slc", "cli", "3mf", "zip")
+_NAME = re.compile(r"^P-(\d{6})-\d{6}-(.+)\.(unislicer|json|" + "|".join(PRINT_FILES) + ")$")
 _lock = threading.Lock()
 
 
@@ -36,24 +39,44 @@ def _month(plate: str) -> str:
     return f"20{m[1]}-{m[2]}" if m else "other"
 
 
-def _write(folder: str, plate: str, objects: list, state: dict, parts: list) -> None:
+def _sum(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _write(folder: str, plate: str, objects: list, state: dict, parts: list, printed: dict | None = None) -> None:
     os.makedirs(folder, exist_ok=True)
     base = os.path.join(folder, plate)
     project.save(base + ".unislicer", objects, state)
+    note = {"version": 1, "plate": plate, "parts": parts}
+    ext = os.path.splitext(printed["path"])[1].lower() if printed else ""
+    if ext[1:] in PRINT_FILES:
+        try:
+            shutil.copyfile(printed["path"], base + ext + ".tmp")
+            os.replace(base + ext + ".tmp", base + ext)
+            note["print"] = {"ext": ext, "sha256": _sum(printed["path"]),
+                             **{k: v for k, v in printed.items() if k != "path"}}
+        except OSError:                                  # no room for it: the models are kept all the same
+            pass
     with open(base + ".json.tmp", "w", encoding="utf-8") as fh:
-        json.dump({"version": 1, "plate": plate, "parts": parts}, fh, ensure_ascii=False, indent=1)
+        json.dump(note, fh, ensure_ascii=False, indent=1)
     os.replace(base + ".json.tmp", base + ".json")       # last: a plate with its .json is whole
 
 
-def keep(where: str, plate: str, objects: list, state: dict, parts: list, today: _dt.date | None = None) -> str:
+def keep(where: str, plate: str, objects: list, state: dict, parts: list, today: _dt.date | None = None,
+         printed: dict | None = None) -> str:
     """Keep one sent plate; the folder it went to ("" when it could not be kept). ``objects`` are copies made when it
-    was sent, ``parts`` = [{"name", "case", "teeth", "day", "path"}] in their order. Runs on a thread; never raises."""
+    was sent, ``parts`` = [{"name", "case", "teeth", "day", "path"}] in their order. ``printed`` = the print file: {"path",
+    "name" (on the printer), "time_s"...}. Runs on a thread; never raises."""
     if not where or not plate:
         return ""
     with _lock:
         for folder in (os.path.join(where, _month(plate)), WAITING):
             try:
-                _write(folder, plate, objects, state, parts)
+                _write(folder, plate, objects, state, parts, printed)
                 break
             except Exception:
                 folder = ""
@@ -83,7 +106,8 @@ def _move_waiting(where: str) -> None:
         plate = n[:-5]
         to = os.path.join(where, _month(plate))
         os.makedirs(to, exist_ok=True)
-        for ext in (".unislicer", ".json"):
+        exts = [e for e in (f".{x}" for x in PRINT_FILES) if os.path.exists(os.path.join(WAITING, plate + e))]
+        for ext in exts + [".unislicer", ".json"]:
             tmp = os.path.join(to, plate + ext + ".tmp")
             shutil.copyfile(os.path.join(WAITING, plate + ext), tmp)
             os.replace(tmp, os.path.join(to, plate + ext))
@@ -91,7 +115,7 @@ def _move_waiting(where: str) -> None:
 
 
 def _remove(folder: str, plate: str) -> None:
-    for ext in (".json", ".unislicer"):
+    for ext in (".json", ".unislicer", *(f".{x}" for x in PRINT_FILES)):
         try:
             os.remove(os.path.join(folder, plate + ext))
         except OSError:
@@ -128,6 +152,35 @@ def find(where: str, plate: str) -> str:
         if os.path.exists(base + ".json") and os.path.exists(base + ".unislicer"):
             return base + ".unislicer"
     return ""
+
+
+def whole(path: str) -> tuple[list, dict, list, dict]:
+    """(every part, settings, what the note says of each, the print file's note or {}) of a kept plate."""
+    objects, state = project.load(path)
+    with open(path[:-len(".unislicer")] + ".json", encoding="utf-8") as fh:
+        note = json.load(fh)
+    return objects, state, note["parts"], note.get("print") or {}
+
+
+def print_note(path: str) -> dict:
+    """The kept print file's note ({"name", "ext", "time_s", ...}), {} when only the models were kept."""
+    base = path[:-len(".unislicer")]
+    try:
+        with open(base + ".json", encoding="utf-8") as fh:
+            note = json.load(fh).get("print") or {}
+        return note if note and os.path.exists(base + note["ext"]) else {}
+    except (OSError, ValueError, KeyError):
+        return {}
+
+
+def fetch_print(path: str, to: str) -> None:
+    """The kept print file copied to ``to`` and checked: a file that is not the one sent then is refused."""
+    base, note = path[:-len(".unislicer")], print_note(path)
+    if not note:
+        raise OSError("no print file")
+    shutil.copyfile(base + note["ext"], to)
+    if _sum(to) != note.get("sha256"):
+        raise OSError("the kept file changed")
 
 
 def take(path: str, jobs: list) -> tuple[list, dict]:

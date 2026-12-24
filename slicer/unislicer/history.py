@@ -129,10 +129,21 @@ def cases(parts) -> list:
     return rows
 
 
+_last_plate = ""
+
+
 def new_plate_id(now: _dt.datetime | None = None) -> str:
-    """A plate number unique across the lab's computers: P-<yymmdd>-<hhmmss>-<computer>."""
-    now = now or _dt.datetime.now()
-    return f"P-{now:%y%m%d-%H%M%S}-{computer()}"
+    """P-261207-100712-LAB2: when and from which computer the plate was sent; never the same twice in a row (two
+    sends in one second would share their log rows and the kept plate)."""
+    global _last_plate
+    at = now or _dt.datetime.now()
+    pid = f"P-{at:%y%m%d-%H%M%S}-{computer()}"
+    if now is None:
+        while pid == _last_plate:
+            at += _dt.timedelta(seconds=1)
+            pid = f"P-{at:%y%m%d-%H%M%S}-{computer()}"
+        _last_plate = pid
+    return pid
 
 
 def _write_lines(path: str, rows: list) -> None:
@@ -197,8 +208,8 @@ def record_plate(folder: str, parts, info: dict, now: _dt.datetime | None = None
     what the whole plate shares (printer, ip, material, lot, layer_mm, exposure_s, mode, est_min, via, file,
     version...). Returns the rows (with their ids), [] on any error - logging never stops a send."""
     try:
-        now = now or _dt.datetime.now()
         plate = new_plate_id(now)
+        now = now or _dt.datetime.now()
         base = {"t": "job", "plate": plate, "at": now.isoformat(timespec="seconds"), "user": user(),
                 "computer": computer()}
         base.update({k: v for k, v in (info or {}).items() if v not in (None, "")})

@@ -222,6 +222,9 @@ is said so, never guessed.</li>
 {t:again_one} does it for the chosen cases - with the models, supports, printer, resin and settings that were sent.
 Nothing is sent by itself. For this every plate sent to a printer is kept for three months next to the shared log (a
 shared log folder must be chosen).</li>
+<li>{t:exact_title} - the whole plate is sent again, the same print file, not sliced anew: in {t:hist_menu}, or in
+{t:res_title} when the whole plate failed. The send window always opens first, and the file goes only to the printer it
+was sent to or another of the same model.</li>
 <li>{t:zoe_board_title} (Ctrl+Shift+J) - the day's board again after it was closed, as it was left and on the printer it was planned for. On the board: arrows (or the mouse wheel) from plate to plate, and full screen / minimise like any window. A new request from ZOE goes to the window and board already open.</li>
 <li>{t:zoe_menu} (Ctrl+J) - the day's jobs from the list ZOE writes in the production folder: pick a department (only
 MODEL when it opens), tick cases, choose the printer and resin (when ZOE suggests one printer for all of them it is

@@ -390,12 +390,18 @@ class SendDialog(QDialog):
     """Pick the network printer, the file name and whether to start printing."""
 
     def __init__(self, items: list, current_printer: str, file_name: str, can_start_default: bool = True, parent=None,
-                 no_cure_material: str = "", has_cure_unit: bool = False, lot: str | None = None):
+                 no_cure_material: str = "", has_cure_unit: bool = False, lot: str | None = None, again: str = ""):
         super().__init__(parent)
-        self.setWindowTitle(tr("net_send"))
+        self.setWindowTitle(tr("exact_title") if again else tr("net_send"))
         self.no_cure_material, self.has_cure_unit = no_cure_material, has_cure_unit
         self.items = items
         lay = QVBoxLayout(self)
+        if again:                                      # a kept plate sent once more: what it is, and what to check
+            about = QLabel(again)
+            about.setWordWrap(True)
+            about.setTextFormat(Qt.RichText)
+            about.setObjectName("Card")
+            lay.addWidget(about)
         form = QFormLayout()
         self.target = QComboBox()
         self.target.setIconSize(QSize(36, 36))
@@ -428,6 +434,7 @@ class SendDialog(QDialog):
         lay.addWidget(self.note)
         manage = QPushButton(theme.icon("settings", theme.TEXT, 16), tr("net_manage"))
         manage.clicked.connect(lambda: self.done(2))
+        manage.setVisible(not again)
         b = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         b.button(QDialogButtonBox.Ok).setText(tr("net_send_btn"))
         b.button(QDialogButtonBox.Cancel).setText(tr("cancel"))

@@ -41,6 +41,17 @@ ENGINE_TEXT = {
 }
 
 
+def _same_model(a, b) -> bool:
+    """Two network printers of one model, so a print file made for one prints the same on the other: the same printer
+    profile, or (the CS+, added without one) the same name up to its number: "Sonic CS+ /1", "Sonic CS+/2"."""
+    if a.kind != b.kind:
+        return False
+    if a.printer_id or b.printer_id:
+        return a.printer_id == b.printer_id
+    x, y = ((p.name or "").split("/")[0].strip().lower() if "/" in (p.name or "") else "" for p in (a, b))
+    return bool(x) and x == y
+
+
 def zoe_plates_dir() -> str:
     """Where this computer keeps the ZOE plates it sent, until each is seen finished (its own folder)."""
     return os.path.join(os.path.expanduser("~"), ".unislicer")
@@ -9964,16 +9975,18 @@ class MainWindow(QMainWindow):
             self.store.setValue("lot/" + self.settings.material_id, lot)
 
     def _log_plate(self, via: str, printer: str, ip: str, objs, lot: str = "", job=None, cfg=None, material=None,
-                   setting=None, est_s=None, file: str = "", kept: tuple | None = None) -> None:
+                   setting=None, est_s=None, file: str = "", kept: tuple | None = None,
+                   state: dict | None = None, printed: dict | None = None) -> None:
         """One row per case of a plate that reached a printer (or a print file), in the print log. Never stops
         or slows a send: any error here is swallowed. ``kept``: the plate as it was when it was sent
-        (``_sent_copy``), kept three months to print a failed case again."""
+        (``_sent_copy``), kept three months to print a failed case again; ``printed``: its print file, kept too.
+        ``state``: the settings it was made with, when they are not those on screen."""
         try:
             from .. import __version__, history
             from .history_dialog import folder_of
             pcfg = cfg or self.settings.config()
-            prof = profiles.load("printers").get(self.settings.printer_id, {})
-            mat = profiles.load("materials").get(self.settings.material_id or "", {})
+            prof = profiles.load("printers").get(state["printer"] if state else self.settings.printer_id, {})
+            mat = profiles.load("materials").get((state["material"] if state else self.settings.material_id) or "", {})
             parts = []
             for o in objs:
                 try:
@@ -9998,13 +10011,18 @@ class MainWindow(QMainWindow):
                 from .. import print_watch
                 print_watch.remember(zoe_plates_dir(), rows[0]["plate"], info["printer"], ip, file, float(t or 0))
             if rows and kept:
-                self._keep_sent(rows[0]["plate"], *kept)
+                self._keep_sent(rows[0]["plate"], *kept, printed)
+                printed = None                               # its temporary copy is that thread's now
             self._zoe_sent(objs, rows, via, info["printer"], ip, file, float(t or 0))
         except Exception:
             pass
+        if printed:
+            import shutil
+            shutil.rmtree(os.path.dirname(printed["path"]), ignore_errors=True)
         if via != "file":
             try:
-                self._share_plate(via, printer or "", ip or "", objs, file, float(est_s or getattr(job, "time_s", 0) or 0))
+                self._share_plate(via, printer or "", ip or "", objs, file, float(est_s or getattr(job, "time_s", 0) or 0),
+                                  cfg if state else None)
             except Exception:
                 pass
 
@@ -10036,16 +10054,110 @@ class MainWindow(QMainWindow):
         except Exception:
             return None
 
-    def _keep_sent(self, plate: str, copies, state, parts) -> None:
-        """Kept on a thread: a slow network share never holds the window."""
+    def _keep_sent(self, plate: str, copies, state, parts, printed: dict | None = None) -> None:
+        """Kept on a thread: a slow network share never holds the window. ``printed``: the print file in a temporary
+        folder of its own, deleted when it was copied."""
+        import shutil
         import threading
         from .. import sent_plates
         from .history_dialog import folder_of
         where = sent_plates.root(folder_of(self.store))
-        if where:
-            self._keep_thread = threading.Thread(target=sent_plates.keep, args=(where, plate, copies, state, parts),
-                                                 name="keep-sent")       # not a daemon: closing never cuts it short
-            self._keep_thread.start()
+
+        def work():
+            try:
+                if where:
+                    sent_plates.keep(where, plate, copies, state, parts, printed=printed)
+            finally:
+                if printed:
+                    shutil.rmtree(os.path.dirname(printed["path"]), ignore_errors=True)
+        self._keep_thread = threading.Thread(target=work, name="keep-sent")   # not a daemon: closing never cuts it short
+        self._keep_thread.start()
+
+    def print_exactly(self, job: dict) -> bool:
+        """A sent plate (any of its print log rows) sent once more exactly: the print file kept when it was sent, not
+        sliced anew. Always asked first, in the send window; only to the printer it went to or one of the same model.
+        True when the sending began."""
+        import datetime as _dtm
+        import re
+        import tempfile
+        from .. import history, network, sent_plates
+        from .history_dialog import folder_of
+        from .network_dialog import SendDialog, lang
+        path = sent_plates.find(sent_plates.root(folder_of(self.store)), job.get("plate", ""))
+        note = sent_plates.print_note(path) if path else {}
+        if not note:
+            QMessageBox.information(self, tr("exact_title"), tr("exact_none"))
+            return False
+        try:
+            objs, state, parts, _ = sent_plates.whole(path)
+        except Exception:
+            QMessageBox.warning(self, tr("exact_title"), tr("exact_bad"))
+            return False
+        printers = [p for p in network.load_printers() if p.kind not in ("asiga_cure", "folder")]
+        first = [p for p in printers if p.host == job.get("ip") or p.name == job.get("printer")]
+        items = first + [p for p in printers if p not in first and any(_same_model(p, f) for f in first)]
+        if not items:
+            QMessageBox.information(self, tr("exact_title"), tr("exact_no_printer").format(job.get("printer", "")))
+            return False
+        cases = sorted({p["case"] or p["name"] for p in parts})
+        at = job.get("at", "")
+        about = tr("exact_about").format(f"{at[8:10]}.{at[5:7]} {at[11:16]}", len(cases), ", ".join(cases[:12])
+                                         + (" …" if len(cases) > 12 else ""), job.get("material", "") or "-")
+        stem, ext = os.path.splitext(note.get("name") or "print" + note["ext"])
+        dlg = SendDialog(items, "", re.sub(r"_R\d+$", "", stem) + f"_R{_dtm.datetime.now():%d%H%M}" + ext, True, self,
+                         has_cure_unit=False, lot=job.get("lot", ""), again=about)
+        self._exact_dialog = dlg
+        if dlg.exec() != QDialog.Accepted:
+            return False
+        target, start, lot = dlg.selected(), dlg.start.isChecked(), dlg.lot.text().strip()
+        name = dlg.name.text().strip() or stem + ext
+        if not name.lower().endswith(ext.lower()):
+            name += ext
+        time_s = float(note.get("time_s") or 0) or None
+        temp = os.path.join(tempfile.mkdtemp(prefix="unislicer_send_"), os.path.basename(name))
+        known, days = self.__dict__.setdefault("_zoe_case", {}), self.__dict__.setdefault("_zoe_day", {})
+        for o, p in zip(objs, parts):
+            if p.get("path"):
+                self._model_path[o.uid] = p["path"]
+            if p.get("zoe"):
+                known[o.uid] = (p["case"], p.get("teeth", ""))
+                try:
+                    days[o.uid] = _dtm.date.fromisoformat(p.get("day") or "")
+                except ValueError:
+                    pass
+
+        def work(progress, cancelled):
+            import shutil
+            try:
+                sent_plates.fetch_print(path, temp)
+            except OSError:
+                shutil.rmtree(os.path.dirname(temp), ignore_errors=True)
+                return ("err", tr("exact_bad"))
+            try:
+                got = network.send(target, temp, name, start, lambda f: progress("upload", f), cancelled, time_s=time_s)
+                return ("ok", got)
+            except BaseException as e:
+                shutil.rmtree(os.path.dirname(temp), ignore_errors=True)
+                if isinstance(e, network.NetworkError):
+                    return ("err", network.explain(e, lang()))
+                raise
+
+        def done(r):
+            if r[0] != "ok":
+                self.status.setText(tr("net_send_failed"))
+                QMessageBox.warning(self, tr("net_send_failed"), r[1])
+                return
+            msg = tr("net_sent_started" if start else "net_sent").format(r[1], target.name)
+            self.status.setText(msg)
+            history.again(folder_of(self.store), [j["id"] for j in history.read_all(folder_of(self.store))
+                                                  if j.get("plate") == job.get("plate") and j.get("result") == "failed"])
+            models = [o for o in objs if o.role != "cutter"]
+            self._log_plate("network", target.name, target.host, models, lot=lot, cfg=self.settings.config_for(state),
+                            est_s=time_s, file=r[1], kept=(objs, state, parts), state=state,
+                            printed=dict({k: v for k, v in note.items() if k not in ("ext", "sha256")}, path=temp, name=r[1]))
+            self._sent_box(msg, network.web_page(target))
+        self._bg_export(work, done, tr("net_sending").format(target.name))._cancel_on_close = True
+        return True
 
     def reprint(self, jobs: list) -> dict:
         """Failed cases (print log rows) on a plate once more, from the plates kept when they were sent: the same
@@ -10116,7 +10228,8 @@ class MainWindow(QMainWindow):
         self.status.setText(" · ".join(text))
         return {"cases": done, "plates": shown, "missing": missing}
 
-    def _share_plate(self, via: str, printer: str, host: str, objs, file: str, time_s: float) -> None:
+    def _share_plate(self, via: str, printer: str, host: str, objs, file: str, time_s: float,
+                     cfg=None) -> None:
         """The plate just sent, for ZOE's and UniSlicer Go's printer cards: <fleet folder>\\plates\\<printer>.json
         - its cases (order number, models, teeth) - and a picture from above, each case in its colour with its
         number. Written on a thread: a slow network share never holds the send."""
@@ -10147,7 +10260,7 @@ class MainWindow(QMainWindow):
             return
         for i, (label, g) in enumerate(groups.items()):
             g["colour"] = colours.get(label) or zoe.case_colour(i)
-        bounds = plate_bounds(plate_area(self.settings.config()))
+        bounds = plate_bounds(plate_area(cfg or self.settings.config()))
         now = time.time()
         record = {"version": 1, "printer": printer, "host": host, "via": via, "file": file,
                   "at": now, "sent_at": _dtm.datetime.now().isoformat(timespec="seconds"), "time_s": time_s,
@@ -10586,6 +10699,8 @@ class MainWindow(QMainWindow):
         folder = tempfile.mkdtemp(prefix="unislicer_send_")
         path = os.path.join(folder, name)
 
+        sent_ok = []
+
         def work(progress, cancelled):
             try:
                 if result[0] == "fdm":
@@ -10598,12 +10713,14 @@ class MainWindow(QMainWindow):
                 network.CURE_RESULTS.clear()
                 network.send(target, path, name, start, lambda f: progress("upload", f), cancelled,
                              time_s=None if result[0] == "fdm" else getattr(result[1], "time_s", None))
+                sent_ok.append(True)
                 return ("ok", name, list(network.CURE_RESULTS), dict(network.LAST_SEND))
             except network.NetworkError as e:
                 return ("err", network.explain(e, lang()))
             finally:
-                import shutil
-                shutil.rmtree(folder, ignore_errors=True)
+                if not sent_ok:                       # sent: kept for "print again exactly", deleted after that
+                    import shutil
+                    shutil.rmtree(folder, ignore_errors=True)
 
         def done(r):
             kind, text = r[0], r[1]
@@ -10619,7 +10736,9 @@ class MainWindow(QMainWindow):
                     msg += "\n\n" + tr("net_no_cure_after").format(no_cure)
                 self.status.setText(msg)
                 self._log_plate("network", target.name, target.host, sent, lot=lot, job=result[1] if result[0] != "fdm" else None,
-                                cfg=None if result[0] == "fdm" else result[2], file=text, kept=kept)
+                                cfg=None if result[0] == "fdm" else result[2], file=text, kept=kept,
+                                printed={"path": path, "name": text, "time_s": getattr(result[1], "time_s", None)
+                                         if result[0] != "fdm" else None})
                 self._sent_box(msg, network.web_page(target))
                 self._ask_print_feedback()
             else:

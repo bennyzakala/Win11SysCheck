@@ -1927,5 +1927,11 @@
  "The cases go onto a plate with the models, supports and settings that were sent. Nothing is sent to a printer by itself.": "توضع الحالات على منصة بنفس النماذج والدعامات والإعدادات التي أُرسلت. لا يُرسل شيء إلى الطابعة تلقائيًا.",
  "{} cases are on a plate again: {}": "{} حالات وُضعت مرة أخرى على المنصة: {}",
  "The sent plate was not kept, load the files again: {}": "لم تُحفظ المنصة المرسلة، حمّل الملفات من جديد: {}",
- "On a plate again {}": "وُضعت مرة أخرى على المنصة {}"
+ "On a plate again {}": "وُضعت مرة أخرى على المنصة {}",
+ "Print again exactly": "اطبع مرة أخرى بالضبط",
+ "The whole plate is sent again, the same print file, not sliced anew. Always asks before sending.": "تُرسل المنصة كلها مرة أخرى بنفس ملف الطباعة دون تقطيع جديد. يسأل دائمًا قبل الإرسال.",
+ "The print file of this plate was not kept (sent before this version, or over 3 months ago).": "لم يُحفظ ملف طباعة هذه المنصة (أُرسلت قبل هذا الإصدار أو قبل أكثر من 3 أشهر).",
+ "The kept file is damaged or cannot be read, so it was not sent. The cases can be put on a plate again and sliced.": "الملف المحفوظ تالف أو لا يمكن قراءته، لذلك لم يُرسل. يمكن وضع الحالات على منصة وتقطيعها من جديد.",
+ "The printer {} is not in the list of printers, nor another of the same model.": "الطابعة {} غير موجودة في القائمة، ولا طابعة أخرى من نفس الطراز.",
+ "<b>The same plate, the same file</b> - sent {}<br>{} cases: {}<br>Resin: <b>{}</b><br>Before sending: make sure the build plate is empty and this resin is in the printer.": "<b>نفس المنصة، نفس الملف</b> – أُرسلت {}<br>{} حالات: {}<br>المادة: <b>{}</b><br>قبل الإرسال: تأكد أن منصة الطباعة فارغة وأن هذه المادة في الطابعة."
 }
