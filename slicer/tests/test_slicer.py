@@ -18218,3 +18218,110 @@ def test_software_drawing_calls_qts_own_renderer():
     env.pop("QT_QPA_PLATFORM", None)
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=120, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def test_the_end_and_the_real_time_of_a_print_are_logged_by_what_was_seen(tmp_path):
+    """Print log stage 2 (lab 24.12): the end of a sent plate comes from the dashboard's reading; what nobody saw
+    is said so, never guessed; a print that ended far too early is not called printed."""
+    from unislicer import fleet, history, print_watch
+    from unislicer.gui.results_dialog import waiting
+
+    def card(vendor, kind, state, file="", **k):
+        return fleet.Card(key="k", name="X", vendor=vendor, where="1.1.1.1", kind=kind, state=state, file=file, **k)
+
+    def run(name, steps, est=6000):
+        folder = str(tmp_path / name)
+        print_watch.remember(folder, "P1", "X", "1.1.1.1", "a.prz", est, now=1000.0)
+        out = []
+        for t, c in steps:
+            out += [(r["how"], r["real_min"]) for r in print_watch.look([c], folder, now=1000.0 + t)]
+        return out, len(print_watch.load(folder))
+
+    def every(a, b, c):
+        return [(t, c) for t in range(a, b, 60)]
+
+    prints, idle = card("Phrozen", fleet.PRINTING_K, "printing", "a.prz"), card("Phrozen", fleet.IDLE_K, "idle")
+    off = card("Phrozen", fleet.OFF, "")
+    assert run("whole", every(60, 6060, prints) + every(6060, 6300, idle)) == ([("seen", 101.0)], 0)
+    assert run("stopped", every(60, 1800, prints) + every(1800, 2000, idle)) == ([("short", 30.0)], 0)
+    # one wrong look in the middle is not an end, nor is the same reading shown again a few seconds later
+    assert run("blip", every(60, 1800, prints) + [(1800, idle), (1810, idle)] + every(1860, 6000, prints)
+               + every(6000, 6200, idle)) == ([("seen", 100.0)], 0)
+    assert run("away", every(60, 3000, prints) + every(3000, 9000, off) + every(9000, 9200, idle)) == ([("unseen", None)], 0)
+    assert run("closed", [(9000, idle)]) == ([("unseen", None)], 0) and run("early", [(3000, idle)]) == ([], 1)
+    assert run("other", every(60, 9000, card("Phrozen", fleet.PRINTING_K, "printing", "z.prz"))) == ([], 1)
+    # an Asiga build waits in the printer's queue: its time runs from the first look that shows it printing
+    a_idle, a_done = card("Asiga", fleet.IDLE_K, "idle"), card("Asiga", fleet.DONE, "finished", "a", layer=9, layers=9)
+    a_run = card("Asiga", fleet.PRINTING_K, "printing", "a", layer=3, layers=9)
+    assert run("asiga", every(60, 3600, a_idle) + every(3600, 7500, a_run) + every(7500, 7700, a_done)) == ([("seen", 65.0)], 0)
+
+    log = str(tmp_path / "log")
+    rows = history.record_plate(log, [("DAA-SOD260099001.stl", "model"), ("DAA-SOD260099002.stl", "model")], {"printer": "X"})
+    assert waiting(history.read_all(log)) == []                       # still printing: nothing to ask
+    history.finished(log, rows[0]["plate"], None, how="unseen")
+    jobs = history.read_all(log)
+    assert [j["end_how"] for j in jobs] == ["unseen"] * 2 and jobs[0]["real_min"] is None
+    assert len(waiting(jobs)) == 1
+    history.mark(log, [rows[0]["id"]], "ok")
+    assert len(waiting(history.read_all(log))) == 1
+    history.mark(log, [rows[1]["id"]], "failed", "x")
+    assert waiting(history.read_all(log)) == []
+
+
+def test_a_plate_on_the_xl_becomes_printed_for_zoe(tmp_path):
+    """The XL names no file: its cases stayed "sent" for ZOE. Seen ended = printed; stopped early or unseen = not."""
+    import datetime as dt
+    from unislicer import fleet, print_watch, zoe
+    home, status = str(tmp_path / "home"), str(tmp_path / "status")
+    prints = fleet.Card(key="k", name="XL2", vendor="Phrozen", where="1.1.1.2", kind=fleet.PRINTING_K, state="printing")
+    idle = fleet.Card(key="k", name="XL2", vendor="Phrozen", where="1.1.1.2", kind=fleet.IDLE_K, state="idle")
+    day = dt.date(2026, 12, 24)
+    for plate, minutes, want in (("P-1", 100, "printed"), ("P-2", 20, "sent")):
+        case = "SOD26009900" + plate[-1]
+        zoe.write_status(status, day, [{"sod": case, "status": "sent", "plate": plate}])
+        zoe.remember_plate(home, plate, "XL2", "1.1.1.2", "a.prz", {case: "24122026"}, 6000, now=1000.0)
+        print_watch.remember(home, plate, "XL2", "1.1.1.2", "a.prz", 6000, now=1000.0)
+        for t in range(60, minutes * 60 + 200, 60):
+            card = prints if t < minutes * 60 else idle
+            assert zoe.finished_plates([card], home, now=1000.0 + t) == []
+            zoe.write_results(status, zoe.ended_plates(print_watch.look([card], home, now=1000.0 + t), home))
+        assert zoe.read_status(status, day)[case]["status"] == want
+        assert (plate in zoe.load_plates(home)) == (want == "sent")
+
+
+def _marking_check(tmp_path: str) -> None:
+    """"How did it come out?": a whole plate in one click, one case failed with its reason, written in the log."""
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication
+    from unislicer import history
+    from unislicer.gui.results_dialog import ResultsDialog
+    app = QApplication([])  # noqa: F841 - kept while the window lives
+    store = QSettings(os.path.join(tmp_path, "s.ini"), QSettings.IniFormat)
+    log = os.path.join(tmp_path, "log")
+    store.setValue("history_dir", log)
+    store.setValue("zoe_status", os.path.join(tmp_path, "status"))
+    rows = history.record_plate(log, [(f"DAA-SOD26009900{i}.stl", "model") for i in (1, 2, 3)], {"printer": "X", "est_min": 60})
+    history.finished(log, rows[0]["plate"], 61, ended=1.0)
+    told = []
+    d = ResultsDialog(store, on_change=lambda: told.append(1))
+    assert len(d.plates) == 1
+    by = {j["id"]: j for j in d.plates[0]}
+    d._mark([by[rows[1]["id"]]], "failed", "broke")
+    d._mark([j for j in d.plates[0] if not j.get("result")], "ok")
+    got = {j["id"]: (j["result"], j["note"]) for j in history.read_all(log)}
+    assert got == {rows[0]["id"]: ("ok", ""), rows[1]["id"]: ("failed", "broke"), rows[2]["id"]: ("ok", "")} and len(told) == 2
+    assert ResultsDialog(store).plates == []
+
+
+def test_marking_how_a_print_came_out(tmp_path):
+    """In a program of its own: the raft-code tests leave a QGuiApplication here, in which no window can open."""
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
+            "import test_slicer; test_slicer._marking_check(sys.argv[1]); print('ok'); sys.stdout.flush(); os._exit(0)")
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), UNISLICER_ISOLATED_SETTINGS="1")
+    r = subprocess.run([sys.executable, "-c", code, str(tmp_path)], cwd=root, env=env, capture_output=True, text=True,
+                       timeout=300)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stderr[-1500:]

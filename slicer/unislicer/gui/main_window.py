@@ -668,6 +668,9 @@ class MainWindow(QMainWindow):
         tool("trash", tr("delete"), tr("delete"), self.delete_selected)
         self.undo_btn = tool("undo", "", tr("undo") + " (Ctrl+Z)", lambda: self._act("undo", "button", self.undo))
         self.redo_btn = tool("redo", "", tr("redo") + " (Ctrl+Y)", self.redo)
+        # plates that ended and nobody said yet how they came out: seen only while there are such plates
+        self.results_btn = tool("clock", "", tr("res_tip"), self.results_dialog)
+        self.results_btn.hide()
         more = tool("more", tr("more"), tr("more"), None)
         mm = QMenu(self)
         mm.addAction(theme.icon("square"), tr("new_project") + "\tCtrl+N", self.new_project)
@@ -699,6 +702,7 @@ class MainWindow(QMainWindow):
         g_out.addSeparator()
         g_out.addAction(theme.icon("coin"), tr("estimate_title") + "…", self.estimate_dialog)
         g_out.addAction(theme.icon("clock"), tr("hist_menu") + "…", self.history_dialog)
+        g_out.addAction(theme.icon("clock"), tr("res_title") + "…", self.results_dialog)
         g_out.addSeparator()
         self.report_auto_act = g_out.addAction(tr("report_auto"))
         self.report_auto_act.setCheckable(True)
@@ -1547,7 +1551,13 @@ class MainWindow(QMainWindow):
         self._zoe_timer.timeout.connect(self.zoe_look)
         self._zoe_task = None
         self._zoe_tracker = None
+        self._results_task = self._ends_task = None
+        self._results_timer = QTimer(self)           # marks made on the lab's other computers
+        self._results_timer.setInterval(10 * 60 * 1000)
+        self._results_timer.timeout.connect(self.count_results)
         if not os.environ.get("UNISLICER_SMOKE_TEST"):
+            self._later(25000, self.count_results)
+            self._later(25000, self._results_timer.start)
             self._later(20000, self._zoe_timer.start)
         # every print started from here goes to the lab's shared send record next to the printer agent's file
         # (K:\_unislicer\fleet\sends\<COMPUTER>.json): the agent gives an XL's bar and time left from it
@@ -9983,6 +9993,9 @@ class MainWindow(QMainWindow):
             if t:
                 info["est_min"] = round(float(t) / 60.0, 1)
             rows = history.record_plate(folder_of(self.store), parts, info)
+            if rows and via != "file":            # watched until its end is seen: the real print time (stage 2)
+                from .. import print_watch
+                print_watch.remember(zoe_plates_dir(), rows[0]["plate"], info["printer"], ip, file, float(t or 0))
             self._zoe_sent(objs, rows, via, info["printer"], ip, file, float(t or 0))
         except Exception:
             pass
@@ -10065,12 +10078,13 @@ class MainWindow(QMainWindow):
                                {c: zoe.day_name(d) for d, sods in days.items() if d is not None for c in sods}, est_s)
 
     def zoe_look(self) -> None:
-        """Once a minute: read only the printers that have a ZOE plate from here waiting (none waiting: nothing
-        is read). The dashboard, when open, already reads them: its cards are used instead."""
-        from .. import zoe, fleet, network
+        """Once a minute: read only the printers that have a plate sent from here waiting for its end (none
+        waiting: nothing is read). The dashboard, when open, already reads them: its cards are used instead."""
+        from .. import zoe, fleet, network, print_watch
         if _alive(self._zoe_task):
             return
         plates = [v for v in zoe.load_plates(zoe_plates_dir()).values() if isinstance(v, dict)]
+        plates += print_watch.load(zoe_plates_dir()).values()
         if not plates:
             return
         dlg = getattr(self, "_fleet_dialog", None)
@@ -10111,6 +10125,31 @@ class MainWindow(QMainWindow):
             done = zoe.finished_plates(cards, zoe_plates_dir())
             if done:
                 zoe.write_results(roots(self.store)[1], done)
+        except Exception:
+            pass
+        self._log_ends(cards)
+
+    def _log_ends(self, cards) -> None:
+        """Plates sent from here whose print is seen ended: the end and the real print time in the print log. The
+        lab's folder is written on a thread: a slow network share never holds the window. Never raises."""
+        try:
+            from .. import history, print_watch, zoe
+            from .history_dialog import folder_of
+            from .zoe_dialog import roots
+            ended = print_watch.look(cards, zoe_plates_dir())
+            if not ended:
+                return
+            done = zoe.ended_plates(ended, zoe_plates_dir())       # the XL's: it names no file (see there)
+            if done:
+                zoe.write_results(roots(self.store)[1], done)
+            folder = folder_of(self.store)
+
+            def work(progress, cancelled):
+                for e in ended:
+                    history.finished(folder, e["plate"], e["real_min"], how=e["how"], ended=e["ended"], note=e["note"])
+            self._ends_task = Task(work, self)
+            self._ends_task.finished.connect(self.count_results)
+            self._ends_task.start()
         except Exception:
             pass
 
@@ -10346,6 +10385,28 @@ class MainWindow(QMainWindow):
         from .history_dialog import HistoryDialog
         HistoryDialog(self.store, self).exec()
 
+    def results_dialog(self):
+        """How did it come out? - the plates that ended and wait for a word (print log, stage 2)."""
+        from .results_dialog import ResultsDialog
+        ResultsDialog(self.store, self, on_change=self.count_results).exec()
+        self.count_results()
+
+    def count_results(self) -> None:
+        """The number on the "how did it come out?" button. The shared log is read on a thread."""
+        if _alive(self._results_task):
+            return
+        from .. import history
+        from .history_dialog import folder_of
+        from .results_dialog import waiting
+        folder = folder_of(self.store)
+        self._results_task = Task(lambda progress, cancelled: len(waiting(history.read_all(folder))), self)
+        self._results_task.succeeded.connect(self._show_results_count)
+        self._results_task.start()
+
+    def _show_results_count(self, n: int) -> None:
+        self.results_btn.setText(tr("res_btn").format(n))
+        self.results_btn.setVisible(n > 0)
+
     def _sent_box(self, msg: str, url: str = ""):
         """The "sent" message; for a printer with a web page (Asiga), its address as a link that opens it."""
         if not url:
@@ -10519,6 +10580,7 @@ class MainWindow(QMainWindow):
         for t in (getattr(self, "_autosave_task", None), getattr(self, "_orient_task", None),
                   getattr(self, "_sup_task", None), getattr(self, "_colmap_task", None),
                   getattr(self, "_auto_island_task", None),
+                  getattr(self, "_results_task", None), getattr(self, "_ends_task", None),
                   getattr(self, "_joints_task", None), getattr(self, "_thin_task", None),
                   *list(getattr(self, "_close_tasks", []) or [])):   # holes being closed: cancelled above, ending
             if t is not None and t.isRunning():

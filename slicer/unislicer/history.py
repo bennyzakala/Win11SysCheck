@@ -223,11 +223,19 @@ def mark(folder: str, job_ids, result: str, note: str = "", now: _dt.datetime | 
     return append(folder, rows)
 
 
-def finished(folder: str, plate: str, real_min: float, now: _dt.datetime | None = None) -> bool:
-    """The real print time of a plate, once the printer said it was done."""
+def finished(folder: str, plate: str, real_min: float | None, now: _dt.datetime | None = None, how: str = "seen",
+             ended: float | None = None, note: str = "") -> bool:
+    """A plate's print ended (unislicer.print_watch): how it was seen, when (``ended``, seconds since 1970) and the
+    real print time - what was not seen is left out, never guessed."""
     now = now or _dt.datetime.now()
-    return append(folder, [{"t": "end", "plate": plate, "real_min": round(float(real_min), 1),
-                            "at": now.isoformat(timespec="seconds"), "computer": computer()}])
+    row = {"t": "end", "plate": plate, "how": how, "at": now.isoformat(timespec="seconds"), "computer": computer()}
+    if real_min:
+        row["real_min"] = round(float(real_min), 1)
+    if ended:
+        row["ended"] = _dt.datetime.fromtimestamp(ended).isoformat(timespec="seconds")
+    if note:
+        row["note"] = note
+    return append(folder, [row])
 
 
 def read_all(folder: str) -> list:
@@ -261,12 +269,13 @@ def read_all(folder: str) -> list:
         elif r["t"] == "end":
             for j in jobs.values():
                 if j.get("plate") == r.get("plate"):
-                    j["real_min"] = r.get("real_min")
+                    j.update(real_min=r.get("real_min"), ended=r.get("ended"), end_how=r.get("how", "seen"),
+                             end_note=r.get("note", ""))
     return sorted(jobs.values(), key=lambda j: j.get("at", ""), reverse=True)
 
 
 CSV_FIELDS = ("case", "short", "doctor", "file", "kinds", "teeth", "plate", "printer", "ip", "material", "lot", "layer_mm",
-              "exposure_s", "mode", "at", "user", "computer", "est_min", "real_min", "result", "note", "via", "version")
+              "exposure_s", "mode", "at", "user", "computer", "est_min", "real_min", "ended", "result", "note", "via", "version")
 
 
 def to_csv(jobs, path: str) -> None:

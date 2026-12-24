@@ -35,6 +35,16 @@ def kind_text(job: dict) -> str:
     return text
 
 
+def tell_zoe(store, jobs, result: str, note: str = "") -> None:
+    """Cases from ZOE's list: "checked_ok" / "print_failed" in ZOE's status file too. Never stops the log."""
+    try:
+        from .. import zoe
+        from .zoe_dialog import roots
+        zoe.log_results(roots(store)[1], jobs, result, note)
+    except Exception:
+        pass
+
+
 def result_text(job: dict) -> str:
     r = job.get("result")
     if r == "ok":
@@ -220,6 +230,11 @@ class HistoryDialog(QDialog):
             bits.append(tr("hist_d_settings") + ": " + " · ".join(sets))
         via = tr("via_" + j["via"]) if j.get("via") in ("network", "formlabs", "file") else j.get("via", "")
         bits.append(tr("hist_d_sent").format(j.get("user", ""), j.get("computer", ""), j.get("version", ""), via))
+        if j.get("end_how"):
+            at = j.get("ended") or ""
+            end = tr("hist_d_ended").format(f"{at[8:10]}.{at[5:7]} {at[11:16]}") if at else ""
+            how = tr("res_how_" + j["end_how"]) if j["end_how"] in ("short", "failed", "unseen") else ""
+            bits.append("  ·  ".join(x for x in (end, how) if x))
         if j.get("waiting"):
             bits.append("<i>" + tr("hist_waiting") + "</i>")
         from .i18n import is_rtl
@@ -243,13 +258,7 @@ class HistoryDialog(QDialog):
         self._fill()
 
     def _tell_zoe(self, jobs, result: str, note: str = "") -> None:
-        """Cases from ZOE's list: "checked_ok" / "print_failed" in ZOE's status file too. Never stops the log."""
-        try:
-            from .. import zoe
-            from .zoe_dialog import roots
-            zoe.log_results(roots(self.store)[1], jobs, result, note)
-        except Exception:
-            pass
+        tell_zoe(self.store, jobs, result, note)
 
     def _plate_ok(self):
         """Every case on the selected plates that has no result yet: done well (then ✗ only the one that failed)."""

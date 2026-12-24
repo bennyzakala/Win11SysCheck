@@ -216,6 +216,9 @@ SL1, ZIP של CHITUBOX, SLC / CLI ל-SLA תעשייתי, ו-3MF ל-PreForm / Gra
 אצווה (LOT, שדה אופציונלי בחלון השליחה), הגדרות, תאריך, מי שלח ומאיזה מחשב, והרופא אם הוא מופיע בקובץ ההזמנה (שם מטופל
 לא נשמר). מחפשים לפי קוד תיק, רופא או LOT, מסמנים הצליח / נכשל עם הערה, ומייצאים ל-CSV. את תיקיית היומן בוחרים פעם אחת
 בכל מחשב - תיקייה משותפת בשרת המעבדה, כך שכל המחשבים רואים יומן אחד; כשהשרת כבוי הרישום מחכה במחשב ועובר לבד.</li>
+<li>{t:res_title} - כשהדפסה שנשלחה מכאן מסתיימת, שעת הסיום והזמן האמיתי נרשמים ביומן לבד, ובסרגל העליון מופיע כפתור עם מספר
+הפלטות שעוד לא סומנו. מסמנים כל תיק הצליח / נכשל (עם סיבה), או את כל הפלטה בלחיצה אחת. הדפסה שהסתיימה הרבה לפני הזמן המשוער
+מסומנת באזהרה, ומה שלא נראה (UniSlicer היה סגור) נכתב כך ולא מנוחש.</li>
 <li>{t:zoe_board_title} (Ctrl+Shift+J) - לוח הפלטות של היום שוב, אחרי שנסגר, כמו שנשאר ועל המדפסת שעליה תוכנן. בלוח: חיצים (או גלגלת העכבר) מפלטה לפלטה, ומסך מלא / מזעור כמו כל חלון. בקשה חדשה מזואי נכנסת לחלון ולוח שכבר פתוחים.</li>
 <li>{t:zoe_menu} (Ctrl+J) - העבודות של היום מהרשימה שזואי כותבת בתיקיית הייצור: בוחרים מחלקה (בפתיחה רק MODEL),
 מסמנים תיקים, בוחרים מדפסת ושרף (אם זואי הציעה מדפסת לכל התיקים - היא נבחרת לבד) ולוחצים "בדוק כמה נכנס". הבדיקה
@@ -276,7 +279,7 @@ MENU_KEYS = ("open", "shapes", "add_text", "void_title", "ocp_button", "auto_pre
              "open_project", "recent_files", "save_project", "export_stl", "estimate_title", "report_save",
              "report_auto", "project_auto", "auto_close_holes", "open_up_menu", "tissue_up_menu",
              "upd_check_now", "upd_check_start", "safe_mode_menu", "mouse_menu", "ap_show_menu", "show_defects", "export_as",
-             "export_library_open", "export_library_choose", "net_title", "fl_menu", "queue_title", "fleet_title", "hist_menu", "zoe_menu",
+             "export_library_open", "export_library_choose", "net_title", "fl_menu", "queue_title", "fleet_title", "hist_menu", "res_title", "zoe_menu",
              "remote_title", "cad_title", "multiply", "cut_height", "split_parts", "repair_mesh",
              "repair_advanced", "texture_title", "pixel_edit", "prepare", "preview", "assistant", "theme",
              "manual_menu", "menu_file", "menu_edit", "menu_info", "menu_exit", "select_all", "center", "move_to",

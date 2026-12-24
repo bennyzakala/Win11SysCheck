@@ -369,6 +369,28 @@ def finished_plates(cards, folder: str, now: float | None = None) -> list[dict]:
     return out
 
 
+def ended_plates(ended: list[dict], folder: str) -> list[dict]:
+    """ZOE's plates among those whose end print_watch saw, as rows for write_results; each once. The Phrozen XL gives
+    no file name, so finished_plates never knew its plates and their cases stayed "sent" (lab 24.12). An end that was
+    far too early or that nobody saw is not called printed: the case stays "sent" until a person marks it."""
+    plates = load_plates(folder)
+    out = []
+    for e in ended:
+        rec = plates.get(e["plate"])
+        if not isinstance(rec, dict) or e["how"] not in ("seen", "failed"):
+            continue
+        out.append({"plate": e["plate"], "status": FAILED if e["how"] == "failed" else "printed",
+                    "days": rec.get("days", {}), "printer": rec.get("printer", ""), "note": e.get("note", ""),
+                    "real_min": e.get("real_min")})
+        plates.pop(e["plate"])
+    if out:
+        try:
+            _save_plates(folder, plates)
+        except OSError:
+            pass
+    return out
+
+
 def log_results(status_root: str, jobs: list[dict], result: str, note: str = "", today: _dt.date | None = None,
                 back: int = 10) -> int:
     """The print log's "ok" / "failed" on its rows (case, plate): "checked_ok" / "print_failed" for ZOE, in the
