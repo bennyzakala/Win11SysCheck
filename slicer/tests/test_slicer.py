@@ -17911,3 +17911,112 @@ def test_theme_after_theme_leaves_nothing_behind_and_draws_before_the_old_window
     env = dict(os.environ, HOME=_home, USERPROFILE=_home)
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=240, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def test_a_3d_view_that_stops_drawing_is_tried_again_and_the_plate_comes_back(tmp_path):
+    """Benny's home computer, 24.12: the 3D view failed once after a theme change, the program restarted itself
+    without the plate, and after a second change it came up in software drawing, which never drew anything."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os, sys
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QApplication, QMessageBox
+        from unislicer import primitives, profiles
+        from unislicer.gui import app as A, main_window as M, viewer as V
+        A._listen_for_files = lambda *a: None
+        A._hold_app_mutex = lambda *a: None
+        app = QApplication([])
+        V.Viewer.initializeGL = lambda self: setattr(self, "_ready", True)
+        fail = {"left": 0}; starts = []
+        def paint(self):
+            if fail["left"]:
+                fail["left"] -= 1
+                raise RuntimeError("invalid operation")
+        V.Viewer._paint = paint
+        sys.platform = "win32"
+        A.subprocess.call = lambda cmd, env=None: starts.append((cmd, env)) or 0
+        asked = []
+        M.QMessageBox.question = staticmethod(lambda *a, **k: asked.append(a) or QMessageBox.No)
+        def cur():
+            return [w for w in QApplication.topLevelWidgets() if isinstance(w, M.MainWindow) and w.isVisible()][-1]
+        def view():                                            # as after its first frame (none offscreen)
+            v = cur().viewer
+            if not hasattr(v, "drawn"): v._ready = True
+            return v
+        def guarded(fn):
+            def go():
+                try: fn()
+                except BaseException:
+                    import traceback; traceback.print_exc(); sys.stderr.flush(); os._exit(1)
+            return go
+        def one():
+            w = cur(); v = view()
+            w.add_mesh(primitives.box(20, 20, 8))
+            v.paintGL(); assert v.drawn
+            if os.environ.get("TEST_SECOND") == "alone":       # stops again with nobody touching anything
+                fail["left"] = 99
+                for _ in range(V.Viewer.GL_TRIES): v.paintGL()
+                return
+            w.themeChangeRequested.emit("hud", "")
+            v = view(); fail["left"] = 1                 # one bad frame after the switch
+            v.paintGL(); assert v._gl_failures == 1 and v._ready
+            v.paintGL(); assert v._gl_failures == 0 and not getattr(v, "_gl_dead", False)
+            cur().themeChangeRequested.emit("light", "")
+            v = view(); fail["left"] = 99                      # and now it is really gone
+            for _ in range(V.Viewer.GL_TRIES): v.paintGL()
+            assert v._gl_dead
+        QTimer.singleShot(900, guarded(one))
+        A.run([])
+        assert len(starts) == 1, starts
+        if os.environ.get("TEST_SECOND") == "alone":   # a restart that stops drawing at once: software, not a loop
+            env = starts[0][1]
+            assert env.get("QT_OPENGL") == "software" and env.get("UNISLICER_RESUME") == "1", env.get("QT_OPENGL")
+            print("ok", flush=True); os._exit(0)
+        env = starts[0][1]
+        assert env.get("UNISLICER_RESUME") == "1" and "UNISLICER_GL_RETRY" not in env and "QT_OPENGL" not in env, env.get("QT_OPENGL")
+        log = open(os.path.join(profiles.USER_DIR, "graphics.log"), encoding="utf-8").read()
+        assert "drawing: invalid operation" in log and "try 4" in log, log
+        # the new start: the plate is there without a question
+        fail["left"] = 0; os.environ["UNISLICER_RESUME"] = "1"
+        w = M.MainWindow(); w.show(); w.offer_recovery(); app.processEvents()
+        assert len(w.objects) == 1 and not asked and "UNISLICER_RESUME" not in os.environ
+        print("ok", flush=True); os._exit(0)
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
+    for k in ("UNISLICER_SOFTWARE_GL", "UNISLICER_GL_RETRY", "UNISLICER_RESUME", "QT_OPENGL"):
+        env.pop(k, None)
+    for more in ({}, {"UNISLICER_RESUME": "1", "TEST_SECOND": "switch"},
+                 {"UNISLICER_RESUME": "1", "TEST_SECOND": "alone"}):
+        r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=240,
+                           env=dict(env, **more))
+        assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def test_software_drawing_calls_qts_own_renderer():
+    """The software drawing asked the system's opengl32.dll about a context it does not know: every call failed
+    and the 3D view stayed empty."""
+    import subprocess, sys, textwrap
+    import pytest
+    if sys.platform != "win32":
+        pytest.skip("Windows only")
+    code = textwrap.dedent('''
+        from PySide6.QtGui import QOffscreenSurface, QOpenGLContext
+        from PySide6.QtWidgets import QApplication
+        from unislicer.gui.viewer import GL, MESH_FS, MESH_VS, Viewer, _compile
+        Viewer.configure_default_format()
+        app = QApplication([])
+        c = QOpenGLContext(); assert c.create()
+        s = QOffscreenSurface(); s.setFormat(c.format()); s.create(); assert c.makeCurrent(s)
+        assert (c.format().majorVersion(), c.format().minorVersion()) >= (3, 3)
+        assert b"llvmpipe" in GL.glGetString(GL.GL_RENDERER)
+        assert _compile(MESH_VS, MESH_FS)
+        print("ok")
+    ''')
+    from unislicer.gui.gl_platform import SOFTWARE_ENV
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, **SOFTWARE_ENV)
+    env.pop("QT_QPA_PLATFORM", None)
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=120, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]

@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
+import weakref
 
 from PySide6.QtCore import QEventLoop, QSettings, Qt, QTimer
 from PySide6.QtWidgets import QApplication
@@ -28,11 +30,31 @@ def default_language() -> str:
     return {QLocale.Hebrew: "he", QLocale.Russian: "ru", QLocale.Arabic: "ar"}.get(QLocale.system().language(), "en")
 
 
-def _relaunch_with_software_opengl() -> int:
-    """Restart the app using Qt's bundled software renderer (opengl32sw.dll on Windows)."""
-    env = dict(os.environ, QT_OPENGL="software", UNISLICER_SOFTWARE_GL="1")
+RESUME_AGAIN_S = 120        # a restart that stops drawing sooner than this is not tried on the graphics card again
+
+
+def _relaunch_with_software_opengl(resume: bool = False) -> int:
+    """Restart the app using Qt's bundled software renderer (opengl32sw.dll on Windows); with ``resume`` it opens
+    the plate that was on the screen."""
+    from .gl_platform import SOFTWARE_ENV
+    env = dict(os.environ, **SOFTWARE_ENV)
     cmd = [sys.executable] + (sys.argv[1:] if getattr(sys, "frozen", False) else sys.argv)
+    if resume:
+        env["UNISLICER_RESUME"] = "1"
+        cmd = [sys.executable] + ([] if getattr(sys, "frozen", False) else sys.argv[:1])
     _trace(f"OpenGL 3.3 unavailable, relaunching with software rendering: {cmd}")
+    return subprocess.call(cmd, env=env)
+
+
+def _relaunch_resuming() -> int:
+    """The 3D view stopped drawing in a program that had drawn: a fresh start on the graphics card, which opens
+    the plate that was on the screen. It does not count as a failed start: a second theme change went on from
+    there to the software drawing."""
+    env = dict(os.environ, UNISLICER_RESUME="1")
+    env.pop("UNISLICER_GL_RETRY", None)
+    # without the files it was started with: their models are on the saved plate
+    cmd = [sys.executable] + ([] if getattr(sys, "frozen", False) else sys.argv[:1])
+    _trace(f"the 3D view stopped drawing, starting again: {cmd}")
     return subprocess.call(cmd, env=env)
 
 
@@ -183,13 +205,24 @@ def run(paths: list[str] | None = None) -> int:
     if cap > 0:
         parallel.set_safe_cap(cap)
 
-    state = {"window": None, "software_gl": False, "retry_gpu": False}
+    state = {"window": None, "software_gl": False, "retry_gpu": False, "resume": False, "drawn": False,
+             "switched": False}
+    resumed_at = time.monotonic() if os.environ.get("UNISLICER_RESUME") else None
     can_fall_back = sys.platform == "win32" and not os.environ.get("UNISLICER_SOFTWARE_GL")
 
-    def on_gl_failed(_message):
+    def on_gl_failed(viewer):
         # No usable OpenGL 3.3 context: restart once on the graphics card, then on Qt's software renderer.
-        if can_fall_back and not state["software_gl"] and not state["retry_gpu"]:
-            if not os.environ.get("UNISLICER_GL_RETRY"):
+        win = state["window"]
+        if win is None or viewer is not win.viewer:
+            return                                # a window being replaced: nobody looks at it any more
+        if can_fall_back and not state["software_gl"] and not state["retry_gpu"] and not state["resume"]:
+            if state["drawn"] or getattr(viewer, "drawn", False):
+                state["resume"] = True            # the card works: a fresh process, with the same plate
+                # (a theme or language switch is the user's own doing, so it cannot go round by itself: always the
+                # graphics card again - at Benny's home the software drawing was the white window, 24.12)
+                if not state["switched"] and resumed_at is not None and time.monotonic() - resumed_at < RESUME_AGAIN_S:
+                    state["software_gl"] = True   # that fresh process stopped too: not round and round for ever
+            elif not os.environ.get("UNISLICER_GL_RETRY"):
                 state["retry_gpu"] = True         # first: the graphics card again, in a fresh process
             else:
                 state["software_gl"] = True       # it failed twice: the software renderer
@@ -213,8 +246,11 @@ def run(paths: list[str] | None = None) -> int:
         # through ``state``: a signal holding its own window kept every replaced window in the memory
         win.languageSwitchRequested.connect(lambda code: switch_language(state["window"], code))
         win.themeChangeRequested.connect(lambda name, logo: switch_theme(state["window"], name, logo))
-        win.viewer.glFailed.connect(on_gl_failed)
+        win.viewer.glFailed.connect(lambda _message, v=weakref.ref(win.viewer): on_gl_failed(v()))
         theme.decorate(win)
+        if old is not None:
+            state["switched"] = True
+            state["drawn"] = state["drawn"] or getattr(old.viewer, "drawn", False)
         state["window"] = win
         if carry is not None and carry.get("maximized"):
             win.showMaximized()
@@ -272,6 +308,13 @@ def run(paths: list[str] | None = None) -> int:
         pass
     reporter.uninstall()
     _trace(f"exited with {code}")
+    if state["resume"]:
+        saved = state["window"].save_for_restart()
+        state["window"].close()
+        if saved:
+            store.setValue("autosave_clean", "false")      # closing wrote "nothing to recover"
+            store.sync()
+        return _relaunch_with_software_opengl(resume=True) if state["software_gl"] else _relaunch_resuming()
     if state["retry_gpu"]:
         state["window"].close()
         return _relaunch_with_gpu_again()

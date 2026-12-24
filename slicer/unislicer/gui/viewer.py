@@ -7,9 +7,13 @@ import os
 import sys
 
 import numpy as np
-from OpenGL import GL
-from PySide6.QtCore import QPointF, Qt, Signal
-from PySide6.QtGui import QColor, QSurfaceFormat
+
+from . import gl_platform
+
+gl_platform.use_software_library()             # before the first OpenGL call is looked up
+from OpenGL import GL  # noqa: E402
+from PySide6.QtCore import QPointF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QOpenGLContext, QSurfaceFormat
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtWidgets import QApplication
 
@@ -894,6 +898,33 @@ class Viewer(QOpenGLWidget):
         self.update()
 
     # ---------------------------------------------------------- GL lifecycle
+    GL_TRIES = 4                    # one failed frame is not a dead graphics card: drawn again this many times
+
+    def _gl_failure(self, what: str, exc: Exception) -> None:
+        """Setting up or drawing failed: tried again on the next frames, told only when it keeps failing. A
+        single error on a window just opened by a theme switch restarted the whole program."""
+        self._gl_failures = getattr(self, "_gl_failures", 0) + 1
+        # asked only on a live context: without one the call itself brings the whole program down
+        live = self.context() is not None and self.context().isValid() \
+            and QOpenGLContext.currentContext() is not None
+        try:
+            card = (GL.glGetString(GL.GL_RENDERER) or b"").decode(errors="replace") if live else "no context"
+        except Exception:
+            card = "no answer"
+        gl_platform.note(what, exc, f"[{card}] try {self._gl_failures}")
+        try:
+            for _ in range(16 if live else 0):     # what is left of the error would fail the next call too
+                if not self.context().functions().glGetError():
+                    break
+        except Exception:
+            pass
+        if self._gl_failures < self.GL_TRIES:
+            QTimer.singleShot(60 * self._gl_failures, self.update)
+            return
+        self._ready = False
+        self._gl_dead = True
+        self.glFailed.emit(str(exc))
+
     def initializeGL(self):
         try:
             fmt = self.context().format()
@@ -919,7 +950,7 @@ class Viewer(QOpenGLWidget):
         except Exception as exc:  # pragma: no cover - depends on the user's GPU
             print("OpenGL initialisation failed:", exc, file=sys.stderr, flush=True)
             self._ready = False
-            self.glFailed.emit(str(exc))
+            self._gl_failure("setting up", exc)
 
     def _trash(self, buf):
         if buf is not None and hasattr(self, "_trash_list"):
@@ -929,9 +960,8 @@ class Viewer(QOpenGLWidget):
         return GL.glGetUniformLocation(prog, name)
 
     def _upload_dirty(self):
-        for buf in self._trash_list:
-            buf.delete()
-        self._trash_list.clear()
+        while self._trash_list:                    # taken off first: one that fails is not tried for ever
+            self._trash_list.pop().delete()
         if self._bed_dirty:
             for b in (self._bed_buf, self._box_buf):
                 if b:
@@ -994,15 +1024,18 @@ class Viewer(QOpenGLWidget):
             self._paths_dirty = False
 
     def paintGL(self):
+        if not self._ready and not getattr(self, "_gl_dead", False) and getattr(self, "_gl_failures", 0):
+            self.initializeGL()                    # setting up failed a moment ago: once more
         if not self._ready:
             return  # no usable OpenGL: the main window shows an explanation instead
         try:
             self._paint()
+            self._gl_failures = 0
+            self.drawn = True                      # the graphics card works for this program
             self.cameraChanged.emit()
         except Exception as exc:  # pragma: no cover - depends on the user's GPU
-            self._ready = False
             print("OpenGL rendering failed:", exc, file=sys.stderr, flush=True)
-            self.glFailed.emit(str(exc))
+            self._gl_failure("drawing", exc)
 
     UPLOAD_FACES = 400_000          # model triangles sent to the graphics card per frame
 

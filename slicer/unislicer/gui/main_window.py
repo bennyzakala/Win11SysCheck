@@ -9314,13 +9314,35 @@ class MainWindow(QMainWindow):
         self._autosave_task = task
         task.start()
 
+    def save_for_restart(self) -> bool:
+        """The plates written to the autosave now, before the program starts itself again (the 3D view stopped
+        drawing): that start opens them. They were lost - closing says there is nothing to recover."""
+        objs, plates, shown = self._plates_for_save()
+        if not objs:
+            return False
+        running = getattr(self, "_autosave_task", None)
+        if running is not None and running.isRunning():
+            running.wait(20000)
+        path, count = self._autosave_path(), self.plate_count()
+        try:
+            os.makedirs(profiles.USER_DIR, exist_ok=True)
+            project.save(path + ".tmp", objs, self.settings.state(), plates, shown, count,
+                         [self.plate_settings(k) for k in range(count)])
+            return bool(project.replace_retry(path + ".tmp", path))
+        except Exception as exc:
+            from . import gl_platform
+            gl_platform.note("saving the plate before a restart", exc)
+            return False
+
     def offer_recovery(self):
-        """After a crash: offer the plate saved by autosave."""
+        """After a crash: offer the plate saved by autosave. After the program's own restart: open it."""
+        resumed = bool(os.environ.pop("UNISLICER_RESUME", ""))
         path = self._autosave_path()
         if self.store.value("autosave_clean", "true") != "false" or not os.path.exists(path) or self.objects \
                 or self._other_plate_objects():
             return
-        ans = QMessageBox.question(self, tr("recover_title"), tr("recover_text"), QMessageBox.Yes | QMessageBox.No)
+        ans = QMessageBox.Yes if resumed else QMessageBox.question(
+            self, tr("recover_title"), tr("recover_text"), QMessageBox.Yes | QMessageBox.No)
         if ans == QMessageBox.Yes:
             self.open_project(path)
         self.store.setValue("autosave_clean", "true")
