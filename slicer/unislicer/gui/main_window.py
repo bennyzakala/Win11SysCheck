@@ -2017,7 +2017,7 @@ class MainWindow(QMainWindow):
         if not added:
             return
         self._open_up(added, kinds)
-        self.arrange_objects()
+        self._arrange_added(added)
         self._objects_changed()
         self.viewer.fit_objects()
         self._undo_held = self.__dict__.get("_held_before_load", False)
@@ -2121,7 +2121,7 @@ class MainWindow(QMainWindow):
         self._open_up(loaded)                     # crowns and bridges: opening up, before arranging
         if added is not None:
             self._warm_outlines(self.objects)
-            self.arrange_objects()
+            self._arrange_added(loaded)
             self.viewer.fit_objects()
         self._undo_held = self.__dict__.get("_held_before_load", False)
         for o in loaded:                      # after arranging, so Ctrl+Z first undoes an automatic repair
@@ -3380,6 +3380,43 @@ class MainWindow(QMainWindow):
     def arrange_objects(self):
         """Quick auto layout (A) with the options learned from earlier layouts."""
         self.auto_layout(dialog=False)
+
+    def _arrange_added(self, added):
+        """Files loaded onto a plate that already has models: those stay exactly where they are (Benny 24.12 -
+        everything was laid out again, a layout made by hand was lost and an old model could end up off the plate);
+        the new ones go into the room that is left, by the same gaps, and what finds none waits beside the
+        plate. An empty plate is laid out as with Arrange, which still packs everything anew."""
+        from .. import layout
+        new = {o.uid for o in added}
+        if not any(o.uid not in new and o.role != "cutter" for o in self.objects):
+            self.arrange_objects()
+            return
+        opts = self._layout_defaults()
+        cfg = self.settings.config()
+        plate = plate_area(cfg)
+        options = self._raft_on_plate(layout.LayoutOptions(**{k: opts[k] for k in ("strategy", "spacing", "margin",
+                                                                                     "rotation", "anchor", "sort")}), cfg)
+        self._mark_raft_tabs()
+        fresh = [o.uid in new for o in self.objects]      # the layout runs on copies, in the same order
+
+        def place(objs, _sel):
+            for o, is_new in zip(objs, fresh):
+                o.locked = o.locked or not is_new
+            failed = layout.auto_layout(objs, plate, options)
+            if failed:                                    # clear of the ones that already wait there
+                layout.park_outside(failed, layout._split_plate(plate, options.margin)[0], options.spacing,
+                                    after=[o for o, is_new in zip(objs, fresh) if not is_new and o.role != "cutter"])
+            return failed
+
+        self._push_undo()
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            failed = self._layout_off_thread(place)
+        finally:
+            QApplication.restoreOverrideCursor()
+        self._layout_pending = True
+        self._refresh_objects(select=[o.uid for o in self.selected_objects()] or None)
+        self.status.setText(tr("layout_failed").format(len(failed)) if failed else tr("layout_added").format(len(added)))
 
     def _fill_plate_quick(self):
         if not self.selected():
@@ -10489,6 +10526,8 @@ class MainWindow(QMainWindow):
         go_task, go_pub = getattr(self, "_go_task", None), getattr(self, "_go_pub", None)
         if go_task is not None and go_task.isRunning():
             go_task.wait(3000)
+        from . import camera_dialog
+        camera_dialog.release_all()                  # a camera window still open: let go at the printer
         if getattr(self, "_go_camera", None) is not None:   # a camera still open on a phone: turned off
             self._go_camera.stop(2.0)
         if go_pub is not None and not getattr(self, "_replaced", False):    # the page says "UniSlicer closed", not "disconnected"

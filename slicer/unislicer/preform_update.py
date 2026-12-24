@@ -21,9 +21,9 @@ import time
 import urllib.request
 import zipfile
 
-APPROVED = "3.66.0"
-APPROVED_URL = ("https://downloads.formlabs.com/PreFormServer/Release/3.66.0/"
-                "PreForm_Server_win_3.66.0_release_releaser_679_143247.zip")
+APPROVED = "3.66.1"
+APPROVED_URL = ("https://downloads.formlabs.com/PreFormServer/Release/3.66.1/"
+                "PreForm_Server_win_3.66.1_release_releaser_681_144394.zip")
 
 
 class UpdateError(RuntimeError):

@@ -22,11 +22,43 @@ class _Feed(QObject):
     failed = Signal(str)
     rtsp = Signal(str)
     ended = Signal()
+    busy = Signal()
+
+
+RETRY_S = 30.0              # a camera busy with other viewers is asked again this often ...
+RETRY_MAX_S = 30 * 60.0     # ... for half an hour (a viewer that vanished keeps its place ~20 minutes)
+_open: dict = {}            # thread -> its stop event: the cameras this program has open
+
+
+def release_all(wait: float = 3.0) -> None:
+    """The program closes: every camera still open is let go, so that the printer does not keep its place."""
+    for stop in list(_open.values()):
+        stop.set()
+    end = time.monotonic() + wait
+    for t in list(_open):
+        t.join(max(0.0, end - time.monotonic()))
 
 
 def _run(p, feed: _Feed, stop: threading.Event):
+    """The camera from its opening to its end, on a thread of its own. The video link is closed first and only then
+    is the printer told that the video is off: told while the link was still open, it kept the viewer's place
+    for ~20 minutes and answered everyone "busy" (the lab, 13.12)."""
+    on, frames = False, None
     try:
-        url = network.camera_url(p)
+        until = time.monotonic() + RETRY_MAX_S
+        while True:
+            try:
+                url = network.camera_url(p)
+                break
+            except network.NetworkError as exc:
+                if "busy" not in str(exc) or time.monotonic() + RETRY_S > until:
+                    raise
+                feed.busy.emit()
+                if stop.wait(RETRY_S):
+                    return
+        on = True
+        if stop.is_set():                    # closed while the printer was answering
+            return
         feed.url.emit(url)
         if url.lower().startswith("http://"):
             frames = network.mjpeg_frames(url, stop.is_set)
@@ -35,11 +67,11 @@ def _run(p, feed: _Feed, stop: threading.Event):
             frames = network.video_frames(url, stop.is_set)
         else:
             feed.rtsp.emit("")
+            stop.wait()                      # it plays in the player: off when the window closes
             return
         for jpg in frames:
             feed.frame.emit(jpg)
         if not stop.is_set():                # 5 minutes are up: video off, the window says so
-            network.camera_off(p)
             feed.ended.emit()
     except Exception as exc:                  # shown in the window: never a crash
         if not stop.is_set():
@@ -47,6 +79,12 @@ def _run(p, feed: _Feed, stop: threading.Event):
                 feed.failed.emit(str(exc))
             except RuntimeError:              # the window is already gone
                 pass
+    finally:
+        if frames is not None:
+            frames.close()
+        if on:
+            network.camera_off(p)
+        _open.pop(threading.current_thread(), None)
 
 
 class CameraDialog(QDialog):
@@ -87,10 +125,13 @@ class CameraDialog(QDialog):
         self.feed.frame.connect(self._show)
         self.feed.failed.connect(self._failed)
         self.feed.rtsp.connect(self._rtsp)
+        self.feed.busy.connect(self._busy)
         self.feed.ended.connect(lambda: self.status.setText(tr("cam_ended")))
         self.feed.url.connect(lambda u: setattr(self, "url", u))
         # the thread holds no reference to the window (a Qt window must never be freed outside the main thread)
-        threading.Thread(target=_run, args=(self.p, self.feed, self._stop), daemon=True).start()
+        t = threading.Thread(target=_run, args=(self.p, self.feed, self._stop), daemon=True)
+        _open[t] = self._stop
+        t.start()
 
     def _show(self, jpg: bytes):
         pm = QPixmap()
@@ -106,6 +147,10 @@ class CameraDialog(QDialog):
         key = "cam_no_camera" if "no camera" in e else "cam_busy" if "busy" in e else ""
         self.view.setText(tr(key) if key else tr("cam_failed").format(err[:160]))
         self.status.setText(tr("cam_kept").format(os.path.join("~", ".unislicer", f"sdcp_camera_{self.p.host}.json")))
+
+    def _busy(self):
+        self.view.setText(tr("cam_busy_wait").format(int(RETRY_S)))
+        self.status.setText(tr("cam_busy_at").format(time.strftime("%H:%M:%S")))
 
     def _rtsp(self, url: str):
         # RTSP: shown here when this build can decode it, and a video player (VLC) is offered as well;
@@ -126,6 +171,5 @@ class CameraDialog(QDialog):
                 f.write(self._last)
 
     def closeEvent(self, e):
-        self._stop.set()
-        threading.Thread(target=network.camera_off, args=(self.p,), daemon=True).start()
+        self._stop.set()                     # its thread closes the video, then turns it off at the printer
         super().closeEvent(e)

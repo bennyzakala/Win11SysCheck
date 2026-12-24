@@ -9490,6 +9490,64 @@ def test_crowns_on_the_cs_plus_get_a_1_mm_raft_3_mm_height_and_straight_supports
     assert hand.copy().update({"sla_model_type": "cb", "sla_elevation": 2.5})["sla_elevation"] == 2.5
 
 
+def test_loading_more_files_leaves_the_models_on_the_plate_where_they_are(tmp_path):
+    """Benny 24.12: files loaded onto a plate with models laid out everything again - a layout made by hand was
+    lost, and an old model could end up off the plate. Now the old ones do not move at all; the new ones take
+    the free room by the iron rule, and only a new one waits beside the plate. Arrange still moves everything."""
+    import subprocess, sys, textwrap
+    from unislicer import primitives
+    from unislicer.mesh import save_stl
+    for name, size in (("a", 30), ("b", 24), ("c", 18), ("big", 60)):
+        save_stl(primitives.box(size, size, 6), str(tmp_path / (name + ".stl")))
+    code = textwrap.dedent('''
+        import os, sys
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        import numpy as np
+        from shapely.geometry import box
+        from unislicer import layout
+        from unislicer.gui.main_window import MainWindow, plate_rect
+        d = sys.argv[1]; F = lambda *n: [os.path.join(d, k + ".stl") for k in n]
+        w = MainWindow(); w.show(); app.processEvents()
+        w.store.setValue("preslice", "false")
+        w.settings.select_printer("phrozen_sonic_cs_plus"); app.processEvents()
+        rect = plate_rect(w.settings.config()); plate = box(*rect)
+        place = lambda o: (o.x, o.y, o.rotation.tolist(), o.base_rotation.tolist())
+        w.load_files(F("a", "b")); app.processEvents()
+        a, b = w.objects                                      # put by hand at two far corners, one turned
+        a.x += rect[0] + 3 - layout.footprint(a).bounds[0]; b.x += rect[2] - 3 - layout.footprint(b).bounds[2]
+        b.y += rect[1] + 3 - layout.footprint(b).bounds[1]; w._objects_changed(); app.processEvents()
+        old = [place(a), place(b)]
+        w.load_files(F("c", "c")); app.processEvents()
+        assert [place(a), place(b)] == old, "the old ones moved"
+        new = w.objects[2:]; assert len(new) == 2 and not a.locked and not new[0].locked
+        shapes = [layout.footprint(o) for o in w.objects]
+        assert all(plate.buffer(-0.49).contains(s) for s in shapes)
+        gaps = [s.distance(t) for i, s in enumerate(shapes) for t in shapes[:i]]
+        assert min(gaps) >= 0.99, gaps
+        old = [place(o) for o in w.objects]
+        w.load_files(F("big", "big")); app.processEvents()    # the plate is 71 mm deep: no room for them
+        assert [place(o) for o in w.objects[:4]] == old
+        off = [layout.footprint(o) for o in w.objects[4:]]
+        assert all(s.disjoint(plate) for s in off) and off[0].distance(off[1]) >= 0.99
+        assert "big, big" in w.status.text(), w.status.text()      # the window names what stands off the plate
+        w.load_files(F("big")); app.processEvents()           # beside the ones that wait already
+        assert w.objects[6].world_bounds()[0][0] > max(s.bounds[2] for s in off)
+        assert [place(o) for o in w.objects[:4]] == old
+        n = len(w.objects); w.undo(); app.processEvents()
+        assert len(w.objects) == n - 1 and [place(o) for o in w.objects[:4]] == old, "one Ctrl+Z takes the load back"
+        w.arrange_objects(); app.processEvents()
+        assert [place(o) for o in w.objects[:4]] != old, "Arrange lays out everything anew"
+        print("ok", flush=True)
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _home = str(tmp_path / "home")
+    env = dict(os.environ, HOME=_home, USERPROFILE=_home, UNISLICER_NO_SEED="1", UNISLICER_ISOLATED_SETTINGS="1")
+    r = subprocess.run([sys.executable, "-c", code, str(tmp_path)], cwd=root, capture_output=True, text=True, timeout=240, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
 def test_a_raft_thickness_set_on_one_printer_stays_with_it(tmp_path):
     """The lab 24.12: 2 mm of raft set by hand on the Asiga came along to the CS+, and the crowns there stood on
     2 mm instead of 1, again and again. It stays with its printer (any resin), is there on the way back and
@@ -14537,7 +14595,7 @@ def test_preform_server_is_updated_only_to_the_approved_version(tmp_path, monkey
     def broken(url, path, progress=None):
         raise OSError("no network")
     # a failed download / a wrong version: the old one stays exactly as it was
-    for dl in (broken, lambda u, p, pr=None: good_zip(u, p, pr, "3.66.0.700")):
+    for dl in (broken, lambda u, p, pr=None: good_zip(u, p, pr, "3.66.1.700")):
         with pytest.raises(pu.UpdateError):
             pu.update(str(exe), download=dl, approved="3.65.1")
         assert pu.exe_version(str(exe)) == "3.60.0.600" and (folder / "old.dll").exists()
@@ -15350,10 +15408,44 @@ def _camera_window_check(mode: str) -> None:
         assert any("📷" in b.text() for b in w.findChildren(fleet_dialog.QPushButton))
     elif mode == "busy":
         p, commands, pics, cam = _fake_cs_plus_camera(mp, ack=1)
+        from unislicer.gui import camera_dialog
+        mp.setattr(camera_dialog, "RETRY_S", 0.3)
+        real, asked = network.camera_url, []
+
+        def ask(pr):                                   # busy twice, then its place is free
+            asked.append(1)
+            if len(asked) < 3:
+                return real(pr)
+            return "rtsp://x/video"
+        order = []
+
+        def frames(url, stop, **k):
+            try:
+                while not stop():
+                    yield pics[0]
+                    time.sleep(0.02)
+            finally:
+                time.sleep(0.3)                        # a link takes a moment to close
+                order.append("link closed")
+        mp.setattr(network, "camera_url", ask)
+        mp.setattr(network, "video_frames", frames)
+        mp.setattr(network, "can_decode_video", lambda: True)
+        mp.setattr(network, "camera_off", lambda pr: order.append("off"))
         dlg = CameraDialog(None, p)
         wait(lambda: dlg.view.text() != tr("cam_starting"))
-        assert dlg.view.text() == tr("cam_busy")
+        assert dlg.view.text() == tr("cam_busy_wait").format(0)
+        wait(dlg.save_btn.isEnabled)
+        assert dlg.save_btn.isEnabled() and len(asked) == 3 and not order
         dlg.close()
+        wait(lambda: len(order) == 2)
+        assert order == ["link closed", "off"], order  # the other way round the printer keeps the place ~20 min
+        order.clear(); asked[:] = [1, 1]
+        dlg = CameraDialog(None, p); wait(dlg.save_btn.isEnabled)
+        camera_dialog.release_all()                    # UniSlicer closes with the camera open
+        assert order == ["link closed", "off"] and not camera_dialog._open
+        order.clear(); asked[:] = []
+        dlg = CameraDialog(None, p); wait(lambda: asked); dlg.close(); wait(lambda: not camera_dialog._open)
+        assert not order                               # never got a place: nothing to turn off
     elif mode == "video":
         # the CS+ sends RTSP: decoded here (PyAV), a short H.264 clip stands in for the camera
         clip = _h264_clip(os.path.join(os.path.expanduser("~"), "cam.mp4"))
@@ -15509,6 +15601,37 @@ def test_go_camera_relay_sends_small_pictures_only_while_the_phone_watches(monke
         assert off == ["192.168.10.40"] and f"agents/AG/camera_frames/{k_cs}" in db.deleted
     finally:
         relay.stop()
+    # busy at first: asked again while the phone watches; and when the cloud fails in the middle, the video link is closed
+    # before the printer is told (the other way round it keeps the place for ~20 minutes)
+    monkeypatch.setattr(remote_camera, "RETRY_S", 0.1)
+    order, asked = [], []
+
+    def busy_then_free(p):
+        asked.append(1)
+        if len(asked) < 3:
+            raise network.NetworkError("camera busy: too many viewers")
+        return "rtsp://x/video"
+
+    def frames2(url, stop, fps=8.0, **k):
+        try:
+            while True:
+                yield big.getvalue()
+        finally:
+            order.append("link closed")
+    monkeypatch.setattr(network, "camera_url", busy_then_free)
+    monkeypatch.setattr(network, "video_frames", frames2)
+    monkeypatch.setattr(network, "camera_off", lambda p: order.append("off"))
+    db2 = FakeDb()
+
+    def put(path, value):
+        db2.puts.append((path, value))
+        if "jpg" in value:
+            raise remote.RemoteError("offline")
+    db2.put = put
+    relay2 = remote_camera.CameraRelay(lambda: db2, lambda: [cs], alive_s=1.5, fps=20)
+    relay2.changed[k_cs] = (1, time.monotonic())
+    relay2._watch(db2, k_cs, cs)
+    assert len(asked) == 3 and "busy" in db2.puts[0][1]["error"] and order == ["link closed", "off"], (asked, order)
     # the card tells the phone which printers have a camera
     card = fleet.Card(key=cs.id, name="CS+/1", kind=fleet.IDLE_K, camera=True)
     assert remote_status.card_row(card)["camera"] is True

@@ -23,6 +23,7 @@ ALIVE_S = 45.0            # a request not renewed for this long: nobody watches 
 FPS = 1.5                 # pictures a second to the phone
 WIDTH = 640               # picture width on the phone (pixels)
 QUALITY = 60
+RETRY_S = 30.0            # a camera busy with other viewers is asked again this often, while the phone watches
 
 
 def shrink(jpg: bytes, width: int = WIDTH, quality: int = QUALITY) -> bytes:
@@ -108,8 +109,22 @@ class CameraRelay:
     def _watch(self, fb, key: str, p: network.NetPrinter):
         path = f"agents/{fb.uid}/camera_frames/{key}"
         stop = lambda: not self.watching(key)  # noqa: E731
+        on, frames = False, None
         try:
-            url = network.camera_url(p)
+            while True:
+                try:
+                    url = network.camera_url(p)
+                    break
+                except network.NetworkError as e:
+                    if "busy" not in str(e):
+                        raise
+                    fb.put(path, {"error": str(e)[:200], "at": remote.SERVER_TIME})   # the phone says so meanwhile
+                    end = time.monotonic() + RETRY_S
+                    while self.watching(key) and time.monotonic() < end:
+                        self.stop_event.wait(min(1.0, RETRY_S))
+                    if not self.watching(key):
+                        return
+            on = True
             frames = (network.mjpeg_frames(url, stop) if url.lower().startswith("http://")
                       else network.video_frames(url, stop, fps=self.fps))
             last = 0.0
@@ -121,6 +136,7 @@ class CameraRelay:
                 fb.put(path, {"jpg": base64.b64encode(small).decode("ascii"), "at": remote.SERVER_TIME})
                 self.sent += 1
         except Exception as e:                  # told to the phone in words
+            on = self._let_go(p, frames, on)    # not held while the words are read
             try:
                 fb.put(path, {"error": str(e)[:200], "at": remote.SERVER_TIME})
             except remote.RemoteError:
@@ -130,8 +146,18 @@ class CameraRelay:
             while self.watching(key):
                 self.stop_event.wait(1.0)
         finally:
-            network.camera_off(p)
+            self._let_go(p, frames, on)
             try:
                 fb.delete(path)
             except remote.RemoteError:
                 pass
+
+    @staticmethod
+    def _let_go(p, frames, on: bool) -> bool:
+        """The video link closed first, then the video off at the printer: the other way round it kept the
+        viewer's place for ~20 minutes ("busy"). False: nothing is held any more."""
+        if frames is not None:
+            frames.close()
+        if on:
+            network.camera_off(p)
+        return False
