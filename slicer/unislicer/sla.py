@@ -32,6 +32,8 @@ class SlaJob:
     models: list[Mesh]                 # elevated models
     supports: Mesh | None
     support_points: list[np.ndarray] = field(default_factory=list)
+    auto_points: list = field(default_factory=list)     # per model: the points placed by themselves in this slice
+    #                                                     (before elevation), None for a model whose points were given
     islands: list[tuple[int, object]] = field(default_factory=list)   # (layer index, polygon)
     cups: list[tuple[int, float]] = field(default_factory=list)       # (layer index, sealed area mm2)
     cup_vents: list[dict] = field(default_factory=list)              # where a vent breaks each cup
@@ -1591,6 +1593,8 @@ def prepare(meshes: list[Mesh], cfg: Config, progress: Callable[[str, float], No
         on_plate = [bool(direct and i < len(direct) and direct[i]) for i in range(len(models))]
         models = [m if on_plate[i] else m.translated([0, 0, lifts[i]]) for i, m in enumerate(models)]
 
+    auto_points = [None] * len(models)
+
     def build_all_supports():
         """Supports for every model (cached)."""
         parts, pts, own = [], [], []
@@ -1631,6 +1635,9 @@ def prepare(meshes: list[Mesh], cfg: Config, progress: Callable[[str, float], No
             parts.append(sm)
             own.append((i, sm))
             pts += list(sp)
+            if (not support_points or i >= len(support_points) or support_points[i] is None) \
+                    and np.allclose(m.bounds, meshes[i].bounds + [0, 0, lifts[i]], atol=1e-6):    # (no shrink compensation)
+                auto_points[i] = np.asarray(sp, dtype=np.float64).reshape(-1, 3) - [0, 0, lifts[i]]
         if cfg["sla_raft_join"]:
             # "join all rafts into one piece": solid joints between neighbouring rafts, printed with the supports
             try:
@@ -1832,6 +1839,7 @@ def prepare(meshes: list[Mesh], cfg: Config, progress: Callable[[str, float], No
                                             or (direct and i < len(direct) and direct[i])])
     job = SlaJob(layers, lh, models, supports, points, warnings=warnings)
     job.part_materials = list(materials or [])
+    job.auto_points = auto_points
     job.model_layers = model_only
     job.layer_z = [z for z, _ in stack]
     job.layer_thickness = [h for _, h in stack]

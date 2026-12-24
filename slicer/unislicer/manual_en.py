@@ -218,6 +218,10 @@ sees one log; while the server is off the rows wait on the computer and move by 
 button in the top bar shows how many plates nobody marked yet. Mark each case good / failed (with a reason), or the whole
 plate in one click. A print that ended well before its estimate gets a warning; an end nobody saw (UniSlicer was closed)
 is said so, never guessed.</li>
+<li>Printing again - in {t:res_title} one button puts only the failed cases on a plate, and in {t:hist_menu} the button
+{t:again_one} does it for the chosen cases - with the models, supports, printer, resin and settings that were sent.
+Nothing is sent by itself. For this every plate sent to a printer is kept for three months next to the shared log (a
+shared log folder must be chosen).</li>
 <li>{t:zoe_board_title} (Ctrl+Shift+J) - the day's board again after it was closed, as it was left and on the printer it was planned for. On the board: arrows (or the mouse wheel) from plate to plate, and full screen / minimise like any window. A new request from ZOE goes to the window and board already open.</li>
 <li>{t:zoe_menu} (Ctrl+J) - the day's jobs from the list ZOE writes in the production folder: pick a department (only
 MODEL when it opens), tick cases, choose the printer and resin (when ZOE suggests one printer for all of them it is

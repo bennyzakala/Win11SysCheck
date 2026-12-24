@@ -238,6 +238,13 @@ def finished(folder: str, plate: str, real_min: float | None, now: _dt.datetime 
     return append(folder, [row])
 
 
+def again(folder: str, job_ids, now: _dt.datetime | None = None) -> bool:
+    """Failed cases put on a plate once more: said in the log, so another computer does not print them too."""
+    now = now or _dt.datetime.now()
+    return append(folder, [{"t": "again", "id": j, "at": now.isoformat(timespec="seconds"), "user": user(),
+                            "computer": computer()} for j in job_ids])
+
+
 def read_all(folder: str) -> list:
     """Every job in the log folder (all computers, all months) plus this computer's rows still waiting,
     with their latest result and real time folded in; newest first."""
@@ -263,9 +270,11 @@ def read_all(folder: str) -> list:
         if r.get("t") == "job" and r.get("id") not in seen:
             seen.add(r.get("id"))
             jobs[r["id"]] = dict(r)
-    for r in sorted((r for r in raw if r.get("t") in ("result", "end")), key=lambda r: r.get("at", "")):
+    for r in sorted((r for r in raw if r.get("t") in ("result", "end", "again")), key=lambda r: r.get("at", "")):
         if r["t"] == "result" and r.get("id") in jobs:
             jobs[r["id"]].update(result=r.get("result"), note=r.get("note", ""))
+        elif r["t"] == "again" and r.get("id") in jobs:
+            jobs[r["id"]].update(again=r.get("at", ""), again_by=r.get("computer", ""))
         elif r["t"] == "end":
             for j in jobs.values():
                 if j.get("plate") == r.get("plate"):

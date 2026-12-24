@@ -123,6 +123,11 @@ class HistoryDialog(QDialog):
         self.plate_ok_btn.clicked.connect(self._plate_ok)
         for b in (self.ok_btn, self.fail_btn, self.plate_ok_btn):
             acts.addWidget(b)
+        self.again_btn = QPushButton(tr("again_one"))
+        self.again_btn.setToolTip(tr("again_tip"))
+        self.again_btn.clicked.connect(self._again)
+        self.again_btn.setVisible(hasattr(parent, "reprint"))
+        acts.addWidget(self.again_btn)
         acts.addStretch(1)
         self.count = QLabel("")
         self.count.setObjectName("Faint")
@@ -205,6 +210,7 @@ class HistoryDialog(QDialog):
         sel = self.selected()
         for b in (self.ok_btn, self.fail_btn, self.plate_ok_btn):
             b.setEnabled(bool(sel))
+        self.again_btn.setEnabled(bool(sel))
         if len(sel) != 1:
             self.detail.setText(tr("hist_pick"))
             return
@@ -235,6 +241,9 @@ class HistoryDialog(QDialog):
             end = tr("hist_d_ended").format(f"{at[8:10]}.{at[5:7]} {at[11:16]}") if at else ""
             how = tr("res_how_" + j["end_how"]) if j["end_how"] in ("short", "failed", "unseen") else ""
             bits.append("  ·  ".join(x for x in (end, how) if x))
+        if j.get("again"):
+            a = j["again"]
+            bits.append(tr("again_when").format(f"{a[8:10]}.{a[5:7]} {a[11:16]}"))
         if j.get("waiting"):
             bits.append("<i>" + tr("hist_waiting") + "</i>")
         from .i18n import is_rtl
@@ -270,6 +279,12 @@ class HistoryDialog(QDialog):
                 j.update(result="ok", note="")
             self._tell_zoe(todo, "ok")
         self._fill()
+
+    def _again(self):
+        """The chosen cases on a plate in the main window, as they were sent; the window closes to show it."""
+        jobs = self.selected()
+        self.accept()
+        self.parent().reprint(jobs)
 
     def _csv(self):
         last = str(self.store.value("export_dir", os.path.expanduser("~")))

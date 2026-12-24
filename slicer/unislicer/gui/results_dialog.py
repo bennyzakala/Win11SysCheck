@@ -18,14 +18,22 @@ DAYS = 7                # older plates no longer wait here (they can still be ma
 REASONS = ("res_r_support", "res_r_plate", "res_r_bent", "res_r_missing", "res_r_stopped")
 
 
-def waiting(jobs, now: _dt.datetime | None = None) -> list:
-    """[[jobs of a plate]] - ended, sent in the last DAYS days, with a case not marked yet; the last ended first."""
+def to_print_again(jobs) -> list:
+    """The failed cases nobody put on a plate again yet."""
+    return [j for j in jobs if j.get("result") == "failed" and not j.get("again")]
+
+
+def waiting(jobs, now: _dt.datetime | None = None, failed: bool = False) -> list:
+    """[[jobs of a plate]] - ended, sent in the last DAYS days, with a case not marked yet; the last ended first.
+    ``failed``: with the plates that have a failed case not printed again too."""
     since = ((now or _dt.datetime.now()) - _dt.timedelta(days=DAYS)).isoformat()
     plates: dict = {}
     for j in jobs:
         if j.get("end_how") and j.get("at", "") >= since:
             plates.setdefault(j.get("plate"), []).append(j)
     out = [v for v in plates.values() if any(not j.get("result") for j in v)]
+    if failed:
+        out += [v for v in plates.values() if v not in out and to_print_again(v)]
     return sorted(out, key=lambda v: v[0].get("ended") or v[0].get("at", ""), reverse=True)
 
 
@@ -61,12 +69,17 @@ class ResultsDialog(QDialog):
         self.count = QLabel("")
         self.count.setObjectName("Faint")
         row.addWidget(self.count, 1)
+        self.again_btn = QPushButton("")
+        self.again_btn.setObjectName("Primary")
+        self.again_btn.setToolTip(tr("again_tip"))
+        self.again_btn.clicked.connect(self._again)
+        row.addWidget(self.again_btn)
         close = QPushButton(tr("close"))
         close.clicked.connect(self.accept)
         row.addWidget(close)
         lay.addLayout(row)
         self.jobs = list(jobs) if jobs is not None else history.read_all(folder_of(store))
-        self.plates = waiting(self.jobs)          # they stay in view after a mark, until the window closes
+        self.plates = waiting(self.jobs, failed=True)          # they stay in view after a mark, until the window closes
         self._fill()
 
     def _fill(self):
@@ -88,6 +101,18 @@ class ResultsDialog(QDialog):
         self.area.setWidget(body)
         self.area.verticalScrollBar().setValue(at)
         self.count.setText(tr("res_count").format(sum(any(not j.get("result") for j in p) for p in self.plates)))
+        n = len(self._failed()) if hasattr(self.parent(), "reprint") else 0
+        self.again_btn.setText(tr("again_btn").format(n))
+        self.again_btn.setVisible(n > 0)
+
+    def _failed(self) -> list:
+        return [j for p in self.plates for j in to_print_again(p)]
+
+    def _again(self) -> None:
+        """The failed cases go to a plate in the main window; the window closes to show it. Nothing is sent."""
+        jobs = self._failed()
+        self.accept()
+        self.parent().reprint(jobs)
 
     def _card(self, plate: list) -> QFrame:
         j = plate[0]
@@ -134,8 +159,11 @@ class ResultsDialog(QDialog):
         text = QLabel(_line(f"<b>{_iso(j.get('case') or j.get('file', ''))}</b> &nbsp; {kind_text(j)}"))
         h.addWidget(text, 1)
         r = j.get("result")
-        if r == "failed" and j.get("note"):
-            n = QLabel(j["note"])
+        said = [j["note"]] if r == "failed" and j.get("note") else []
+        if j.get("again"):
+            said.append(tr("again_when").format(_when(j["again"])))
+        if said:
+            n = QLabel("  ·  ".join(said))
             n.setObjectName("Faint")
             h.addWidget(n)
         ok, bad = QPushButton("✓  " + tr("hist_ok")), QPushButton("✗  " + tr("hist_failed"))

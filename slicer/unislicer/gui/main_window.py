@@ -9495,7 +9495,7 @@ class MainWindow(QMainWindow):
         sent = [o for o in (self.selected_objects() or self.objects) if o.role != "cutter"]
         dlg.on_sent = lambda printer, info: self._log_plate(
             "formlabs", printer, "", sent, material=info.get("material"), lot=info.get("lot"),
-            setting=info.get("setting"), est_s=info.get("time_s"))
+            setting=info.get("setting"), est_s=info.get("time_s"), kept=self._sent_copy(sent))
         dlg.exec()
 
     def export_stl(self, selection_only: bool = False):
@@ -9964,9 +9964,10 @@ class MainWindow(QMainWindow):
             self.store.setValue("lot/" + self.settings.material_id, lot)
 
     def _log_plate(self, via: str, printer: str, ip: str, objs, lot: str = "", job=None, cfg=None, material=None,
-                   setting=None, est_s=None, file: str = "") -> None:
+                   setting=None, est_s=None, file: str = "", kept: tuple | None = None) -> None:
         """One row per case of a plate that reached a printer (or a print file), in the print log. Never stops
-        or slows a send: any error here is swallowed."""
+        or slows a send: any error here is swallowed. ``kept``: the plate as it was when it was sent
+        (``_sent_copy``), kept three months to print a failed case again."""
         try:
             from .. import __version__, history
             from .history_dialog import folder_of
@@ -9996,6 +9997,8 @@ class MainWindow(QMainWindow):
             if rows and via != "file":            # watched until its end is seen: the real print time (stage 2)
                 from .. import print_watch
                 print_watch.remember(zoe_plates_dir(), rows[0]["plate"], info["printer"], ip, file, float(t or 0))
+            if rows and kept:
+                self._keep_sent(rows[0]["plate"], *kept)
             self._zoe_sent(objs, rows, via, info["printer"], ip, file, float(t or 0))
         except Exception:
             pass
@@ -10004,6 +10007,114 @@ class MainWindow(QMainWindow):
                 self._share_plate(via, printer or "", ip or "", objs, file, float(est_s or getattr(job, "time_s", 0) or 0))
             except Exception:
                 pass
+
+    def _sent_copy(self, objs, job=None) -> tuple | None:
+        """(copies of the parts sent and the plate's cutters, the settings, which case each belongs to) at the moment
+        of sending: the plate may be changed while the file goes up. The meshes are shared, not copied. Supports the
+        slice (``job``) placed by itself are kept as points: worked out anew they came out a little different on
+        another place of the plate (18 instead of 16 on a crown, 24.12)."""
+        try:
+            from .. import history
+            known, days = self.__dict__.get("_zoe_case", {}), self.__dict__.get("_zoe_day", {})
+            objs = list(objs) + [o for o in self.objects if o.role == "cutter" and o not in objs]
+            auto = list(getattr(job, "auto_points", None) or [])
+            if len(auto) != len([o for o in objs if o.role != "cutter"]):
+                auto = []
+            copies, parts = [], []
+            for i, o in enumerate(objs):
+                c = o.duplicate()
+                c.name = o.name
+                if i < len(auto) and auto[i] is not None and c.support_points is None and not o.direct:
+                    c.set_world_support_points(auto[i], 0.0)
+                copies.append(c)
+                case, teeth = known.get(o.uid, ("", ""))
+                day = days.get(o.uid)
+                parts.append({"name": o.name or "", "case": case or history.case_of(o.name or ""), "zoe": bool(case),
+                              "teeth": teeth or "", "day": day.isoformat() if day else "",
+                              "path": self._model_path.get(o.uid, "")})
+            return copies, self.settings.state(), parts
+        except Exception:
+            return None
+
+    def _keep_sent(self, plate: str, copies, state, parts) -> None:
+        """Kept on a thread: a slow network share never holds the window."""
+        import threading
+        from .. import sent_plates
+        from .history_dialog import folder_of
+        where = sent_plates.root(folder_of(self.store))
+        if where:
+            self._keep_thread = threading.Thread(target=sent_plates.keep, args=(where, plate, copies, state, parts),
+                                                 name="keep-sent")       # not a daemon: closing never cuts it short
+            self._keep_thread.start()
+
+    def reprint(self, jobs: list) -> dict:
+        """Failed cases (print log rows) on a plate once more, from the plates kept when they were sent: the same
+        models, supports, printer, resin and settings, laid out anew. Cases sent with the same settings share a plate;
+        the plate shown is used when it is empty, else a new one. Nothing is sent. {"cases": [...], "plates": [...],
+        "missing": [cases whose plate was not kept]}."""
+        import datetime as _dtm
+        from .. import history, sent_plates
+        from .history_dialog import folder_of
+        if self.task is not None and self.task.isRunning() and self.task is not self.__dict__.get("_pre_task"):
+            self.status.setText(tr("plates_busy"))
+            return {"cases": [], "plates": [], "missing": []}
+        folder = folder_of(self.store)
+        by_plate: dict = {}
+        for j in jobs:
+            by_plate.setdefault(j.get("plate", ""), []).append(j)
+
+        def read():
+            groups, done, missing = {}, [], []
+            for plate, js in by_plate.items():
+                try:
+                    path = sent_plates.find(sent_plates.root(folder), plate)
+                    got, state = sent_plates.take(path, js) if path else ([], {})
+                except Exception:                              # a copy that cannot be read: told, the others go on
+                    got = []
+                if not got:
+                    missing += js
+                    continue
+                cut = any(o.role == "cutter" for o, _ in got)     # a cutter fits its models only where they stood
+                key = (json.dumps(state, sort_keys=True, default=str), plate if cut else "")
+                groups.setdefault(key, (state, [], cut))[1].extend(got)
+                done += js
+            return list(groups.values()), done, missing
+
+        groups, done, missing = self._in_background(read)
+        shown, known, days = [], self.__dict__.setdefault("_zoe_case", {}), self.__dict__.setdefault("_zoe_day", {})
+        for state, got, cut in groups:
+            if self.objects:
+                self.add_plate(show=True, settings=state)
+            else:
+                self._push_undo()
+                self._load_plate_settings(state)
+            for o, p in got:
+                if p.get("path"):
+                    self._model_path[o.uid] = p["path"]
+                if p.get("zoe"):
+                    known[o.uid] = (p["case"], p.get("teeth", ""))
+                    try:
+                        days[o.uid] = _dtm.date.fromisoformat(p.get("day") or "")
+                    except ValueError:
+                        pass
+            self.objects = [o for o, _ in got]
+            self._refresh_objects(select=None)
+            if not cut:
+                self.arrange_objects()
+                self.outside_to_next_plate()               # more than one plate's worth: on to the next
+            shown.append(self.plate_index())
+        if done:
+            history.again(folder, [j["id"] for j in done])
+            now = _dtm.datetime.now().isoformat(timespec="seconds")
+            for j in done:
+                j.update(again=now, again_by=history.computer())
+        self._plates_changed(now=True)
+        names = lambda js: ", ".join(j.get("case") or j.get("file", "") for j in js)       # noqa: E731
+        text = [tr("again_done").format(len(done), names(done))] if done else []
+        if missing:
+            text.append(tr("again_missing").format(names(missing)))
+        self.status.setText(" · ".join(text))
+        return {"cases": done, "plates": shown, "missing": missing}
 
     def _share_plate(self, via: str, printer: str, host: str, objs, file: str, time_s: float) -> None:
         """The plate just sent, for ZOE's and UniSlicer Go's printer cards: <fleet folder>\\plates\\<printer>.json
@@ -10467,6 +10578,7 @@ class MainWindow(QMainWindow):
         lot = dlg.lot.text().strip()
         self._remember_lot(lot)
         sent = [o for o in self.objects if o.role != "cutter"]
+        kept = self._sent_copy(sent, None if res[0] == "fdm" else res[1])
         name = dlg.name.text().strip() or base + ext
         if not name.lower().endswith(ext):
             name += ext
@@ -10507,7 +10619,7 @@ class MainWindow(QMainWindow):
                     msg += "\n\n" + tr("net_no_cure_after").format(no_cure)
                 self.status.setText(msg)
                 self._log_plate("network", target.name, target.host, sent, lot=lot, job=result[1] if result[0] != "fdm" else None,
-                                cfg=None if result[0] == "fdm" else result[2], file=text)
+                                cfg=None if result[0] == "fdm" else result[2], file=text, kept=kept)
                 self._sent_box(msg, network.web_page(target))
                 self._ask_print_feedback()
             else:

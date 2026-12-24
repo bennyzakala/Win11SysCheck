@@ -1921,5 +1921,11 @@
  "A part is missing / a hole": "Не хватает части / отверстие",
  "The print was stopped": "Печать остановлена",
  "Another reason": "Другая причина",
- "Ended: {}": "Завершено: {}"
+ "Ended: {}": "Завершено: {}",
+ "Print only the failed ones again ({})": "Повторить только неудачные ({})",
+ "Print again": "Напечатать ещё раз",
+ "The cases go onto a plate with the models, supports and settings that were sent. Nothing is sent to a printer by itself.": "Заказы помещаются на платформу с теми же моделями, поддержками и настройками. На принтер ничего не отправляется само.",
+ "{} cases are on a plate again: {}": "Снова на платформе, заказов: {} ({})",
+ "The sent plate was not kept, load the files again: {}": "Отправленная платформа не сохранена, загрузите файлы заново: {}",
+ "On a plate again {}": "Снова на платформе {}"
 }

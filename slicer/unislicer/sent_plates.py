@@ -1,0 +1,147 @@
+"""Every plate that was sent, kept for three months (proposal 1, stage 2; Benny 24.12), so a case that failed can be
+printed again from the very models, supports and settings that were sent - next to the lab's shared print log, in
+``<shared folder>\\sent\\<YYYY-MM>\\<plate>.unislicer`` (an ordinary project file) with ``<plate>.json`` beside it:
+which part belongs to which case. Never inside the production folders.
+
+A plate whose folder cannot be reached waits in ~/.unislicer/sent_waiting and moves later. Only copies this computer
+made are ever deleted, by the date in their own name; the print log itself is kept for ever."""
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import os
+import re
+import shutil
+import threading
+
+from . import history, project
+
+KEEP_DAYS = 92
+WAITING = os.path.join(os.path.expanduser("~"), ".unislicer", "sent_waiting")
+WAIT_MAX = 30                  # plates kept on this computer while the lab's folder is away; the oldest go first
+_NAME = re.compile(r"^P-(\d{6})-\d{6}-(.+)\.(unislicer|json)$")
+_lock = threading.Lock()
+
+
+def root(log_folder: str) -> str:
+    """The folder of kept plates for a print log folder; "" for the log kept only on this computer (its own disk
+    is not filled with them)."""
+    if not log_folder or os.path.normcase(os.path.abspath(log_folder)) == os.path.normcase(os.path.abspath(history.LOCAL_DIR)):
+        return ""
+    return os.path.join(os.path.dirname(os.path.normpath(log_folder)), "sent")
+
+
+def _month(plate: str) -> str:
+    m = re.match(r"P-(\d{2})(\d{2})\d{2}-", plate)
+    return f"20{m[1]}-{m[2]}" if m else "other"
+
+
+def _write(folder: str, plate: str, objects: list, state: dict, parts: list) -> None:
+    os.makedirs(folder, exist_ok=True)
+    base = os.path.join(folder, plate)
+    project.save(base + ".unislicer", objects, state)
+    with open(base + ".json.tmp", "w", encoding="utf-8") as fh:
+        json.dump({"version": 1, "plate": plate, "parts": parts}, fh, ensure_ascii=False, indent=1)
+    os.replace(base + ".json.tmp", base + ".json")       # last: a plate with its .json is whole
+
+
+def keep(where: str, plate: str, objects: list, state: dict, parts: list, today: _dt.date | None = None) -> str:
+    """Keep one sent plate; the folder it went to ("" when it could not be kept). ``objects`` are copies made when it
+    was sent, ``parts`` = [{"name", "case", "teeth", "day", "path"}] in their order. Runs on a thread; never raises."""
+    if not where or not plate:
+        return ""
+    with _lock:
+        for folder in (os.path.join(where, _month(plate)), WAITING):
+            try:
+                _write(folder, plate, objects, state, parts)
+                break
+            except Exception:
+                folder = ""
+        try:
+            if folder == WAITING:
+                _trim_waiting()
+            elif folder:
+                _move_waiting(where)
+                clean(where, today)
+        except Exception:
+            pass
+        return folder
+
+
+def _trim_waiting() -> None:
+    plates = sorted(n[:-5] for n in os.listdir(WAITING) if n.endswith(".json") and _NAME.match(n))
+    for p in plates[:-WAIT_MAX]:
+        _remove(WAITING, p)
+
+
+def _move_waiting(where: str) -> None:
+    if not os.path.isdir(WAITING):
+        return
+    for n in sorted(os.listdir(WAITING)):
+        if not n.endswith(".json") or not _NAME.match(n):
+            continue
+        plate = n[:-5]
+        to = os.path.join(where, _month(plate))
+        os.makedirs(to, exist_ok=True)
+        for ext in (".unislicer", ".json"):
+            tmp = os.path.join(to, plate + ext + ".tmp")
+            shutil.copyfile(os.path.join(WAITING, plate + ext), tmp)
+            os.replace(tmp, os.path.join(to, plate + ext))
+        _remove(WAITING, plate)
+
+
+def _remove(folder: str, plate: str) -> None:
+    for ext in (".json", ".unislicer"):
+        try:
+            os.remove(os.path.join(folder, plate + ext))
+        except OSError:
+            pass
+
+
+def clean(where: str, today: _dt.date | None = None) -> list:
+    """Delete this computer's own copies older than KEEP_DAYS, by the date in their name. Nothing else in the
+    folder is touched: another computer's plates, or a file with any other name. The plates deleted."""
+    today = today or _dt.date.today()
+    gone = []
+    for month in sorted(os.listdir(where)):
+        folder = os.path.join(where, month)
+        if not re.fullmatch(r"\d{4}-\d{2}", month) or not os.path.isdir(folder):
+            continue
+        for n in sorted(os.listdir(folder)):
+            m = _NAME.match(n)
+            if not m or m[2] != history.computer():
+                continue
+            try:
+                day = _dt.datetime.strptime(m[1], "%y%m%d").date()
+            except ValueError:
+                continue
+            if (today - day).days > KEEP_DAYS:
+                os.remove(os.path.join(folder, n))
+                gone.append(n)
+    return gone
+
+
+def find(where: str, plate: str) -> str:
+    """The kept project file of a plate, "" when there is none (sent before this version, or over three months)."""
+    for folder in ([os.path.join(where, _month(plate))] if where else []) + [WAITING]:
+        base = os.path.join(folder, plate)
+        if os.path.exists(base + ".json") and os.path.exists(base + ".unislicer"):
+            return base + ".unislicer"
+    return ""
+
+
+def take(path: str, jobs: list) -> tuple[list, dict]:
+    """([(part, what the note beside it says)], settings) of the ``jobs`` (print log rows) on a kept plate: every part
+    of their cases, and the plate's cutters (they cut these models too)."""
+    objects, state = project.load(path)
+    with open(path[:-len(".unislicer")] + ".json", encoding="utf-8") as fh:
+        parts = json.load(fh)["parts"]
+    cases = {j.get("case") for j in jobs if j.get("case")}
+    files = {j.get("file") for j in jobs if not j.get("case")}
+    out = []
+    for o, p in zip(objects, parts):
+        if p["case"] in cases if p.get("case") else os.path.basename(p.get("name", "")) in files:
+            out.append((o, p))
+    if out:
+        out += [(o, p) for o, p in zip(objects, parts) if o.role == "cutter"]
+    return out, state

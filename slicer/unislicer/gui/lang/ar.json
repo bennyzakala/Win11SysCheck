@@ -1921,5 +1921,11 @@
  "A part is missing / a hole": "جزء مفقود / ثقب",
  "The print was stopped": "أُوقفت الطباعة",
  "Another reason": "سبب آخر",
- "Ended: {}": "انتهت: {}"
+ "Ended: {}": "انتهت: {}",
+ "Print only the failed ones again ({})": "أعد طباعة ما فشل فقط ({})",
+ "Print again": "اطبع مرة أخرى",
+ "The cases go onto a plate with the models, supports and settings that were sent. Nothing is sent to a printer by itself.": "توضع الحالات على منصة بنفس النماذج والدعامات والإعدادات التي أُرسلت. لا يُرسل شيء إلى الطابعة تلقائيًا.",
+ "{} cases are on a plate again: {}": "{} حالات وُضعت مرة أخرى على المنصة: {}",
+ "The sent plate was not kept, load the files again: {}": "لم تُحفظ المنصة المرسلة، حمّل الملفات من جديد: {}",
+ "On a plate again {}": "وُضعت مرة أخرى على المنصة {}"
 }

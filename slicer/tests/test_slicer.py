@@ -18310,7 +18310,9 @@ def _marking_check(tmp_path: str) -> None:
     d._mark([j for j in d.plates[0] if not j.get("result")], "ok")
     got = {j["id"]: (j["result"], j["note"]) for j in history.read_all(log)}
     assert got == {rows[0]["id"]: ("ok", ""), rows[1]["id"]: ("failed", "broke"), rows[2]["id"]: ("ok", "")} and len(told) == 2
-    assert ResultsDialog(store).plates == []
+    from unislicer.gui.results_dialog import waiting
+    assert waiting(history.read_all(log)) == []           # nothing left to ask
+    assert [[j["case"] for j in p if j["result"] == "failed"] for p in ResultsDialog(store).plates] == [[by[rows[1]["id"]]["case"]]]
 
 
 def test_marking_how_a_print_came_out(tmp_path):
@@ -18325,3 +18327,96 @@ def test_marking_how_a_print_came_out(tmp_path):
     r = subprocess.run([sys.executable, "-c", code, str(tmp_path)], cwd=root, env=env, capture_output=True, text=True,
                        timeout=300)
     assert r.returncode == 0 and "ok" in r.stdout, r.stderr[-1500:]
+
+
+def test_sent_plates_are_kept_three_months_and_only_this_computers_are_deleted(tmp_path, monkeypatch):
+    """Benny 24.12: every sent plate kept three months on the lab's server, then only our own copies are deleted."""
+    import datetime as dt
+    from unislicer import history, primitives, sent_plates
+    from unislicer.scene import SceneObject
+    monkeypatch.setenv("COMPUTERNAME", "LAB1")
+    monkeypatch.setattr(sent_plates, "WAITING", str(tmp_path / "waiting"))
+    assert sent_plates.root(history.LOCAL_DIR) == "" and sent_plates.root("") == ""
+    where = sent_plates.root(str(tmp_path / "share" / "history"))
+    assert where == str(tmp_path / "share" / "sent")
+    objs = [SceneObject.from_mesh(primitives.box(5, 5, 5, n)) for n in ("a", "b")]
+    parts = [{"name": "a.stl", "case": "SOD1", "zoe": False}, {"name": "b.stl", "case": "", "zoe": False}]
+    old, own = "P-260901-080000-LAB2", "P-260901-080000-LAB1"
+    day = dt.date(2026, 12, 24)
+    # the server is away: the plate waits here, and moves with the next one that gets there
+    (tmp_path / "share").write_text("off")
+    assert sent_plates.keep(where, "P-261224-090000-LAB1", objs, {"printer": "x"}, parts, day) == sent_plates.WAITING
+    assert sent_plates.find(where, "P-261224-090000-LAB1").startswith(sent_plates.WAITING)
+    (tmp_path / "share").unlink()
+    month = os.path.join(where, "2026-09")
+    os.makedirs(month)
+    for n in (old + ".json", old + ".unislicer", own + ".json", own + ".unislicer", "notes.txt", "P-260901-LAB1.stl"):
+        open(os.path.join(month, n), "w").close()
+    sent_plates.keep(where, "P-261224-100000-LAB1", objs, {"printer": "x"}, parts, day)
+    assert sorted(os.listdir(os.path.join(where, "2026-12"))) == sorted(
+        f"P-261224-{h}0000-LAB1{e}" for h in ("09", "10") for e in (".json", ".unislicer"))
+    assert os.listdir(sent_plates.WAITING) == []
+    assert sorted(os.listdir(month)) == sorted([old + ".json", old + ".unislicer", "notes.txt", "P-260901-LAB1.stl"])
+    path = sent_plates.find(where, "P-261224-090000-LAB1")
+    got, state = sent_plates.take(path, [{"case": "SOD1", "file": "a.stl"}])
+    assert [o.name for o, _ in got] == ["a"] and state == {"printer": "x"}
+    assert [p["name"] for _, p in sent_plates.take(path, [{"case": "", "file": "b.stl"}])[0]] == ["b.stl"]
+    assert sent_plates.find(where, "P-261224-110000-LAB1") == ""
+
+
+def _reprint_check(tmp: str) -> None:
+    from PySide6.QtWidgets import QApplication
+    from unislicer import history, primitives
+    from unislicer.gui.main_window import MainWindow
+    from unislicer.gui.results_dialog import ResultsDialog, waiting
+    app = QApplication([])
+    w = MainWindow()
+    log = os.path.join(tmp, "share", "history")
+    w.store.setValue("history_dir", log)
+    w.store.setValue("zoe_status", os.path.join(tmp, "status"))
+    w.settings.select_printer("phrozen_sonic_ls_plus")
+    for k in range(3):
+        w.add_mesh(primitives.box(12, 10, 8, f"AAA-SOD26009900{k + 1}-M.stl"))
+    w.settings.overrides["sla_raft_thickness"] = 1.7
+    w._load_plate_settings(w.settings.state())
+    bad = w.objects[1]
+    bad.set_world_support_points(np.array([[bad.x, bad.y, 5.0], [bad.x + 3, bad.y, 5.0]]), 5.0)
+    points, state = bad.support_points.copy(), w.settings.state()
+    kept = w._sent_copy(w.objects)
+    w.objects[2].x += 40                                  # changed while the file went up: not in what is kept
+    w._log_plate("network", "LS+", "1.1.1.1", list(w.objects), file="x.prz", kept=kept)
+    w._keep_thread.join(30)
+    jobs = history.read_all(log)
+    history.finished(log, jobs[0]["plate"], 60)
+    history.mark(log, [j["id"] for j in jobs if j["case"] != "SOD260099002"], "ok")
+    history.mark(log, [j["id"] for j in jobs if j["case"] == "SOD260099002"], "failed", "x")
+    assert waiting(history.read_all(log)) == []           # all marked: nothing to ask, but one to print again
+    w.settings.select_printer("phrozen_sonic_xl_4k_plus")
+    n = len(w.objects)
+    d = ResultsDialog(w.store, w)
+    assert d.again_btn.isVisibleTo(d) and [j["case"] for j in d._failed()] == ["SOD260099002"]
+    d.again_btn.click()
+    app.processEvents()
+    assert w.plate_count() == 2 and w.plate_index() == 1 and len(w.plate_objects(0)) == n
+    assert [o.name for o in w.objects] == ["AAA-SOD260099002-M.stl"]
+    assert w.settings.state() == state                    # the printer, resin and settings it was sent with
+    assert np.allclose(w.objects[0].support_points, points) and w.objects[0] is not bad
+    assert ResultsDialog(w.store, w).plates == []
+    job = next(j for j in history.read_all(log) if j["case"] == "SOD260099002")
+    assert job["again"] and job["result"] == "failed"
+    out = w.reprint([dict(job, plate="P-260101-000000-X", id="z")])
+    assert out["missing"] and not out["plates"] and w.plate_count() == 2
+
+
+def test_only_the_failed_case_goes_on_a_plate_again(tmp_path):
+    """Print log stage 2, part 3: the failed case alone, with the supports and settings it was sent with."""
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
+            "import test_slicer; test_slicer._reprint_check(sys.argv[1]); print('ok'); sys.stdout.flush(); os._exit(0)")
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), UNISLICER_ISOLATED_SETTINGS="1", UNISLICER_NO_SEED="1")
+    r = subprocess.run([sys.executable, "-c", code, str(tmp_path)], cwd=root, env=env, capture_output=True, text=True,
+                       timeout=300)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-1500:] + r.stderr[-3000:]
