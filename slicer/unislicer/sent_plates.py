@@ -21,7 +21,7 @@ from . import history, project
 KEEP_DAYS = 92
 WAITING = os.path.join(os.path.expanduser("~"), ".unislicer", "sent_waiting")
 WAIT_MAX = 30                  # plates kept on this computer while the lab's folder is away; the oldest go first
-PRINT_FILES = ("sl1", "ctb", "goo", "prz", "slc", "cli", "3mf", "zip")
+PRINT_FILES = ("sl1", "ctb", "goo", "prz", "slc", "cli", "3mf", "zip", "form")     # .form: a Formlabs plate as PreForm made it
 _NAME = re.compile(r"^P-(\d{6})-\d{6}-(.+)\.(unislicer|json|" + "|".join(PRINT_FILES) + ")$")
 _lock = threading.Lock()
 

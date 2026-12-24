@@ -14,6 +14,7 @@ REPO = "bennyzakala/Win11SysCheck"
 TAG = "unislicer-latest"
 API = f"https://api.github.com/repos/{REPO}/releases/tags/{TAG}"
 ASSET = "UniSlicer-Setup.exe"
+FILES = f"https://github.com/{REPO}/releases/download/{TAG}/"
 
 
 def build_commit() -> str:
@@ -26,8 +27,24 @@ def build_commit() -> str:
 
 
 def latest(timeout: float = 10.0) -> dict | None:
-    """The published build: {"commit", "date", "url", "size"}, or None when it cannot be read."""
+    """The published build: {"commit", "date", "url", "size", "sha256"}, or None when it cannot be read. Read from the
+    small file published beside the installer: GitHub's API answers one internet address only 60 times an hour, all
+    its computers and programs together, and the lab got "rate limit exceeded" (25.12). The API is asked only when
+    that file is not there."""
     import urllib.error
+    req = urllib.request.Request(FILES + "latest.json", headers={"User-Agent": "UniSlicer-updater"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            d = json.loads(resp.read().decode("utf-8-sig"))
+        return {"commit": str(d["commit"]), "date": str(d.get("date", "")), "url": FILES + ASSET,
+                "size": int(d["size"]), "sha256": str(d["sha256"]).lower()}
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            if exc.code >= 500:
+                return None
+            raise
+    except (ValueError, KeyError, TypeError):
+        pass
     req = urllib.request.Request(API, headers={"Accept": "application/vnd.github+json", "User-Agent": "UniSlicer-updater"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:

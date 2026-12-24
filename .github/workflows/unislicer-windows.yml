@@ -146,11 +146,17 @@ jobs:
           # moved onto that tag and published. A failure before that leaves the old download (and the
           # program's update check) as it was - it once deleted the old release, then could not create the new.
           $notes = "Windows build of UniSlicer from commit $env:GITHUB_SHA.`n`n- UniSlicer-Setup.exe: installer`n- UniSlicer-portable-win64.zip: unzip and run UniSlicer.exe`n- UniSlicerAgent-win64.zip: the printer agent for the lab's server (no window)"
+          # what the program's update check reads: a plain download. GitHub's API answers only 60 questions an hour
+          # to one internet address, shared by every computer and program behind it ("rate limit exceeded")
+          $exe = Get-Item dist/UniSlicer-Setup.exe
+          $sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          $info = @{ commit = $env:GITHUB_SHA; date = (Get-Date).ToUniversalTime().ToString('yyyy-MM-dd'); size = $exe.Length; sha256 = $sha }
+          $info | ConvertTo-Json -Compress | Out-File -Encoding utf8 dist/latest.json
           $draft = "unislicer-build-$env:GITHUB_RUN_ID"
           $ok = $false
           for ($i = 1; $i -le 6 -and -not $ok; $i++) {
             gh release delete $draft --yes 2>$null
-            gh release create $draft dist/UniSlicer-Setup.exe dist/UniSlicer-portable-win64.zip dist/UniSlicerAgent-win64.zip --draft --target $env:GITHUB_SHA --prerelease --title "UniSlicer (Windows) - latest build" --notes $notes
+            gh release create $draft dist/UniSlicer-Setup.exe dist/UniSlicer-portable-win64.zip dist/UniSlicerAgent-win64.zip dist/latest.json --draft --target $env:GITHUB_SHA --prerelease --title "UniSlicer (Windows) - latest build" --notes $notes
             if ($LASTEXITCODE -eq 0) { $ok = $true } else { Write-Host "draft attempt $i failed; retrying"; Start-Sleep -Seconds (10 * $i) }
           }
           if (-not $ok) { exit 1 }

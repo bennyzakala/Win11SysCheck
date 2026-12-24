@@ -367,6 +367,9 @@ class FormlabsDialog(QDialog):
             return
         job_name = self.job.text().strip() or "UniSlicer"
         print_now = None if not printer else not self.queue.isChecked()
+        keep = ""
+        if printer and self.on_sent is not None:       # the plate as PreForm made it, kept for "print again exactly"
+            keep = save_form = os.path.join(tempfile.mkdtemp(prefix="unislicer_send_"), "plate.form")
         footprint = sum(float(np.prod(m.bounds[1, :2] - m.bounds[0, :2])) for _n, m in meshes)
         i = self.ptype.currentIndex()
         build = self.types[i].get("build") if 0 <= i < len(self.types) else []
@@ -383,6 +386,11 @@ class FormlabsDialog(QDialog):
                 if e.code == "LAYOUT_DOES_NOT_FIT":
                     return {"too_big": True}
                 return {"error": str(e)}
+            except BaseException:                      # stopped: the copy goes nowhere
+                if keep:
+                    import shutil
+                    shutil.rmtree(os.path.dirname(keep), ignore_errors=True)
+                raise
             finally:
                 for p in paths:
                     try:
@@ -391,13 +399,23 @@ class FormlabsDialog(QDialog):
                         pass
 
         def done(result):
+            logged = False
+            try:
+                logged = show(result)
+            finally:
+                if keep and not logged:                # not sent, so nobody took the copy over
+                    import shutil
+                    shutil.rmtree(os.path.dirname(keep), ignore_errors=True)
+
+        def show(result) -> bool:
+            logged = False
             if result.get("error"):
                 self.status.setText(tr("fl_failed").format(result["error"]))
-                return
+                return logged
             if result.get("too_big"):
                 self.status.setText(tr("fl_too_big").format(len(meshes), footprint / 100.0,
                                                             plate / 100.0 if plate else 0.0, self.ptype.currentText()))
-                return
+                return logged
             bad = formlabs.validation_problems(result.get("validation"))
             if printer:
                 self.store.setValue("lot/fl/" + self.material.currentText(), self.lot.text().strip())
@@ -405,7 +423,9 @@ class FormlabsDialog(QDialog):
                     try:
                         self.on_sent(printer, {"material": self.material.currentText(), "lot": self.lot.text().strip(),
                                                "setting": self.setting.currentText(),
-                                               "time_s": result.get("print_time_s"), "job": job_name})
+                                               "time_s": result.get("print_time_s"), "job": job_name,
+                                               "form": keep if os.path.isfile(keep) else ""})
+                        logged = os.path.isfile(keep)
                     except Exception:
                         pass                       # the log never stops a send
             lines = [tr("fl_sent").format(printer) if printer else tr("fl_saved").format(save_form)]
@@ -419,6 +439,7 @@ class FormlabsDialog(QDialog):
             if any(bad.values()):
                 lines.append(tr("fl_warnings").format(bad["cups"], bad["unsupported_minima"], bad["undersupported"]))
             self.status.setText("\n".join(lines))
+            return logged
 
         self._run(work, done, tr("fl_sending").format(len(meshes)))
 

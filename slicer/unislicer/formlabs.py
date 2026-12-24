@@ -229,7 +229,8 @@ class Client:
         whole plate already laid out (PreForm's import takes no position: every model it imports lands at the
         platform centre, so separate files would all stack there and fuse), and PreForm's auto-orient and
         auto-layout are skipped, so the plate on the printer is the one you see here (used when the models
-        carry their own supports). Without it PreForm arranges the plate itself. ``printer`` "" with ``save_form`` only saves the .form file. Returns {"scene", "job_id",
+        carry their own supports). Without it PreForm arranges the plate itself. ``printer`` "" with ``save_form`` only saves the .form file;
+        with a printer it is saved beside the send, and a failure to save never stops the send. Returns {"scene", "job_id",
         "validation", "print_time_s"}."""
         def step(name, f=0.0):
             if progress:
@@ -280,7 +281,11 @@ class Client:
                 pass                               # not every printer type estimates
             if save_form:
                 step("save")
-                self.call("POST", f"/scene/{sid}/save-form/", {"file": os.path.abspath(save_form)}, cancelled=cancelled)
+                try:
+                    self.call("POST", f"/scene/{sid}/save-form/", {"file": os.path.abspath(save_form)}, cancelled=cancelled)
+                except FormlabsError:
+                    if not printer:                # beside a send it is only the copy for "print again exactly"
+                        raise
             job_id = ""
             if printer:
                 step("print")
@@ -294,6 +299,25 @@ class Client:
                 job_id = str(r.get("job_id", ""))
             step("done", 1.0)
             return {"scene": sid, "job_id": job_id, "validation": validation, "print_time_s": seconds}
+        finally:
+            try:
+                self.request("DELETE", f"/scene/{sid}/", timeout=10.0)
+            except FormlabsError:
+                pass
+
+
+    def print_form(self, path: str, printer: str, job_name: str, *, print_now: bool | None = None,
+                   progress: Callable[[str, float], None] | None = None, cancelled=None) -> dict:
+        """A saved .form file sent as it is: PreForm's own supports and places, nothing made anew."""
+        scene = self.call("POST", "/load-form/", {"file": os.path.abspath(path)}, cancelled=cancelled)
+        sid = scene["id"]
+        try:
+            body = {"printer": printer, "job_name": job_name or "UniSlicer"}
+            if print_now is not None:
+                body["print_now"] = bool(print_now)
+            r = self.call("POST", f"/scene/{sid}/print/", body,
+                          progress=lambda f: progress and progress("print", f), cancelled=cancelled)
+            return {"scene": sid, "job_id": str(r.get("job_id", ""))}
         finally:
             try:
                 self.request("DELETE", f"/scene/{sid}/", timeout=10.0)

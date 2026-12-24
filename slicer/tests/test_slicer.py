@@ -5372,6 +5372,12 @@ class _FakePreFormServer:
             sid = f"scene{len(self.scenes) + 1}"
             self.scenes[sid] = {"settings": body, "models": []}
             return 200, {"id": sid, "models": [], "scene_settings": body}
+        if path == "/load-form/":
+            with open(body["file"], "rb") as fh:
+                data = fh.read()
+            sid = f"scene{len(self.scenes) + 1}"
+            self.scenes[sid] = {"settings": {}, "models": [], "form": data}
+            return 200, {"id": sid, "models": []}
         parts = path.strip("/").split("/")
         if parts[0] == "scene" and len(parts) >= 2:
             sc = self.scenes.get(parts[1])
@@ -18289,6 +18295,17 @@ def test_a_plate_on_the_xl_becomes_printed_for_zoe(tmp_path):
         assert (plate in zoe.load_plates(home)) == (want == "sent")
 
 
+def _end_now() -> None:
+    """Ends a window test's own process at once. os._exit runs Qt's cleanup with the window still there, which now and
+    then crashed (0xC0000005) after the test had passed; the program itself ends through its event loop, cleanly."""
+    import sys
+    sys.stdout.flush()
+    if sys.platform == "win32":
+        import ctypes
+        ctypes.windll.kernel32.TerminateProcess(ctypes.c_void_p(-1), 0)
+    os._exit(0)
+
+
 def _marking_check(tmp_path: str) -> None:
     """"How did it come out?": a whole plate in one click, one case failed with its reason, written in the log."""
     from PySide6.QtCore import QSettings
@@ -18320,7 +18337,7 @@ def test_marking_how_a_print_came_out(tmp_path):
     import subprocess, sys
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
-            "import test_slicer; test_slicer._marking_check(sys.argv[1]); print('ok'); sys.stdout.flush(); os._exit(0)")
+            "import test_slicer; test_slicer._marking_check(sys.argv[1]); print('ok'); test_slicer._end_now()")
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
     env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), UNISLICER_ISOLATED_SETTINGS="1")
@@ -18413,7 +18430,7 @@ def test_only_the_failed_case_goes_on_a_plate_again(tmp_path):
     import subprocess, sys
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
-            "import test_slicer; test_slicer._reprint_check(sys.argv[1]); print('ok'); sys.stdout.flush(); os._exit(0)")
+            "import test_slicer; test_slicer._reprint_check(sys.argv[1]); print('ok'); test_slicer._end_now()")
     home = tmp_path / "home"
     home.mkdir(exist_ok=True)
     env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), UNISLICER_ISOLATED_SETTINGS="1", UNISLICER_NO_SEED="1")
@@ -18470,8 +18487,14 @@ def _exact_check(tmp: str) -> None:
             time.sleep(0.01)
         assert cond()
     import time
-    w.slice()
-    wait(lambda: w.result is not None and not (w.task is not None and w.task.isRunning()))
+
+    def sliced():                       # a late change of the plate (printer just chosen) throws a slice away: once more
+        if w.task is not None and w.task.isRunning():
+            return False
+        if w.result is None:
+            w.slice()
+        return w.result is not None
+    wait(sliced)
     w.send_to_printer()                                       # a real slice and a real print file, to a stand-in
     wait(lambda: len(history.read_all(log)) == 2)
     w._keep_thread.join(30)
@@ -18523,7 +18546,7 @@ def test_a_plate_is_printed_again_exactly_after_a_yes(tmp_path):
     import subprocess, sys
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
-            "import test_slicer; test_slicer._exact_check(sys.argv[1]); print('ok'); sys.stdout.flush(); os._exit(0)")
+            "import test_slicer; test_slicer._exact_check(sys.argv[1]); print('ok'); test_slicer._end_now()")
     home = tmp_path / "home"
     temp = tmp_path / "temp"
     for d in (home, temp):
@@ -18533,3 +18556,129 @@ def test_a_plate_is_printed_again_exactly_after_a_yes(tmp_path):
     r = subprocess.run([sys.executable, "-c", code, str(tmp_path)], cwd=root, env=env, capture_output=True, text=True,
                        timeout=300)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-1500:] + r.stderr[-3000:]
+
+
+def _exact_formlabs_check(tmp: str, port: str) -> None:
+    import glob, json as _json, tempfile, time
+    from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+    from unislicer import history, primitives, sent_plates
+    from unislicer.gui import network_dialog
+    from unislicer.gui.formlabs_dialog import FormlabsDialog
+    from unislicer.gui.main_window import MainWindow
+    app = QApplication([])
+    w = MainWindow()
+    log = os.path.join(tmp, "share", "history")
+    w.store.setValue("history_dir", log)
+    w.store.setValue("zoe_status", os.path.join(tmp, "status"))
+    w.store.setValue("formlabs_port", int(port))
+    w.store.setValue("preslice", "false")
+    w._sent_box = lambda *a, **k: None
+    w.add_mesh(primitives.box(10, 10, 5, "AAA-SOD260099001-M.stl"))
+
+    def wait(cond):
+        end = time.time() + 60
+        while not cond() and time.time() < end:
+            app.processEvents()
+            time.sleep(0.01)
+        assert cond()
+    ends = []
+
+    def first(self):
+        def idle():
+            wait(lambda: not self.task.isRunning())
+            app.processEvents()
+        self._connect(); idle()
+        self._find(); idle()
+        self._send(); idle()
+        ends.append(self.status.text())
+        return 0
+    FormlabsDialog.exec = first
+    w.send_to_formlabs()
+    wait(lambda: len(history.read_all(log)) == 1)
+    w._keep_thread.join(30)
+    job = history.read_all(log)[0]
+    path = sent_plates.find(sent_plates.root(log), job["plate"])
+    note = sent_plates.print_note(path)
+    assert note["ext"] == ".form" and note["time_s"] == 3600.0 and note["setting"] == "0.1mm"
+    asked = []
+
+    def ask(self):
+        asked.append([p.name for p in self.items])
+        return QDialog.Accepted
+    network_dialog.SendDialog.exec = ask
+    w.objects = []
+    assert w.print_exactly(job) is True
+    wait(lambda: len(history.read_all(log)) == 2)
+    w._keep_thread.join(30)
+    assert asked == [["192.168.7.20"]]                       # only the printer it was sent to
+    new = next(j for j in history.read_all(log) if j["plate"] != job["plate"])
+    for k in ("via", "printer", "material", "mode", "est_min", "case"):
+        assert new.get(k) == job.get(k), k
+    assert sent_plates.print_note(sent_plates.find(sent_plates.root(log), new["plate"]))["sha256"] == note["sha256"]
+    # a send that fails: a message, nothing logged, nothing left behind
+    told = []
+    QMessageBox.warning = staticmethod(lambda *a, **k: told.append(a[2]))
+    w.print_exactly(dict(job, printer="10.0.0.9"))
+    wait(lambda: told)
+    assert len(history.read_all(log)) == 2
+    assert not glob.glob(os.path.join(tempfile.gettempdir(), "unislicer_send_*"))
+
+
+def test_a_formlabs_plate_is_printed_again_exactly(tmp_path):
+    """The plate as PreForm made it (its .form file) is kept at each send and sent again unchanged (Benny 25.12)."""
+    import json as _json, subprocess, sys
+    globals()["json"] = _json
+    srv = _FakePreFormServer()
+    try:
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
+                "import test_slicer; test_slicer._exact_formlabs_check(sys.argv[1], sys.argv[2]); print('ok');"
+                "test_slicer._end_now()")
+        home, temp = tmp_path / "home", tmp_path / "temp"
+        for d in (home, temp):
+            d.mkdir(exist_ok=True)
+        env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), TEMP=str(temp), TMP=str(temp),
+                   UNISLICER_ISOLATED_SETTINGS="1", UNISLICER_NO_SEED="1", PYTHONIOENCODING="utf-8")
+        r = subprocess.run([sys.executable, "-c", code, str(tmp_path), str(srv.port)], cwd=root, env=env,
+                           capture_output=True, text=True, timeout=300, encoding="utf-8", errors="replace")
+        assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-1500:] + r.stderr[-3000:]
+        assert len(srv.printed) == 2 and srv.printed[1]["printer"] == "192.168.7.20"
+        assert len([1 for m, p, _ in srv.calls if p == "/load-form/"]) == 2
+        assert len([1 for m, p, _ in srv.calls if p.endswith("/import-model/")]) == 1     # not made anew
+    finally:
+        srv.close()
+
+
+def test_the_update_check_does_not_use_up_githubs_hourly_limit(monkeypatch):
+    """Lab 25.12: "HTTP Error 403: rate limit exceeded". The check reads a file beside the installer, not the API."""
+    import io, json as _json, urllib.error
+    from unislicer import updater
+    asked, answers = [], {}
+
+    def urlopen(req, timeout=0):
+        asked.append(req.full_url)
+        a = answers[req.full_url]
+        if isinstance(a, int):
+            raise urllib.error.HTTPError(req.full_url, a, "x", None, None)
+        return io.BytesIO(a)
+    monkeypatch.setattr(updater.urllib.request, "urlopen", urlopen)
+    file = updater.FILES + "latest.json"
+    # as PowerShell writes it, with or without a mark at its start
+    text = _json.dumps({"commit": "def456", "date": "2026-12-25", "size": 5, "sha256": "AB" * 32}) + "\r\n"
+    for enc in ("utf-8", "utf-8-sig"):
+        answers.update({file: text.encode(enc), updater.API: 403})
+        info = updater.latest()
+        assert info == {"commit": "def456", "date": "2026-12-25", "size": 5, "sha256": "ab" * 32,
+                        "url": updater.FILES + updater.ASSET} and updater.newer(info, "abc123")
+    assert asked == [file, file]
+    # a release without the file: the API as before
+    api = {"target_commitish": "def456", "published_at": "2026-12-25T00:00:00Z", "assets": [
+        {"name": updater.ASSET, "browser_download_url": "u", "size": 5, "digest": "sha256:" + "ab" * 32}]}
+    answers.update({file: 404, updater.API: _json.dumps(api).encode()})
+    assert updater.latest()["commit"] == "def456" and asked[-1] == updater.API
+    answers[updater.API] = 404                        # just being published
+    assert updater.latest() is None
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    flow = os.path.join(root, ".github", "workflows", "unislicer-windows.yml")
+    if os.path.isfile(flow):                          # the build publishes that file
+        assert "dist/latest.json --draft" in open(flow, encoding="utf-8").read()

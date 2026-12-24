@@ -9506,7 +9506,9 @@ class MainWindow(QMainWindow):
         sent = [o for o in (self.selected_objects() or self.objects) if o.role != "cutter"]
         dlg.on_sent = lambda printer, info: self._log_plate(
             "formlabs", printer, "", sent, material=info.get("material"), lot=info.get("lot"),
-            setting=info.get("setting"), est_s=info.get("time_s"), kept=self._sent_copy(sent))
+            setting=info.get("setting"), est_s=info.get("time_s"), kept=self._sent_copy(sent),
+            printed={"path": info["form"], "name": info.get("job") or name, "time_s": info.get("time_s"),
+                     "setting": info.get("setting")} if info.get("form") else None)
         dlg.exec()
 
     def export_stl(self, selection_only: bool = False):
@@ -10093,7 +10095,10 @@ class MainWindow(QMainWindow):
         except Exception:
             QMessageBox.warning(self, tr("exact_title"), tr("exact_bad"))
             return False
+        formlabs_job = note["ext"] == ".form"       # PreForm's own file: only to the printer it was sent to
         printers = [p for p in network.load_printers() if p.kind not in ("asiga_cure", "folder")]
+        if formlabs_job:
+            printers = [network.NetPrinter(name=job.get("printer", ""), kind="formlabs", host=job.get("printer", ""))]
         first = [p for p in printers if p.host == job.get("ip") or p.name == job.get("printer")]
         items = first + [p for p in printers if p not in first and any(_same_model(p, f) for f in first)]
         if not items:
@@ -10104,7 +10109,10 @@ class MainWindow(QMainWindow):
         about = tr("exact_about").format(f"{at[8:10]}.{at[5:7]} {at[11:16]}", len(cases), ", ".join(cases[:12])
                                          + (" …" if len(cases) > 12 else ""), job.get("material", "") or "-")
         stem, ext = os.path.splitext(note.get("name") or "print" + note["ext"])
-        dlg = SendDialog(items, "", re.sub(r"_R\d+$", "", stem) + f"_R{_dtm.datetime.now():%d%H%M}" + ext, True, self,
+        if formlabs_job:                            # a job name, not a file name
+            stem, ext = note.get("name") or "UniSlicer", ""
+        dlg = SendDialog(items, "", re.sub(r"_R\d+$", "", stem) + f"_R{_dtm.datetime.now():%d%H%M}" + ext,
+                         not formlabs_job or str(self.store.value("formlabs_queue", "false")) != "true", self,
                          has_cure_unit=False, lot=job.get("lot", ""), again=about)
         self._exact_dialog = dlg
         if dlg.exec() != QDialog.Accepted:
@@ -10114,7 +10122,14 @@ class MainWindow(QMainWindow):
         if not name.lower().endswith(ext.lower()):
             name += ext
         time_s = float(note.get("time_s") or 0) or None
-        temp = os.path.join(tempfile.mkdtemp(prefix="unislicer_send_"), os.path.basename(name))
+        temp = os.path.join(tempfile.mkdtemp(prefix="unislicer_send_"),
+                            "plate.form" if formlabs_job else os.path.basename(name))
+        if formlabs_job:
+            from .. import formlabs
+            if getattr(self, "_formlabs", None) is None:
+                self._formlabs = formlabs.Client(port=int(self.store.value("formlabs_port", formlabs.DEFAULT_PORT)))
+                QApplication.instance().aboutToQuit.connect(self._formlabs.stop)
+            server, exe = self._formlabs, formlabs.find_server(str(self.store.value("formlabs_exe", "") or ""))
         known, days = self.__dict__.setdefault("_zoe_case", {}), self.__dict__.setdefault("_zoe_day", {})
         for o, p in zip(objs, parts):
             if p.get("path"):
@@ -10133,6 +10148,17 @@ class MainWindow(QMainWindow):
             except OSError:
                 shutil.rmtree(os.path.dirname(temp), ignore_errors=True)
                 return ("err", tr("exact_bad"))
+            if formlabs_job:
+                try:
+                    server.start(exe)
+                    server.print_form(temp, target.host, name, print_now=start,
+                                      progress=lambda _s, f: progress("upload", f), cancelled=cancelled)
+                    return ("ok", name)
+                except BaseException as e:
+                    shutil.rmtree(os.path.dirname(temp), ignore_errors=True)
+                    if isinstance(e, formlabs.FormlabsError):
+                        return ("err", tr("fl_failed").format(e))
+                    raise
             try:
                 got = network.send(target, temp, name, start, lambda f: progress("upload", f), cancelled, time_s=time_s)
                 return ("ok", got)
@@ -10152,10 +10178,12 @@ class MainWindow(QMainWindow):
             history.again(folder_of(self.store), [j["id"] for j in history.read_all(folder_of(self.store))
                                                   if j.get("plate") == job.get("plate") and j.get("result") == "failed"])
             models = [o for o in objs if o.role != "cutter"]
-            self._log_plate("network", target.name, target.host, models, lot=lot, cfg=self.settings.config_for(state),
-                            est_s=time_s, file=r[1], kept=(objs, state, parts), state=state,
+            self._log_plate("formlabs" if formlabs_job else "network", target.name,
+                            "" if formlabs_job else target.host, models, lot=lot, cfg=self.settings.config_for(state),
+                            material=job.get("material") if formlabs_job else None, setting=note.get("setting"),
+                            est_s=time_s, file="" if formlabs_job else r[1], kept=(objs, state, parts), state=state,
                             printed=dict({k: v for k, v in note.items() if k not in ("ext", "sha256")}, path=temp, name=r[1]))
-            self._sent_box(msg, network.web_page(target))
+            self._sent_box(msg, "" if formlabs_job else network.web_page(target))
         self._bg_export(work, done, tr("net_sending").format(target.name))._cancel_on_close = True
         return True
 

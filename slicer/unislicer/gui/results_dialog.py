@@ -147,7 +147,7 @@ class ResultsDialog(QDialog):
             all_ok.clicked.connect(lambda: self._mark(open_, "ok"))
             g.addWidget(all_ok, 0, 1, 2, 1)
         elif all(x.get("result") == "failed" for x in plate) and to_print_again(plate) \
-                and j.get("via") == "network" and hasattr(self.parent(), "print_exactly"):
+                and j.get("via") in ("network", "formlabs") and hasattr(self.parent(), "print_exactly"):
             exact = QPushButton(tr("exact_title") + "…")         # the whole plate failed: the same file once more
             exact.setToolTip(tr("exact_tip"))
             exact.clicked.connect(lambda: self.parent().print_exactly(j) and self.accept())

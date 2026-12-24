@@ -216,7 +216,7 @@ class HistoryDialog(QDialog):
         for b in (self.ok_btn, self.fail_btn, self.plate_ok_btn):
             b.setEnabled(bool(sel))
         self.again_btn.setEnabled(bool(sel))
-        self.exact_btn.setEnabled(len({j.get("plate") for j in sel}) == 1 and sel[0].get("via") == "network")
+        self.exact_btn.setEnabled(len({j.get("plate") for j in sel}) == 1 and sel[0].get("via") in ("network", "formlabs"))
         if len(sel) != 1:
             self.detail.setText(tr("hist_pick"))
             return
