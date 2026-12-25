@@ -1933,5 +1933,12 @@
  "The print file of this plate was not kept (sent before this version, or over 3 months ago).": "لم يُحفظ ملف طباعة هذه المنصة (أُرسلت قبل هذا الإصدار أو قبل أكثر من 3 أشهر).",
  "The kept file is damaged or cannot be read, so it was not sent. The cases can be put on a plate again and sliced.": "الملف المحفوظ تالف أو لا يمكن قراءته، لذلك لم يُرسل. يمكن وضع الحالات على منصة وتقطيعها من جديد.",
  "The printer {} is not in the list of printers, nor another of the same model.": "الطابعة {} غير موجودة في القائمة، ولا طابعة أخرى من نفس الطراز.",
- "<b>The same plate, the same file</b> - sent {}<br>{} cases: {}<br>Resin: <b>{}</b><br>Before sending: make sure the build plate is empty and this resin is in the printer.": "<b>نفس المنصة، نفس الملف</b> – أُرسلت {}<br>{} حالات: {}<br>المادة: <b>{}</b><br>قبل الإرسال: تأكد أن منصة الطباعة فارغة وأن هذه المادة في الطابعة."
+ "<b>The same plate, the same file</b> - sent {}<br>{} cases: {}<br>Resin: <b>{}</b><br>Before sending: make sure the build plate is empty and this resin is in the printer.": "<b>نفس المنصة، نفس الملف</b> – أُرسلت {}<br>{} حالات: {}<br>المادة: <b>{}</b><br>قبل الإرسال: تأكد أن منصة الطباعة فارغة وأن هذه المادة في الطابعة.",
+ "Picture": "صورة",
+ "Click to see the model large and in 3D": "انقر لرؤية النموذج كبيرًا وثلاثي الأبعاد",
+ "No picture: the plate was sent before pictures were kept, or over three months ago": "لا توجد صورة: أُرسلت اللوحة قبل بدء حفظ الصور أو منذ أكثر من ثلاثة أشهر",
+ "Loading the model…": "جارٍ تحميل النموذج…",
+ "The model cannot be shown": "لا يمكن عرض النموذج",
+ "Drag to turn · drag with the right button to move · wheel to zoom": "السحب يدير · السحب بالزر الأيمن يحرّك · العجلة للتقريب",
+ "Whole model": "النموذج كاملاً"
 }

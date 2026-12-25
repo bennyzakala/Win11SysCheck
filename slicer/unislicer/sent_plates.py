@@ -22,7 +22,7 @@ KEEP_DAYS = 92
 WAITING = os.path.join(os.path.expanduser("~"), ".unislicer", "sent_waiting")
 WAIT_MAX = 30                  # plates kept on this computer while the lab's folder is away; the oldest go first
 PRINT_FILES = ("sl1", "ctb", "goo", "prz", "slc", "cli", "3mf", "zip", "form")     # .form: a Formlabs plate as PreForm made it
-_NAME = re.compile(r"^P-(\d{6})-\d{6}-(.+)\.(unislicer|json|" + "|".join(PRINT_FILES) + ")$")
+_NAME = re.compile(r"^P-(\d{6})-\d{6}-(.+)\.(unislicer|json|" + "|".join((*PRINT_FILES, "view")) + ")$")
 _lock = threading.Lock()
 
 
@@ -51,6 +51,11 @@ def _write(folder: str, plate: str, objects: list, state: dict, parts: list, pri
     os.makedirs(folder, exist_ok=True)
     base = os.path.join(folder, plate)
     project.save(base + ".unislicer", objects, state)
+    try:
+        from . import plate_views
+        plate_views.write(base + ".view", objects, parts)
+    except Exception:                                    # no picture in the print history; the plate is kept all the same
+        pass
     note = {"version": 1, "plate": plate, "parts": parts}
     ext = os.path.splitext(printed["path"])[1].lower() if printed else ""
     if ext[1:] in PRINT_FILES:
@@ -91,6 +96,21 @@ def keep(where: str, plate: str, objects: list, state: dict, parts: list, today:
         return folder
 
 
+def keep_view(where: str, plate: str, objects: list, parts: list, today: _dt.date | None = None) -> str:
+    """Only the pictures and light 3D copies of a sent plate, for the print history: a plate made as a print file, or
+    sent from a computer without a shared log folder ("" = kept in its own ~/.unislicer/sent). Never raises."""
+    from . import plate_views
+    where = where or plate_views.local_root()
+    path = os.path.join(where, _month(plate), plate + ".view")
+    with _lock:
+        try:
+            plate_views.write(path, objects, parts)
+            clean(where, today)
+            return path
+        except Exception:
+            return ""
+
+
 def _trim_waiting() -> None:
     plates = sorted(n[:-5] for n in os.listdir(WAITING) if n.endswith(".json") and _NAME.match(n))
     for p in plates[:-WAIT_MAX]:
@@ -106,7 +126,7 @@ def _move_waiting(where: str) -> None:
         plate = n[:-5]
         to = os.path.join(where, _month(plate))
         os.makedirs(to, exist_ok=True)
-        exts = [e for e in (f".{x}" for x in PRINT_FILES) if os.path.exists(os.path.join(WAITING, plate + e))]
+        exts = [e for e in (f".{x}" for x in (*PRINT_FILES, "view")) if os.path.exists(os.path.join(WAITING, plate + e))]
         for ext in exts + [".unislicer", ".json"]:
             tmp = os.path.join(to, plate + ext + ".tmp")
             shutil.copyfile(os.path.join(WAITING, plate + ext), tmp)
@@ -115,7 +135,7 @@ def _move_waiting(where: str) -> None:
 
 
 def _remove(folder: str, plate: str) -> None:
-    for ext in (".json", ".unislicer", *(f".{x}" for x in PRINT_FILES)):
+    for ext in (".json", ".unislicer", *(f".{x}" for x in (*PRINT_FILES, "view"))):
         try:
             os.remove(os.path.join(folder, plate + ext))
         except OSError:

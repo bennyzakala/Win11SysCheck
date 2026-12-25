@@ -496,6 +496,7 @@ class Viewer(QOpenGLWidget):
         self.setMinimumSize(400, 300)
         self.setFocusPolicy(Qt.StrongFocus)
         self.camera = Camera()
+        self.plain = False                       # only the models: no plate, no build volume (ModelView)
         self.bed = (220.0, 220.0, 250.0)
         self.technology = "fdm"
         self.mode = self.MODE_PREPARE
@@ -1068,8 +1069,8 @@ class Viewer(QOpenGLWidget):
         eye = self.camera.eye().astype(np.float32)
 
         # bed: from below the plate it is drawn last and see-through, so supports and undersides show
-        below = eye[2] < 0.0
-        if not below:
+        below = eye[2] < 0.0 and not self.plain
+        if not below and not self.plain:
             self._draw_bed(mvp, 1.0)
 
         # build volume
@@ -1078,8 +1079,9 @@ class Viewer(QOpenGLWidget):
         GL.glUseProgram(self._line_prog)
         GL.glUniformMatrix4fv(self._u(self._line_prog, "uMVP"), 1, GL.GL_TRUE, mvp)
         GL.glUniform4f(self._u(self._line_prog, "uColor"), 0.45, 0.55, 0.75, 0.35)
-        self._box_buf.draw(GL.GL_LINES)
-        front = self._front_label()
+        if not self.plain:
+            self._box_buf.draw(GL.GL_LINES)
+        front = None if self.plain else self._front_label()
         if front is not None:                    # "FRONT" in front of the plate's front edge
             accent = QColor(theme.ACCENT)
             GL.glUniform4f(self._u(self._line_prog, "uColor"), accent.redF(), accent.greenF(), accent.blueF(), 0.9)

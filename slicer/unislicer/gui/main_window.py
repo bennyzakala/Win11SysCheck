@@ -4675,7 +4675,7 @@ class MainWindow(QMainWindow):
                                                              rect=plate_rect(cfg), region=plate_region(cfg))]
         pairs = []
         if 1 < len(models) <= 80:
-            pairs = collision.colliding_pairs({o.uid: self._column_map(o) for o in models}, clearance=0.5)
+            pairs = collision.colliding_pairs({o.uid: self._column_map(o) for o in models}, 0.5, self._close_look)
         x0, y0, x1, y1 = _rect(cfg)
         try:
             used = sum(footprint(o).area for o in models) / max(1e-6, (x1 - x0) * (y1 - y0)) * 100.0
@@ -8907,6 +8907,21 @@ class MainWindow(QMainWindow):
         d = disp[:3, 3] - hit[2]
         return hit[1].shifted(d[0], d[1], d[2])
 
+    def _close_look(self, a, b, spots) -> bool:
+        """Do two parts really touch, where the coarse maps say they may? Remembered while neither moves by itself."""
+        from .. import collision
+        by_uid = {o.uid: o for o in self.objects}
+        oa, ob = by_uid[a], by_uid[b]
+        ma, mb = self._display_matrix(oa), self._display_matrix(ob)
+        key = (a, b, id(oa.mesh), id(ob.mesh), ma[:3, :3].tobytes(), mb[:3, :3].tobytes(),
+               np.round(mb[:3, 3] - ma[:3, 3], 4).tobytes())
+        known = self.__dict__.setdefault("_touch_known", {})
+        if key not in known:
+            if len(known) > 500:
+                known.clear()
+            known[key] = collision.close_look(oa.mesh.transform(ma), ob.mesh.transform(mb), spots, 0.5)
+        return known[key]
+
     def _collisions_now(self):
         """The collision check as the parts stand at this moment, for Slice. The usual check leaves its answer to a
         later round while a part's outline is still being worked out, and Slice then went by the round before:
@@ -8935,7 +8950,7 @@ class MainWindow(QMainWindow):
                 self._build_column_maps(missing)          # the check runs again when they are ready
                 return
             maps = {o.uid: self._column_map(o) for o in parts}
-            pairs = collision.colliding_pairs(maps, clearance=0.5)
+            pairs = collision.colliding_pairs(maps, 0.5, self._close_look)
         colliding = {u for p in pairs for u in p}
         changed = colliding != getattr(self, "_colliding", set())
         self._colliding = colliding
@@ -10039,8 +10054,9 @@ class MainWindow(QMainWindow):
             if rows and via != "file":            # watched until its end is seen: the real print time (stage 2)
                 from .. import print_watch
                 print_watch.remember(zoe_plates_dir(), rows[0]["plate"], info["printer"], ip, file, float(t or 0))
+            whole, kept = bool(kept), kept or self._sent_copy(objs, job)
             if rows and kept:
-                self._keep_sent(rows[0]["plate"], *kept, printed)
+                self._keep_sent(rows[0]["plate"], *kept, printed, whole)
                 printed = None                               # its temporary copy is that thread's now
             self._zoe_sent(objs, rows, via, info["printer"], ip, file, float(t or 0))
         except Exception:
@@ -10083,9 +10099,11 @@ class MainWindow(QMainWindow):
         except Exception:
             return None
 
-    def _keep_sent(self, plate: str, copies, state, parts, printed: dict | None = None) -> None:
+    def _keep_sent(self, plate: str, copies, state, parts, printed: dict | None = None,
+                   whole: bool = True) -> None:
         """Kept on a thread: a slow network share never holds the window. ``printed``: the print file in a temporary
-        folder of its own, deleted when it was copied."""
+        folder of its own, deleted when it was copied. Not ``whole`` (a print file made here), or no shared folder: only
+        what the print history shows of each model."""
         import shutil
         import threading
         from .. import sent_plates
@@ -10094,8 +10112,10 @@ class MainWindow(QMainWindow):
 
         def work():
             try:
-                if where:
+                if where and whole:
                     sent_plates.keep(where, plate, copies, state, parts, printed=printed)
+                else:
+                    sent_plates.keep_view(where, plate, copies, parts)
             finally:
                 if printed:
                     shutil.rmtree(os.path.dirname(printed["path"]), ignore_errors=True)

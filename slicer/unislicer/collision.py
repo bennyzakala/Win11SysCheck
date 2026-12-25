@@ -70,8 +70,8 @@ def _dilate(lo, hi, r: int):
     return out_lo, out_hi
 
 
-def touching(a: ColumnMap, b: ColumnMap, clearance: float = 0.5) -> bool:
-    """True if the parts overlap or come closer than ``clearance`` (mm) anywhere - also when they come that
+def touching(a: ColumnMap, b: ColumnMap, clearance: float = 0.5, where: bool = False):
+    """``where``: the middles (x, y) of a's cells where they do, instead. True if the parts overlap or come closer than ``clearance`` (mm) anywhere - also when they come that
     close just outside each other's grid. ``b`` is grown by the clearance once and kept (_grown)."""
     cell = a.cell
     r = int(np.ceil(clearance / cell))
@@ -81,7 +81,7 @@ def touching(a: ColumnMap, b: ColumnMap, clearance: float = 0.5) -> bool:
     x0, y0 = max(0, off[0] - r), max(0, off[1] - r)
     x1, y1 = min(alo_all.shape[0], off[0] + b.shape[0] + r), min(alo_all.shape[1], off[1] + b.shape[1] + r)
     if x1 <= x0 or y1 <= y0:
-        return False
+        return np.zeros((0, 2)) if where else False
     alo, ahi = alo_all[x0:x1, y0:y1], ahi_all[x0:x1, y0:y1]
     glo, ghi = _grown(b, r)                       # b's cell (i, j) is (i + r, j + r) there
     blo = np.full(alo.shape, np.inf)
@@ -92,6 +92,9 @@ def touching(a: ColumnMap, b: ColumnMap, clearance: float = 0.5) -> bool:
     if sx1 > sx0 and sy1 > sy0:
         blo[sx0 - gx0:sx1 - gx0, sy0 - gy0:sy1 - gy0] = glo[sx0:sx1, sy0:sy1]
         bhi[sx0 - gx0:sx1 - gx0, sy0 - gy0:sy1 - gy0] = ghi[sx0:sx1, sy0:sy1]
+    if where:
+        hit = np.isfinite(alo) & np.isfinite(blo) & (alo <= bhi + clearance) & (blo <= ahi + clearance)
+        return a.origin + (np.argwhere(hit) + [x0 - r + 0.5, y0 - r + 0.5]) * cell
     return _meet(alo, ahi, blo, bhi, clearance)
 
 
@@ -144,8 +147,43 @@ def _meet(alo, ahi, blo, bhi, clearance) -> bool:
     return bool(np.any((alo[both] <= bhi[both] + clearance) & (blo[both] <= ahi[both] + clearance)))
 
 
-def colliding_pairs(maps: dict, clearance: float = 0.5) -> list[tuple]:
-    """Pairs of keys whose parts touch. ``maps`` = {key: ColumnMap}; bounding boxes are checked first."""
+FINE, BLOCK = 0.1, 8.0           # mm: the cell of the close look, and the piece of the plate looked at in one go
+
+
+def _pieces_in(tris: np.ndarray, lo, hi, step: float) -> np.ndarray:
+    """The part of a surface over the box lo..hi (x, y), its triangles cut down to ``step`` as seen from above."""
+    for _ in range(24):
+        t = tris[:, :, :2]
+        tris = tris[np.all(t.max(axis=1) >= lo, axis=1) & np.all(t.min(axis=1) <= hi, axis=1)]
+        big = np.linalg.norm(tris[:, [1, 2, 0], :2] - tris[:, :, :2], axis=2).max(axis=1) > step
+        if not big.any():
+            break
+        t = tris[big]
+        a, b, c = (t[:, 0] + t[:, 1]) / 2, (t[:, 1] + t[:, 2]) / 2, (t[:, 2] + t[:, 0]) / 2
+        tris = np.concatenate([tris[~big], np.stack([t[:, 0], a, c], 1), np.stack([a, t[:, 1], b], 1),
+                               np.stack([c, b, t[:, 2]], 1), np.stack([a, b, c], 1)])
+    return tris
+
+
+def close_look(a: Mesh, b: Mesh, spots: np.ndarray, clearance: float = 0.5) -> bool:
+    """The same question asked again in cells of 0.1 mm, only around the ``spots`` where the 0.5 mm check said yes.
+    That one is too coarse to tell 0.5 mm from 1 mm: one pair in ten of real models exactly 1 mm apart - the lab's
+    gap - was called touching (25.12). This one says yes up to 0.5 mm, never from 0.8 mm."""
+    ta, tb = a.triangles, b.triangles
+    for block in np.unique(np.floor(spots / BLOCK), axis=0):
+        mine = spots[np.all(np.floor(spots / BLOCK) == block, axis=1)]
+        lo, hi = mine.min(axis=0) - 1.5, mine.max(axis=0) + 1.5
+        pa, pb = _pieces_in(ta, lo, hi, FINE * 1.5), _pieces_in(tb, lo, hi, FINE * 1.5)
+        if len(pa) and len(pb):
+            ma, mb = (ColumnMap(Mesh(p.reshape(-1, 3), np.arange(len(p) * 3).reshape(-1, 3)), FINE) for p in (pa, pb))
+            if touching(ma, mb, clearance + FINE):
+                return True
+    return False
+
+
+def colliding_pairs(maps: dict, clearance: float = 0.5, close=None) -> list[tuple]:
+    """Pairs of keys whose parts touch. ``maps`` = {key: ColumnMap}; bounding boxes are checked first. ``close(key, key,
+    spots)`` has the last word on a pair the coarse maps call touching (``close_look``)."""
     keys = list(maps)
     out = []
     for i in range(len(keys)):
@@ -156,6 +194,6 @@ def colliding_pairs(maps: dict, clearance: float = 0.5) -> list[tuple]:
             b_hi = b.origin + np.array(b.shape) * b.cell
             if np.any(a.origin > b_hi + clearance) or np.any(b.origin > a_hi + clearance):
                 continue
-            if touching(a, b, clearance):
+            if touching(a, b, clearance) and (close is None or close(keys[i], keys[j], touching(a, b, clearance, True))):
                 out.append((keys[i], keys[j]))
     return out

@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import datetime as _dt
 import os
+import queue
+import threading
 
-from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QColor, QPalette, QTextOption
+from PySide6.QtCore import QObject, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPalette, QPixmap, QTextOption
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QStyle, QStyleOptionViewItem, QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout,
                                QHeaderView, QInputDialog, QLabel, QLineEdit, QPushButton, QStyledItemDelegate, QTableWidget,
                                QTableWidgetItem, QVBoxLayout)
@@ -54,12 +56,95 @@ def result_text(job: dict) -> str:
     return ""
 
 
+class _Pictures(QObject):
+    """The models' pictures of the rows in view, read on a thread (the plates are on the server): one plate at a time, the
+    rows looked at last first."""
+    ready = Signal(str)
+
+    def __init__(self, folder: str, parent=None):
+        super().__init__(parent)
+        from .. import sent_plates
+        self.where = sent_plates.root(folder)
+        self.plates = {}                      # plate -> (path, what is said of each part, their pictures)
+        self._asked = set()
+        self._todo = queue.LifoQueue()
+        self._thread = None
+
+    def ask(self, plate: str) -> None:
+        if plate and plate not in self._asked:
+            self._asked.add(plate)
+            self._todo.put(plate)
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._work, name="history-pictures", daemon=True)
+                self._thread.start()
+
+    def _work(self):
+        from .. import plate_views
+        while True:
+            plate = self._todo.get()
+            if plate is None:
+                return
+            try:
+                path = plate_views.find(self.where, plate)
+                got = (path, *plate_views.pictures(path)) if path else ("", [], [])
+            except Exception:                 # a damaged file, or the server went away: no picture
+                got = ("", [], [])
+            self.plates[plate] = got
+            try:
+                self.ready.emit(plate)
+            except RuntimeError:              # the window closed
+                return
+
+    def stop(self) -> None:
+        self._todo.put(None)
+
+    def of(self, job: dict):
+        """(the plate's file, which of its parts, the picture of the largest one) of a row; None while not known."""
+        from .. import plate_views
+        got = self.plates.get(job.get("plate", ""))
+        if got is None:
+            return None
+        path, index, pics = got
+        mine = plate_views.of_job(index, job)
+        if not mine:
+            return "", [], None
+        big = max(mine, key=lambda i: index[i]["size"][0] * index[i]["size"][1] * index[i]["size"][2])
+        return path, mine, pics[big]
+
+
+def _icon(pic, more: int) -> QIcon:
+    """The picture as an icon, with "+1" on it when the case has more models."""
+    h, w = pic.shape[:2]
+    img = QPixmap.fromImage(QImage(pic.tobytes(), w, h, w * 4, QImage.Format_RGBA8888).copy())
+    if more > 0:
+        p = QPainter(img)
+        p.setRenderHint(QPainter.Antialiasing)
+        f = QFont()
+        f.setPixelSize(38)
+        f.setBold(True)
+        p.setFont(f)
+        box = QRectF(w - 66, h - 50, 64, 48)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(12, 12, 24, 215))
+        p.drawRoundedRect(box, 12, 12)
+        p.setPen(QColor("#ffffff"))
+        p.drawText(box, Qt.AlignCenter, f"+{more}")
+        p.end()
+    icon = QIcon()
+    for mode in (QIcon.Normal, QIcon.Selected):            # a chosen row does not tint it
+        icon.addPixmap(img, mode)
+    return icon
+
+
 class HistoryDialog(QDialog):
     def __init__(self, store, parent=None, jobs: list | None = None):
         super().__init__(parent)
         self.store = store
         self.setWindowTitle(tr("hist_title"))
-        self.resize(1100, 640)
+        room = self.screen().availableSize()
+        self.resize(min(1280, int(room.width() * 0.95)), min(800, int(room.height() * 0.9)))
+        self.setWindowFlag(Qt.WindowMaximizeButtonHint, True)
+        self.pics = None
         lay = QVBoxLayout(self)
 
         where = QHBoxLayout()
@@ -93,7 +178,7 @@ class HistoryDialog(QDialog):
         bar.addWidget(self.failed_only)
         lay.addLayout(bar)
 
-        self.cols = ("case", "doctor", "kind", "printer", "material", "lot", "at", "time", "plate", "result")
+        self.cols = ("pic", "case", "doctor", "kind", "printer", "material", "lot", "at", "time", "plate", "result")
         self.table = QTableWidget(0, len(self.cols))
         self.table.setHorizontalHeaderLabels([tr("hist_c_" + c) for c in self.cols])
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -105,6 +190,15 @@ class HistoryDialog(QDialog):
         h.setStretchLastSection(True)
         self.table.itemSelectionChanged.connect(self._details)
         self.table.setItemDelegate(_LatinCells(self.table))
+        self.table.setIconSize(QSize(78, 54))
+        self.table.verticalHeader().setDefaultSectionSize(60)
+        h.setSectionResizeMode(0, QHeaderView.Fixed)
+        self.table.setColumnWidth(0, 90)
+        self.table.setMouseTracking(True)
+        self.table.cellClicked.connect(lambda r, c: self.show_model(r) if c == 0 else None)
+        self.table.cellEntered.connect(lambda r, c: self.table.viewport().setCursor(
+            Qt.PointingHandCursor if c == 0 and self._picture(r) else Qt.ArrowCursor))
+        self.table.verticalScrollBar().valueChanged.connect(self._ask_pictures)
         lay.addWidget(self.table, 1)
 
         self.detail = QLabel("")
@@ -152,6 +246,10 @@ class HistoryDialog(QDialog):
     def reload(self):
         folder = folder_of(self.store)
         history.flush(folder)                 # rows waiting since the server was off move now
+        if self.pics is not None:
+            self.pics.stop()
+        self.pics = _Pictures(folder, self)
+        self.pics.ready.connect(self._picture_ready)
         self.jobs = list(self._fixed) if self._fixed is not None else history.read_all(folder)
         shared = bool(self.store.value("history_dir", ""))
         self.where.setText(tr("hist_where_shared" if shared else "hist_where_local").format(folder))
@@ -194,7 +292,7 @@ class HistoryDialog(QDialog):
             time = _hm(real) if real else ("~" + _hm(est) if est else "")
             others = (j.get("plate_cases") or 1) - 1
             plate = _short_plate(j.get("plate", "")) + (f"  (+{others})" if others > 0 else "")
-            vals = {"case": j.get("case") or (j.get("file", "") + "  · " + tr("hist_no_code")),
+            vals = {"pic": "", "case": j.get("case") or (j.get("file", "") + "  · " + tr("hist_no_code")),
                     "doctor": j.get("doctor", ""), "kind": kind_text(j), "printer": j.get("printer", ""), "material": j.get("material", ""),
                     "lot": j.get("lot", ""), "at": when, "time": time, "plate": plate, "result": result_text(j)}
             for c, key in enumerate(self.cols):
@@ -204,8 +302,64 @@ class HistoryDialog(QDialog):
                 elif key == "result" and j.get("result") == "ok":
                     it.setForeground(Qt.GlobalColor.darkGreen)
                 self.table.setItem(r, c, it)
+            self._put_picture(r)
+        self._ask_pictures()
         self.count.setText(tr("hist_count").format(len(self.shown), len(self.jobs)))
         self._details()
+
+    # ------------------------------------------------------------------ pictures
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._ask_pictures()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._ask_pictures()
+
+    def done(self, r):
+        self.pics.stop()
+        super().done(r)
+
+    def _ask_pictures(self, *_):
+        """Only the rows in view are read, a plate at a time."""
+        if not self.isVisible():
+            return
+        first = max(self.table.rowAt(0), 0)
+        last = self.table.rowAt(self.table.viewport().height() - 1)
+        last = len(self.shown) - 1 if last < 0 else last
+        for r in range(min(last, len(self.shown) - 1), first - 1, -1):      # the last asked is read first: the top row
+            self.pics.ask(self.shown[r].get("plate", ""))
+
+    def _picture_ready(self, plate: str):
+        for r, j in enumerate(self.shown):
+            if j.get("plate") == plate:
+                self._put_picture(r)
+
+    def _picture(self, row: int):
+        """What is kept of a row's models ((path, parts, picture)), or None."""
+        got = self.pics.of(self.shown[row]) if row < len(self.shown) else None
+        return got if got and got[0] else None
+
+    def _put_picture(self, row: int):
+        it, got = self.table.item(row, 0), self.pics.of(self.shown[row])
+        if it is None or got is None:
+            return
+        if got[0]:
+            it.setIcon(_icon(got[2], len(got[1]) - 1))
+        it.setToolTip(tr("mv_tip" if got[0] else "mv_none"))
+
+    def show_model(self, row: int) -> None:
+        """The row's models large and in 3D."""
+        got = self._picture(row)
+        if got is None:
+            return
+        from .. import plate_views
+        from .model_window import ModelWindow
+        job, path = dict(self.shown[row]), got[0]
+        d = ModelWindow(" · ".join(x for x in (job.get("case") or job.get("file", ""), kind_text(job)) if x),
+                        lambda: plate_views.models(path, job), self)
+        d.exec()
+        d.deleteLater()
 
     def selected(self) -> list:
         rows = sorted({i.row() for i in self.table.selectionModel().selectedIndexes()})

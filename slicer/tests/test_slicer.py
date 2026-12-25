@@ -18371,7 +18371,7 @@ def test_sent_plates_are_kept_three_months_and_only_this_computers_are_deleted(t
         open(os.path.join(month, n), "w").close()
     sent_plates.keep(where, "P-261224-100000-LAB1", objs, {"printer": "x"}, parts, day)
     assert sorted(os.listdir(os.path.join(where, "2026-12"))) == sorted(
-        f"P-261224-{h}0000-LAB1{e}" for h in ("09", "10") for e in (".json", ".unislicer"))
+        f"P-261224-{h}0000-LAB1{e}" for h in ("09", "10") for e in (".json", ".unislicer", ".view"))
     assert os.listdir(sent_plates.WAITING) == []
     assert sorted(os.listdir(month)) == sorted([old + ".json", old + ".unislicer", "notes.txt", "P-260901-LAB1.stl"])
     path = sent_plates.find(where, "P-261224-090000-LAB1")
@@ -18858,3 +18858,159 @@ def test_the_window_tells_zoe_about_cases_opened_from_files(tmp_path):
     r = subprocess.run([sys.executable, "-c", code, str(tmp_path)], cwd=root, env=env, capture_output=True, text=True,
                        timeout=300)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-1500:] + r.stderr[-3000:]
+
+
+def test_a_sent_plate_keeps_a_picture_and_a_light_copy_of_each_model(tmp_path):
+    """Benny 25.12: the print history shows each case's model, and in 3D."""
+    import datetime as dt
+    from unislicer import history, plate_views, primitives, sent_plates
+    from unislicer.scene import SceneObject
+    where, plate = str(tmp_path / "sent"), history.new_plate_id(dt.datetime(2026, 12, 25, 10, 0, 0))
+    a, b, c, cut = (SceneObject(primitives.box(*s, "x")) for s in ((10, 20, 5), (4, 4, 30), (6, 6, 6), (9, 9, 9)))
+    b.rotation[:] = [90, 0, 0]                                    # shown as it lay on the plate
+    cut.role = "cutter"
+    parts = [{"name": "SOD260099001_a.stl", "case": "SOD260099001"}, {"name": "SOD260099001_b.stl", "case": "SOD260099001"},
+             {"name": "c.stl", "case": ""}, {"name": "cut", "case": ""}]
+    path = sent_plates.keep_view(where, plate, [a, b, c, cut], parts, today=dt.date(2026, 12, 25))
+    assert path and plate_views.find(where, plate) == path and sent_plates.find(where, plate) == ""
+    index, pics = plate_views.pictures(path)
+    assert [p["name"] for p in index] == ["SOD260099001_a.stl", "SOD260099001_b.stl", "c.stl"]
+    assert np.allclose(index[1]["size"], [4, 30, 4], atol=0.01)
+    for pic in pics:
+        assert pic.shape == (168, 240, 4) and pic[0, 0, 3] == 0 and pic[84, 120, 3] == 255 and pic[84, 120, :3].max() > 60
+    two = plate_views.models(path, {"case": "SOD260099001"})
+    assert len(two) == 2 and np.allclose(two[0].size, [10, 20, 5], atol=1e-3) and len(two[0].faces) == len(a.mesh.faces)
+    assert abs(two[0].volume() - 1000) < 1
+    assert [m.name for m in plate_views.models(path, {"file": "c.stl"})] == ["c.stl"]
+    assert plate_views.models(path, {"case": "SOD260099002"}) == []
+    # a plate kept whole by a version before the pictures gets them when it is looked at
+    old = history.new_plate_id(dt.datetime(2026, 12, 25, 11, 0, 0))
+    sent_plates.keep(where, old, [a, b, c, cut], {}, parts, today=dt.date(2026, 12, 25))
+    view = sent_plates.find(where, old)[:-len(".unislicer")] + ".view"
+    os.remove(view)
+    assert plate_views.find(where, old) == view and len(plate_views.pictures(view)[1]) == 3
+    assert plate_views.find(where, "P-261225-120000-X") == ""
+    # deleted with the plate after three months, only this computer's own
+    other = os.path.join(os.path.dirname(view), "P-261225-110000-OTHERPC.view")
+    open(other, "wb").close()
+    sent_plates.clean(where, dt.date(2027, 6, 1))
+    assert os.listdir(os.path.dirname(view)) == [os.path.basename(other)]
+
+
+def _picture_column_check(shared: str) -> None:
+    import glob
+    import time
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication
+    from unislicer import history, plate_views, primitives
+    from unislicer.gui import model_window
+    from unislicer.gui.history_dialog import HistoryDialog, folder_of
+    from unislicer.gui.main_window import MainWindow
+    app = QApplication([])
+    w = MainWindow()
+
+    def wait(cond):
+        end = time.time() + 60
+        while not cond():
+            assert time.time() < end
+            app.processEvents()
+            time.sleep(0.01)
+    for n in ("SOD260099001_a.stl", "SOD260099001_b.stl", "SOD260099002_c.stl"):
+        w.add_mesh(primitives.box(6, 6, 5, n))
+    if shared:
+        w.store.setValue("history_dir", shared)
+    w._log_plate("file", "", "", w.objects)                        # a print file made here: pictures, no whole plate
+    w._keep_thread.join(30)
+    kept = glob.glob((os.path.join(os.path.dirname(shared), "sent") if shared else plate_views.local_root()) + "/*/*")
+    assert [os.path.splitext(k)[1] for k in kept] == [".view"], kept
+    history.record_plate(folder_of(w.store), [("SOD260099003_old.stl", "die")], {"via": "network"})
+    h = HistoryDialog(w.store, w)
+    h.show()
+    wait(lambda: len(h.pics.plates) == 2)
+    app.processEvents()
+    row = {j["case"]: i for i, j in enumerate(h.shown)}
+    assert not h.table.item(row["SOD260099001"], 0).icon().isNull() and h.table.item(row["SOD260099003"], 0).icon().isNull()
+    opened = []
+
+    def look(self):
+        wait(lambda: self.models)
+        v = self.view
+        opened.append((len(self.models), len(v.objects)))
+        before = {u: o["matrix"].copy() for u, o in v.objects.items()}
+        yaw, target = v.camera.yaw, np.array(v.camera.target)
+
+        def drag(button):
+            for kind, x in ((QEvent.MouseButtonPress, 100), (QEvent.MouseMove, 180), (QEvent.MouseButtonRelease, 180)):
+                app.sendEvent(v, QMouseEvent(kind, QPointF(x, 100), v.mapToGlobal(QPointF(x, 100)),
+                                             Qt.NoButton if kind == QEvent.MouseMove else button,
+                                             Qt.NoButton if kind == QEvent.MouseButtonRelease else button, Qt.NoModifier))
+        drag(Qt.LeftButton)
+        assert v.camera.yaw != yaw and np.allclose(v.camera.target, target)
+        drag(Qt.RightButton)
+        assert not np.allclose(v.camera.target, target)
+        assert all(np.array_equal(before[u], o["matrix"]) for u, o in v.objects.items())
+        self.show_models(0)
+        assert len(v.objects) == 1
+        self.accept()
+    model_window.ModelWindow.exec = look
+    h.table.cellClicked.emit(row["SOD260099001"], 0)
+    h.table.cellClicked.emit(row["SOD260099003"], 0)               # nothing kept: nothing opens
+    h.table.cellClicked.emit(row["SOD260099002"], 2)               # another cell only chooses the row
+    h.table.cellClicked.emit(row["SOD260099002"], 0)
+    assert opened == [(2, 2), (1, 1)], opened
+    h.done(0)
+
+
+@pytest.mark.parametrize("shared", [True, False])
+def test_the_print_history_shows_the_models_and_opens_them_in_3d(tmp_path, shared):
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
+            "import test_slicer; test_slicer._picture_column_check(sys.argv[1]); print('ok'); test_slicer._end_now()")
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), UNISLICER_ISOLATED_SETTINGS="1", UNISLICER_NO_SEED="1")
+    r = subprocess.run([sys.executable, "-c", code, str(tmp_path / "share" / "history") if shared else ""], cwd=root, env=env,
+                       capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-1500:] + r.stderr[-3000:]
+
+
+def test_models_one_millimetre_apart_are_never_called_touching():
+    """The lab's gap between models is 1 mm; the 0.5 mm grid called one real pair in ten of them touching (Benny 25.12)."""
+    from shapely import affinity
+    from shapely.geometry import MultiPoint
+    from unislicer import collision, primitives
+    rng = np.random.default_rng(1)
+
+    def turned(size, angle):
+        m = np.eye(4)
+        m[:2, :2] = [[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]]
+        return primitives.box(*size).transform(m)
+
+    def pairs(gap, n=40):
+        coarse = close = 0
+        for _ in range(n):
+            a, b = turned((40, 12, 9), rng.uniform(0, 6.3)), turned((9, 7, 5), rng.uniform(0, 6.3))
+            pa, pb = (MultiPoint(m.vertices[:, :2]).convex_hull for m in (a, b))
+            d = rng.uniform(0, 6.3)
+            d, lo, hi = np.array([np.cos(d), np.sin(d)]), 0.0, 60.0
+            for _ in range(24):
+                mid = (lo + hi) / 2
+                lo, hi = (mid, hi) if pa.distance(affinity.translate(pb, *(d * mid))) < gap else (lo, mid)
+            b = b.translated([*(d * hi), 0])
+            maps = {1: collision.ColumnMap(a), 2: collision.ColumnMap(b)}
+            coarse += bool(collision.colliding_pairs(maps))
+            close += bool(collision.colliding_pairs(maps, 0.5, lambda i, j, spots: collision.close_look(a, b, spots)))
+        return coarse, close
+    coarse, close = pairs(1.0)
+    assert coarse > 0 and close == 0
+    assert pairs(0.8)[1] == 0
+    coarse, close = pairs(0.2)
+    assert close == coarse > 33                                   # what is really too close is still said
+    # one inside the other, and one above the other
+    big, small = primitives.box(30, 30, 10), primitives.box(4, 4, 4)
+    for z, expect in ((3, True), (9.8, True), (10.3, True), (12, False)):
+        m = small.translated([5, 5, z])
+        maps = {1: collision.ColumnMap(big), 2: collision.ColumnMap(m)}
+        assert bool(collision.colliding_pairs(maps, 0.5, lambda i, j, spots: collision.close_look(big, m, spots))) is expect, z

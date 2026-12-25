@@ -1933,5 +1933,12 @@
  "The print file of this plate was not kept (sent before this version, or over 3 months ago).": "Файл печати этой платформы не сохранён (отправлена до этой версии или более 3 месяцев назад).",
  "The kept file is damaged or cannot be read, so it was not sent. The cases can be put on a plate again and sliced.": "Сохранённый файл повреждён или не читается и не был отправлен. Заказы можно снова поместить на платформу и нарезать.",
  "The printer {} is not in the list of printers, nor another of the same model.": "Принтера {} нет в списке, как и другого той же модели.",
- "<b>The same plate, the same file</b> - sent {}<br>{} cases: {}<br>Resin: <b>{}</b><br>Before sending: make sure the build plate is empty and this resin is in the printer.": "<b>Та же платформа, тот же файл</b> – отправлено {}<br>Заказов: {} ({})<br>Материал: <b>{}</b><br>Перед отправкой убедитесь, что платформа пуста и в принтере этот материал."
+ "<b>The same plate, the same file</b> - sent {}<br>{} cases: {}<br>Resin: <b>{}</b><br>Before sending: make sure the build plate is empty and this resin is in the printer.": "<b>Та же платформа, тот же файл</b> – отправлено {}<br>Заказов: {} ({})<br>Материал: <b>{}</b><br>Перед отправкой убедитесь, что платформа пуста и в принтере этот материал.",
+ "Picture": "Фото",
+ "Click to see the model large and in 3D": "Нажмите, чтобы увидеть модель крупно и в 3D",
+ "No picture: the plate was sent before pictures were kept, or over three months ago": "Нет изображения: пластина отправлена до того, как изображения стали сохраняться, или более трёх месяцев назад",
+ "Loading the model…": "Модель загружается…",
+ "The model cannot be shown": "Не удаётся показать модель",
+ "Drag to turn · drag with the right button to move · wheel to zoom": "Перетаскивание вращает · правой кнопкой сдвигает · колесо приближает",
+ "Whole model": "Вся модель"
 }
