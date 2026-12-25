@@ -11,7 +11,7 @@ import threading
 from PySide6.QtCore import QObject, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPalette, QPixmap, QTextOption
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QStyle, QStyleOptionViewItem, QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout,
-                               QHeaderView, QInputDialog, QLabel, QLineEdit, QPushButton, QStyledItemDelegate, QTableWidget,
+                               QHeaderView, QInputDialog, QMenu, QLabel, QLineEdit, QPushButton, QStyledItemDelegate, QTableWidget,
                                QTableWidgetItem, QVBoxLayout)
 
 from .. import history
@@ -47,12 +47,29 @@ def tell_zoe(store, jobs, result: str, note: str = "") -> None:
         pass
 
 
+def tell_zoe_failed(store, job: dict) -> None:
+    """A failed case as its row now says; ZOE marks whole cases, so the models that failed are named in the note."""
+    tell_zoe(store, [job], "failed", ": ".join(x for x in (", ".join(job.get("failed_parts") or []), job.get("note", "")) if x))
+
+
+def mark_failed(store, job: dict, which: int | None, note: str) -> None:
+    """A case, or one of its models (``which``), failed: the log, the ``job`` itself and ZOE."""
+    if which is None:
+        history.mark(folder_of(store), [job["id"]], "failed", note)
+        job.update(result="failed", note=note, failed_models=[], failed_parts=[])
+    else:
+        history.mark_model(folder_of(store), job, which, note)
+    tell_zoe_failed(store, job)
+
+
 def result_text(job: dict) -> str:
     r = job.get("result")
     if r == "ok":
         return "✓ " + tr("hist_ok")
     if r == "failed":
-        return "✗ " + tr("hist_failed") + (" – " + job["note"] if job.get("note") else "")
+        some = job.get("failed_models")
+        which = tr("hist_failed_some").format(len(some), len(job.get("parts") or some)) if some else tr("hist_failed")
+        return "✗ " + which + (" – " + job["note"] if job.get("note") else "")
     return ""
 
 
@@ -355,10 +372,19 @@ class HistoryDialog(QDialog):
             return
         from .. import plate_views
         from .model_window import ModelWindow
-        job, path, chosen = dict(self.shown[row]), got[0], []
+        row_job, path, chosen = self.shown[row], got[0], []
+        job = dict(row_job)
+
+        def failed(which):
+            note, ok = QInputDialog.getText(d, tr("hist_mark_failed"), tr("hist_note_q"))
+            if ok:
+                mark_failed(self.store, row_job, which, note.strip())
+                self._fill()
+            return ok
         d = ModelWindow(" · ".join(x for x in (job.get("case") or job.get("file", ""), kind_text(job)) if x),
                         lambda: plate_views.models(path, job), self,
-                        again=chosen.append if hasattr(self.parent(), "reprint_told") else None)
+                        again=chosen.append if hasattr(self.parent(), "reprint_told") else None,
+                        failed=failed, marks=lambda: (row_job.get("failed_models") or [], row_job.get("note", "")))
         d.exec()
         d.deleteLater()
         if chosen:                                             # "Print again" there: this model only, or all of the case
@@ -404,6 +430,8 @@ class HistoryDialog(QDialog):
             end = tr("hist_d_ended").format(f"{at[8:10]}.{at[5:7]} {at[11:16]}") if at else ""
             how = tr("res_how_" + j["end_how"]) if j["end_how"] in ("short", "failed", "unseen") else ""
             bits.append("  ·  ".join(x for x in (end, how) if x))
+        if j.get("failed_parts"):
+            bits.append("✗ " + tr("hist_d_failed").format(", ".join(j["failed_parts"])) + (f" – {j['note']}" if j.get("note") else ""))
         if j.get("again"):
             a = j["again"]
             bits.append(tr("again_when").format(f"{a[8:10]}.{a[5:7]} {a[11:16]}"))
@@ -418,14 +446,27 @@ class HistoryDialog(QDialog):
         sel = self.selected()
         if not sel:
             return
-        note = ""
+        note, which = "", None
         if result == "failed":
+            if len(sel) == 1 and len(sel[0].get("parts") or []) > 1:            # which of the case's models?
+                m = QMenu(self)
+                m.addAction(tr("hist_whole_case"))
+                m.addSeparator()
+                for k, name in enumerate(sel[0]["parts"]):
+                    m.addAction(name).setData(k)
+                a = m.exec(self.fail_btn.mapToGlobal(self.fail_btn.rect().topLeft()))
+                if a is None:
+                    return
+                which = a.data()
             note, ok = QInputDialog.getText(self, tr("hist_mark_failed"), tr("hist_note_q"))
             if not ok:
                 return
+        if which is not None:
+            mark_failed(self.store, sel[0], which, note.strip())
+            return self._fill()
         history.mark(folder_of(self.store), [j["id"] for j in sel], result, note.strip())
         for j in sel:                         # show it at once, also before the folder is read again
-            j.update(result=result, note=note.strip())
+            j.update(result=result, note=note.strip(), failed_models=[], failed_parts=[])
         self._tell_zoe(sel, result, note.strip())
         self._fill()
 
@@ -439,7 +480,7 @@ class HistoryDialog(QDialog):
         if todo:
             history.mark(folder_of(self.store), [j["id"] for j in todo], "ok")
             for j in todo:
-                j.update(result="ok", note="")
+                j.update(result="ok", note="", failed_models=[], failed_parts=[])
             self._tell_zoe(todo, "ok")
         self._fill()
 

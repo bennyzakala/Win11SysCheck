@@ -226,12 +226,32 @@ def record_plate(folder: str, parts, info: dict, now: _dt.datetime | None = None
         return []
 
 
-def mark(folder: str, job_ids, result: str, note: str = "", now: _dt.datetime | None = None) -> bool:
-    """Mark jobs "ok" or "failed" (with a note). A later mark replaces an earlier one when reading."""
+def mark(folder: str, job_ids, result: str, note: str = "", now: _dt.datetime | None = None,
+         models: list | None = None, names: list | None = None) -> bool:
+    """Mark jobs "ok" or "failed" (with a note). A later mark replaces an earlier one when reading. ``models``: only
+    these of the case's models failed (their places in the job's "parts"), with their ``names``."""
     now = now or _dt.datetime.now()
+    some = {"models": models, "names": names or []} if models else {}
     rows = [{"t": "result", "id": j, "result": result, "note": note or "", "at": now.isoformat(timespec="seconds"),
-             "user": user(), "computer": computer()} for j in job_ids]
+             "user": user(), "computer": computer(), **some} for j in job_ids]
     return append(folder, rows)
+
+
+def mark_model(folder: str, job: dict, which: int, note: str = "") -> bool:
+    """One of a case's models failed (Benny 25.12), besides those marked before it; all of them = the whole case. The
+    ``job`` is brought up to date too."""
+    before = (job.get("failed_models") or []) if job.get("result") == "failed" else []
+    models = sorted({*before, which})
+    if before and job.get("note") and note not in job["note"].split("; "):
+        note = "; ".join(x for x in (job["note"], note) if x)
+    elif before:
+        note = job.get("note") or note
+    parts = job.get("parts") or []
+    names = [parts[k] for k in models if k < len(parts)]
+    if len(models) >= len(parts):
+        models, names = [], []
+    job.update(result="failed", note=note, failed_models=models, failed_parts=names)
+    return mark(folder, [job["id"]], "failed", note, models=models, names=names)
 
 
 def finished(folder: str, plate: str, real_min: float | None, now: _dt.datetime | None = None, how: str = "seen",
@@ -283,7 +303,8 @@ def read_all(folder: str) -> list:
             jobs[r["id"]] = dict(r)
     for r in sorted((r for r in raw if r.get("t") in ("result", "end", "again")), key=lambda r: r.get("at", "")):
         if r["t"] == "result" and r.get("id") in jobs:
-            jobs[r["id"]].update(result=r.get("result"), note=r.get("note", ""))
+            jobs[r["id"]].update(result=r.get("result"), note=r.get("note", ""), failed_models=r.get("models") or [],
+                                 failed_parts=r.get("names") or [])
         elif r["t"] == "again" and r.get("id") in jobs:
             jobs[r["id"]].update(again=r.get("at", ""), again_by=r.get("computer", ""))
         elif r["t"] == "end":
@@ -295,7 +316,7 @@ def read_all(folder: str) -> list:
 
 
 CSV_FIELDS = ("case", "short", "doctor", "file", "kinds", "teeth", "plate", "printer", "ip", "material", "lot", "layer_mm",
-              "exposure_s", "mode", "at", "user", "computer", "est_min", "real_min", "ended", "result", "note", "via", "version")
+              "exposure_s", "mode", "at", "user", "computer", "est_min", "real_min", "ended", "result", "failed_parts", "note", "via", "version")
 
 
 def to_csv(jobs, path: str) -> None:
@@ -305,4 +326,4 @@ def to_csv(jobs, path: str) -> None:
         w = csv.writer(fh)
         w.writerow(CSV_FIELDS)
         for j in jobs:
-            w.writerow([" + ".join(j.get(k) or []) if k == "kinds" else j.get(k, "") for k in CSV_FIELDS])
+            w.writerow([" + ".join(j.get(k) or []) if k in ("kinds", "failed_parts") else j.get(k, "") for k in CSV_FIELDS])

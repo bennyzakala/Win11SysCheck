@@ -18898,6 +18898,28 @@ def test_a_sent_plate_keeps_a_picture_and_a_light_copy_of_each_model(tmp_path):
     assert os.listdir(os.path.dirname(view)) == [os.path.basename(other)]
 
 
+def test_one_model_of_a_case_can_be_marked_failed(tmp_path):
+    """Benny 25.12: only one model on the plate failed. Models add up; all of them, or a later mark, is the whole case."""
+    from unislicer import history
+    log = str(tmp_path / "log")
+    row = history.record_plate(log, [(f"SOD260099001_{x}.stl", "model") for x in "abc"], {"via": "network"})[0]
+
+    def now():
+        return history.read_all(log)[0]
+    job = now()
+    history.mark_model(log, job, 2, "broke")
+    assert (now()["result"], now()["failed_models"], now()["note"]) == ("failed", [2], "broke") and job["failed_models"] == [2]
+    history.mark_model(log, job, 0, "fell off")
+    assert now()["failed_parts"] == ["SOD260099001_a.stl", "SOD260099001_c.stl"] and now()["note"] == "broke; fell off"
+    history.mark_model(log, job, 1, "broke")
+    assert (now()["result"], now()["failed_models"], now()["note"]) == ("failed", [], "broke; fell off")
+    history.mark_model(log, job, 1, "again")                      # one model of a case that was marked whole
+    assert now()["failed_models"] == [1] and now()["note"] == "again"
+    history.mark(log, [row["id"]], "ok")
+    assert (now()["result"], now()["failed_models"], now()["failed_parts"]) == ("ok", [], [])
+    history.to_csv(history.read_all(log), str(tmp_path / "x.csv"))
+
+
 def _picture_column_check(shared: str) -> None:
     import glob
     import time
@@ -18968,6 +18990,35 @@ def _picture_column_check(shared: str) -> None:
     h.again_btn.click()
     app.processEvents()
     assert sorted(o.name for o in w.objects) == ["SOD260099001_a.stl", "SOD260099001_b.stl"] and told == []
+    # one model of a case failed (Benny 25.12): marked in the 3D window, and only it is printed again
+    from unislicer.gui import history_dialog
+    from unislicer.gui.results_dialog import ResultsDialog
+    zoe_heard = []
+    history_dialog.QInputDialog.getText = lambda *a, **k: ("a support broke", True)
+    history_dialog.tell_zoe = lambda store, jobs, result, note="": zoe_heard.append((jobs[0]["case"], result, note))
+
+    def mark(self):
+        wait(lambda: self.models)
+        self.show_models(1)
+        self.fail_btn.click()
+        assert [b.text()[:1] == "\u2717" for b, _, _ in self.tabs] == [False, False, True]
+        self.accept()
+    model_window.ModelWindow.exec = mark
+    h = HistoryDialog(w.store, w)
+    h.show()
+    r = next(i for i, j in enumerate(h.shown) if j["case"] == "SOD260099001")
+    wait(lambda: h._picture(r))
+    h.table.cellClicked.emit(r, 0)
+    assert "1" in h.table.item(r, 10).text() and "2" in h.table.item(r, 10).text() and "a support broke" in h.table.item(r, 10).text()
+    assert zoe_heard == [("SOD260099001", "failed", "SOD260099001_b.stl: a support broke")]
+    h.done(0)
+    job = next(j for j in history.read_all(folder_of(w.store)) if j["case"] == "SOD260099001")
+    assert (job["result"], job["failed_models"], job["failed_parts"]) == ("failed", [1], ["SOD260099001_b.stl"])
+    w.objects = []
+    d = ResultsDialog(w.store, w, jobs=[dict(job, end_how="seen", again="")])
+    d.again_btn.click()
+    app.processEvents()
+    assert [o.name for o in w.objects] == ["SOD260099001_b.stl"]
     # from the 3D window: only the model shown there, or all of the case (Benny 25.12)
     for which, names in ((1, ["SOD260099001_b.stl"]), (-1, ["SOD260099001_a.stl", "SOD260099001_b.stl"])):
         def choose(self):

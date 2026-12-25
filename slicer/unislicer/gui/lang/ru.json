@@ -1942,5 +1942,9 @@
  "Drag to turn · drag with the right button to move · wheel to zoom": "Перетаскивание вращает · правой кнопкой сдвигает · колесо приближает",
  "Print this model again": "Напечатать эту модель снова",
  "Print all the models again": "Напечатать все модели снова",
+ "Failed {} of {}": "Не удалось: {} из {}",
+ "The whole case": "Весь заказ",
+ "Failed: {}": "Не удалось: {}",
+ "This model failed": "Эта модель не удалась",
  "Whole model": "Вся модель"
 }

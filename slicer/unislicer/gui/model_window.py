@@ -67,9 +67,10 @@ class _Load(QThread):
 
 class ModelWindow(QDialog):
     """``load()`` gives the models (unislicer.plate_views.models), called on a thread: they may be on the server.
-    ``again(which)`` puts the models shown on a plate once more: one of them, or all (None)."""
+    ``again(which)`` puts the models shown on a plate once more: one of them, or all (None).
+    ``failed(which)`` asks what happened and marks it; ``marks()`` = (the models marked so far, what was said)."""
 
-    def __init__(self, title: str, load, parent=None, again=None):
+    def __init__(self, title: str, load, parent=None, again=None, failed=None, marks=None):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setWindowFlag(Qt.WindowMaximizeButtonHint, True)
@@ -99,6 +100,12 @@ class ModelWindow(QDialog):
         whole = QPushButton(theme.icon("fit", theme.TEXT, 16), tr("mv_whole"))
         whole.clicked.connect(self.home)
         foot.addWidget(whole)
+        self.fail_btn = QPushButton("")
+        self.fail_btn.clicked.connect(self._failed)
+        self.fail_btn.setEnabled(False)
+        self.fail_btn.setVisible(failed is not None)
+        self._on_failed, self._marks, self.tabs = failed, marks, []
+        foot.addWidget(self.fail_btn)
         self.again_btn = QPushButton(tr("again_one"))
         self.again_btn.setObjectName("Primary")
         self.again_btn.setToolTip(tr("again_tip"))
@@ -135,6 +142,7 @@ class ModelWindow(QDialog):
                 b.clicked.connect(lambda _=False, k=i - 1: self.show_models(k))
                 group.addButton(b)
                 self.names.addWidget(b)
+                self.tabs.append((b, b.text(), text))
             self.names.addStretch(1)
         self.show_models(-1)
 
@@ -142,6 +150,9 @@ class ModelWindow(QDialog):
         """All the models side by side (-1), or one of them; "Print again" is for what is shown."""
         self.which = which
         self.again_btn.setEnabled(True)
+        self.fail_btn.setEnabled(True)
+        self.fail_btn.setText("✗  " + tr("mv_failed_this" if which >= 0 else "hist_mark_failed") + "…")
+        self._show_marks()
         if len(self.models) > 1:
             self.again_btn.setText(tr("mv_again_all" if which < 0 else "mv_again_this"))
         for uid in list(self.view.objects):
@@ -156,6 +167,17 @@ class ModelWindow(QDialog):
             self.view.set_object(i, m, at)
             x += hi[0] - lo[0] + GAP
         self.home()
+
+    def _show_marks(self) -> None:
+        """The models marked failed so far, on their own buttons."""
+        bad, note = self._marks() if self._marks is not None else ([], "")
+        for i, (b, text, name) in enumerate(self.tabs):
+            b.setText(("✗ " if i - 1 in bad else "") + text)
+            b.setToolTip(name + (f"\n✗ {tr('hist_failed')}" + (f" – {note}" if note else "") if i - 1 in bad else ""))
+
+    def _failed(self) -> None:
+        if self._on_failed(None if self.which < 0 else self.which):
+            self._show_marks()
 
     def _again(self) -> None:
         self.accept()

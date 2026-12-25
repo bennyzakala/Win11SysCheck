@@ -215,7 +215,8 @@ the doctor when the order file names one (no patient names). Search by case code
 note, export to CSV. Choose the log folder once on each computer - a shared folder on the lab's server, so every computer
 sees one log; while the server is off the rows wait on the computer and move by themselves.</li>
 <li>{t:res_title} - when a print sent from here ends, its end and the real print time are logged by themselves, and a
-button in the top bar shows how many plates nobody marked yet. Mark each case good / failed (with a reason), or the whole
+button in the top bar shows how many plates nobody marked yet. Mark each case good / failed (with a reason; in a case of several
+models also which model failed - only that one is then printed again), or the whole
 plate in one click. A print that ended well before its estimate gets a warning; an end nobody saw (UniSlicer was closed)
 is said so, never guessed.</li>
 <li>Printing again - in {t:res_title} one button puts only the failed cases on a plate, and in {t:hist_menu} the button

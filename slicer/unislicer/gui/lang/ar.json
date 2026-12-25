@@ -1942,5 +1942,9 @@
  "Drag to turn · drag with the right button to move · wheel to zoom": "السحب يدير · السحب بالزر الأيمن يحرّك · العجلة للتقريب",
  "Print this model again": "اطبع هذا النموذج مرة أخرى",
  "Print all the models again": "اطبع كل النماذج مرة أخرى",
+ "Failed {} of {}": "فشل {} من {}",
+ "The whole case": "الحالة كلها",
+ "Failed: {}": "فشل: {}",
+ "This model failed": "فشل هذا النموذج",
  "Whole model": "النموذج كاملاً"
 }

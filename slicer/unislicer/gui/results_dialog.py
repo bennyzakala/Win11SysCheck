@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout, QInput
 
 from .. import history
 from . import theme
-from .history_dialog import _hm, _iso, folder_of, kind_text, tell_zoe
+from .history_dialog import _hm, _iso, folder_of, kind_text, mark_failed, tell_zoe
 from .i18n import is_rtl, tr
 
 DAYS = 7                # older plates no longer wait here (they can still be marked in the history)
@@ -110,7 +110,7 @@ class ResultsDialog(QDialog):
 
     def _again(self) -> None:
         """The failed cases go to a plate in the main window; the window closes to show it. Nothing is sent."""
-        jobs = self._failed()
+        jobs = [dict(j, only=j["failed_models"]) if j.get("failed_models") else j for j in self._failed()]
         self.accept()
         self.parent().reprint_told(jobs)
 
@@ -146,7 +146,7 @@ class ResultsDialog(QDialog):
             all_ok = QPushButton("✓✓  " + tr("res_all_ok" if len(open_) == len(plate) else "res_rest_ok"))
             all_ok.clicked.connect(lambda: self._mark(open_, "ok"))
             g.addWidget(all_ok, 0, 1, 2, 1)
-        elif all(x.get("result") == "failed" for x in plate) and to_print_again(plate) \
+        elif all(x.get("result") == "failed" and not x.get("failed_models") for x in plate) and to_print_again(plate) \
                 and j.get("via") in ("network", "formlabs") and hasattr(self.parent(), "print_exactly"):
             exact = QPushButton(tr("exact_title") + "…")         # the whole plate failed: the same file once more
             exact.setToolTip(tr("exact_tip"))
@@ -165,7 +165,8 @@ class ResultsDialog(QDialog):
         text = QLabel(_line(f"<b>{_iso(j.get('case') or j.get('file', ''))}</b> &nbsp; {kind_text(j)}"))
         h.addWidget(text, 1)
         r = j.get("result")
-        said = [j["note"]] if r == "failed" and j.get("note") else []
+        said = [_iso(", ".join(j["failed_parts"]))] if r == "failed" and j.get("failed_parts") else []
+        said += [j["note"]] if r == "failed" and j.get("note") else []
         if j.get("again"):
             said.append(tr("again_when").format(_when(j["again"])))
         if said:
@@ -184,23 +185,39 @@ class ResultsDialog(QDialog):
         return w
 
     def _why(self, j: dict, button) -> None:
-        """What happened: the usual reasons in one click, or in words."""
+        """What happened: the usual reasons in one click, or in words; first which model, in a case of several."""
         m = QMenu(self)
-        for key in REASONS:
-            m.addAction(tr(key), lambda k=key: self._mark([j], "failed", tr(k)))
-        m.addSeparator()
-        m.addAction(tr("res_r_other") + "…", lambda: self._ask(j))
+
+        def reasons(menu, which):
+            for key in REASONS:
+                menu.addAction(tr(key), lambda k=key: self._bad(j, which, tr(k)))
+            menu.addSeparator()
+            menu.addAction(tr("res_r_other") + "…", lambda: self._ask(j, which))
+        parts = j.get("parts") or []
+        if len(parts) > 1:
+            reasons(m.addMenu(tr("hist_whole_case")), None)
+            m.addSeparator()
+            for k, name in enumerate(parts):
+                reasons(m.addMenu(name), k)
+        else:
+            reasons(m, None)
         m.exec(button.mapToGlobal(button.rect().bottomLeft()))
 
-    def _ask(self, j: dict) -> None:
+    def _bad(self, j: dict, which: int | None, note: str) -> None:
+        mark_failed(self.store, j, which, note)
+        self._fill()
+        if self.on_change is not None:
+            self.on_change()
+
+    def _ask(self, j: dict, which: int | None = None) -> None:
         note, ok = QInputDialog.getText(self, tr("hist_mark_failed"), tr("hist_note_q"))
         if ok:
-            self._mark([j], "failed", note.strip())
+            self._bad(j, which, note.strip())
 
     def _mark(self, jobs: list, result: str, note: str = "") -> None:
         history.mark(folder_of(self.store), [j["id"] for j in jobs], result, note)
         for j in jobs:
-            j.update(result=result, note=note)
+            j.update(result=result, note=note, failed_models=[], failed_parts=[])
         tell_zoe(self.store, jobs, result, note)
         self._fill()
         if self.on_change is not None:
