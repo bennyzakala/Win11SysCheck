@@ -225,7 +225,7 @@ BRAND_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "brand")
 
 
 def app_icon(name: str = "app_icon.png") -> QIcon:
-    """The program's icon (the Prodentix fox on UniSlicer's layers - tools/make_icon.py), the same in every
+    """The program's icon (a tooth built in layers on the plate, with the Prodentix fox), the same in every
     theme: the window, the taskbar and the Alt+Tab list show what the exe and the shortcuts show.
     UniSlicer Marker has its own (marker_icon.png)."""
     path = os.path.join(BRAND_DIR, name)

@@ -1,11 +1,8 @@
-"""The program's icon: the Prodentix fox standing on UniSlicer's three layers, in the Prodentix colours
-(magenta #eb1a91, black) on a white tile. Drawn from the brand mark in unislicer/gui/brand, then written
-everywhere it is used:
+"""The icon of the phone control page (and its home-screen icon): the Prodentix fox in magenta #eb1a91 on a white
+tile, drawn from the brand mark in unislicer/gui/brand and written to remote_web/icon-*.png.
 
-    packaging/unislicer.ico        the exe, the installer and its shortcuts (16 - 256 px)
-    packaging/unislicer.png
-    unislicer/gui/brand/app_icon.png   the window and the taskbar while the program runs
-    remote_web/icon-*.png          the phone control page (and its home-screen icon)
+The Windows programs have rendered pictures of their own since 25.12, which this script never writes: the tooth in
+layers (packaging/unislicer.ico, unislicer/gui/brand/app_icon.png) and the hand (marker.ico, marker_icon.png).
 
     python tools/make_icon.py
 """
@@ -62,12 +59,6 @@ def maskable() -> Image.Image:
 
 def main() -> None:
     big = icon()
-    sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
-    frames = [big.resize((n, n), Image.LANCZOS) for n in sizes]
-    frames[-1].save(os.path.join(HERE, "packaging", "unislicer.ico"), sizes=[(n, n) for n in sizes],
-                    append_images=frames[:-1])
-    frames[-1].save(os.path.join(HERE, "packaging", "unislicer.png"))
-    frames[-1].save(os.path.join(HERE, "unislicer", "gui", "brand", "app_icon.png"))
     web = os.path.join(HERE, "remote_web")
     big.resize((192, 192), Image.LANCZOS).save(os.path.join(web, "icon-192.png"))
     big.resize((512, 512), Image.LANCZOS).save(os.path.join(web, "icon-512.png"))
