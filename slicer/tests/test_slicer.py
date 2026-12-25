@@ -18715,3 +18715,38 @@ def test_slice_goes_by_where_the_parts_stand_now_not_by_the_last_collision_check
                UNISLICER_NO_SEED="1")
     r = subprocess.run([sys.executable, "-c", code], cwd=root, env=env, capture_output=True, text=True, timeout=300)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-1500:] + r.stderr[-3000:]
+
+
+def _printer_then_models_check() -> None:
+    import time
+    from PySide6.QtWidgets import QApplication
+    from unislicer import primitives
+    from unislicer.gui.main_window import MainWindow
+    app = QApplication([])
+    w = MainWindow()
+    end = time.time() + 0.6
+    while time.time() < end:
+        app.processEvents()
+    w.async_supports = False                      # no waiting inside: the printer's change is still on its way
+    w.settings.select_printer("phrozen_sonic_cs_plus")
+    assert w._settings_timer.isActive()
+    for n in "ab":
+        w.add_mesh(primitives.box(6, 6, 5, n + ".stl"))
+    before = [(o.x, o.y) for o in w.objects]
+    end = time.time() + 0.6
+    while time.time() < end:
+        app.processEvents()
+    assert [(o.x, o.y) for o in w.objects] == before, (before, [(o.x, o.y) for o in w.objects])
+
+
+def test_models_added_right_after_choosing_a_printer_stay_where_they_were_placed(tmp_path):
+    """Builds 770-772: the printer's change, 0.2 s late, moved models already laid out on the new plate as if they
+    came from the old one: from the LS+ to the CS+ by 15 and 26 mm, their raft past the plate's edge."""
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
+            "import test_slicer; test_slicer._printer_then_models_check(); print('ok'); test_slicer._end_now()")
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path), UNISLICER_ISOLATED_SETTINGS="1",
+               UNISLICER_NO_SEED="1")
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, env=env, capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-1500:] + r.stderr[-3000:]

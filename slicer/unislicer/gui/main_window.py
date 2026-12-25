@@ -2689,7 +2689,16 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, tr("rs_title"), text)
         return result.meshes
 
+    def _settings_now(self) -> None:
+        """A printer or setting chosen a moment ago takes effect now, before parts are placed. Its change comes 0.2 s
+        late, and one that came after parts were laid out on the new plate moved them once more, as if they still
+        stood on the old one: LS+ to CS+ by 15 and 26 mm, the raft past the plate's edge (25.12)."""
+        if self._settings_timer.isActive():
+            self._settings_timer.stop()
+            self._on_settings_changed()
+
     def add_mesh(self, mesh, rearrange: bool = True):
+        self._settings_now()
         self._push_undo()
         obj = SceneObject.from_mesh(mesh)
         cfg = self.settings.config()
@@ -3326,6 +3335,7 @@ class MainWindow(QMainWindow):
         places and turns are put on the parts: on the window's thread a full plate froze it ~3 s at every
         Arrange, duplicate and load. Copies, so nothing the window draws or checks meanwhile moves halfway.
         Returns what ``run`` returned, with copies in it changed back to the parts."""
+        self._settings_now()
         from .. import layout
         parts = list(self.objects)
         selected = {id(o) for o in self.selected_objects()}
