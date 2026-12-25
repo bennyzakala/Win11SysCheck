@@ -18750,3 +18750,111 @@ def test_models_added_right_after_choosing_a_printer_stay_where_they_were_placed
                UNISLICER_NO_SEED="1")
     r = subprocess.run([sys.executable, "-c", code], cwd=root, env=env, capture_output=True, text=True, timeout=300)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-1500:] + r.stderr[-3000:]
+
+
+def _zoe_manifest(root, day, jobs):
+    """A day folder with ZOE's list. jobs: [(case, department, [(file name, kind)])]."""
+    import json as _json
+    folder = os.path.join(str(root), day.strftime("%d%m%Y"))
+    os.makedirs(folder, exist_ok=True)
+    data = {"version": 1, "departments": [{"name": d, "printable_on_resin": d != "EOS"} for d in ("MODEL", "P", "EOS")],
+            "jobs": [{"sod": c, "department": d, "status": "ready",
+                      "parts": [{"path": os.path.join(folder, d, f), "kind": k, "fixed": "_fixed" in f} for f, k in parts]}
+                     for c, d, parts in jobs]}
+    with open(os.path.join(folder, "manifest.json"), "w", encoding="utf-8") as fh:
+        _json.dump(data, fh)
+    return folder
+
+
+def test_a_case_opened_from_its_files_is_told_to_zoe_too(tmp_path):
+    """Lab 23-24.12: 26 plates were sent and ZOE heard of none, because their files were opened from the folder."""
+    import datetime as dt
+    from unislicer import zoe
+    root, status = str(tmp_path / "df"), str(tmp_path / "status")
+    old, day, today = dt.date(2026, 12, 21), dt.date(2026, 12, 23), dt.date(2026, 12, 24)
+    model = [("A-SOD1_Antag_fixed.stl", "antag"), ("A-SOD1_Model_LowerJaw_fixed.stl", "model"),
+             ("A-SOD1_Tissue_17_fixed.stl", "tissue"), ("A-SOD1_3.stl", "other")]
+    before = _zoe_manifest(root, old, [("SOD1", "MODEL", model)])
+    folder = _zoe_manifest(root, day, [("SOD1", "MODEL", model), ("SOD2", "P", [("B-SOD2_2.stl", "other")]),
+                                       ("SOD2", "MODEL", [("B-SOD2_Antag_fixed.stl", "antag")]),
+                                       ("SOD3", "EOS", [("C-SOD3_1.stl", "other")])])
+
+    def tell(files, plate, via="network"):
+        return zoe.tell_sent(root, status, files, plate, "XL1", via, today=today)
+
+    def st(case, d=day):
+        return zoe.read_status(status, d).get(case)
+    # the gingiva mask or the crown alone says nothing about the case's models
+    assert tell([os.path.join(folder, "MODEL", "A-SOD1_Tissue_17_fixed.stl"), "A-SOD1_3.stl"], "P-1") == {}
+    assert not os.path.exists(status)
+    # one of its two models: not sent yet, and never closed as if it were
+    lower = os.path.join(folder, "MODEL", "A-SOD1_Model_LowerJaw_fixed.stl")
+    assert tell([lower], "P-2") == {}
+    assert st("SOD1")["status"] == "loaded" and len(st("SOD1")["sent_parts"]) == 1 and st("SOD1")["parts_of"] == 2
+    zoe.log_results(status, [{"case": "SOD1", "plate": "P-2"}], "ok", today=today)
+    assert st("SOD1")["status"] == "loaded"
+    # the other on another plate, a copy saved again as "-2" and only its name known: now the whole case went out
+    assert tell(["A-SOD1_Antag_fixed-2.stl"], "P-3") == {"SOD1": "23122026"}
+    assert st("SOD1")["status"] == "sent" and st("SOD1")["plate"] == "P-3" and st("SOD1")["printer"] == "XL1"
+    assert st("SOD1", old) is None
+    # a model that failed on the first of its plates is told as well
+    zoe.log_results(status, [{"case": "SOD1", "plate": "P-2"}], "failed", "fell off", today=today)
+    assert st("SOD1")["status"] == "print_failed"
+    assert tell([lower], "P-4") == {"SOD1": "23122026"} and st("SOD1")["status"] == "sent"
+    # an order in two departments is known by both; what is milled or printed elsewhere, or not listed, is left alone
+    assert tell(["B-SOD2_2.stl", "C-SOD3_1.stl", "SOD4_Antag.stl", ""], "P-5", "file") == {"SOD2/P": "23122026"}
+    assert st("SOD2/P")["status"] == "exported" and st("SOD2/MODEL") is None and st("SOD3") is None
+    # the day folder the file was opened from decides the day
+    assert tell([os.path.join(before, "MODEL", f) for f, _ in model[:2]], "P-6") == {"SOD1": "21122026"}
+    # a case already printed stays so when one of its models is printed once more
+    zoe.write_results(status, [{"days": {"SOD1": "21122026"}, "status": "printed", "plate": "P-6"}])
+    entry = st("SOD1", old)
+    entry.pop("sent_parts")
+    zoe.write_status(status, old, [dict(entry, sent_parts=[])])
+    assert tell([os.path.join(before, "MODEL", model[0][0])], "P-7") == {} and st("SOD1", old)["status"] == "printed"
+    assert zoe._part_key("X-SOD5-36-37.46-47_Antag_fixed") == zoe._part_key("K:/a/X-SOD5-36-37.46-47_Antag_fixed-2.STL")
+    # no server: nothing happens
+    assert zoe.tell_sent(str(tmp_path / "none"), status, ["A-SOD1_Antag_fixed.stl"], "P-8", "XL1", "network") == {}
+
+
+def _told_check(tmp: str) -> None:
+    import datetime as dt
+    from PySide6.QtWidgets import QApplication
+    from unislicer import primitives, zoe
+    from unislicer.gui import main_window
+    from unislicer.gui.main_window import MainWindow, zoe_plates_dir
+    app = QApplication([])
+    w = MainWindow()
+    root, status, today = os.path.join(tmp, "df"), os.path.join(tmp, "status"), dt.date.today()
+    w.store.setValue("history_dir", os.path.join(tmp, "share", "history"))
+    w.store.setValue("zoe_status", status)
+    folder = _zoe_manifest(root, today, [("SOD260099001", "MODEL", [("AAA-SOD260099001_Antag_fixed.stl", "antag")]),
+                                         ("SOD260099002", "MODEL", [("AAA-SOD260099002_Antag_fixed.stl", "antag")])])
+    for n in (1, 2):
+        w.add_mesh(primitives.box(6, 6, 5, f"AAA-SOD26009900{n}_Antag_fixed.stl"))
+    a, b = w.objects
+    w._model_path[b.uid] = os.path.join(folder, "MODEL", "AAA-SOD260099002_Antag_fixed.stl")
+    w._log_plate("network", "XL1", "1.1.1.4", w.objects)           # a test's window never looks at the real server
+    assert w.__dict__.get("_tell_thread") is None and not os.path.exists(status)
+    w.store.setValue("zoe_root", root)
+    w._zoe_case, w._zoe_day = {a.uid: ("SOD260099001", "")}, {a.uid: today}       # one from ZOE's list, one from a file
+    w._log_plate("network", "XL1", "1.1.1.4", w.objects, file="x.prz", est_s=600)
+    w._tell_thread.join(30)
+    got = zoe.read_status(status, today)
+    assert {c: e["status"] for c, e in got.items()} == {"SOD260099001": "sent", "SOD260099002": "sent"}, got
+    plates = zoe.load_plates(zoe_plates_dir())
+    assert len(plates) == 1 and set(next(iter(plates.values()))["days"]) == {"SOD260099001", "SOD260099002"}, plates
+    assert next(iter(plates)) == got["SOD260099002"]["plate"]
+
+
+def test_the_window_tells_zoe_about_cases_opened_from_files(tmp_path):
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
+            "import test_slicer; test_slicer._told_check(sys.argv[1]); print('ok'); test_slicer._end_now()")
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), UNISLICER_ISOLATED_SETTINGS="1", UNISLICER_NO_SEED="1")
+    r = subprocess.run([sys.executable, "-c", code, str(tmp_path)], cwd=root, env=env, capture_output=True, text=True,
+                       timeout=300)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-1500:] + r.stderr[-3000:]

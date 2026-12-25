@@ -236,7 +236,8 @@ list: a click on a case selects all its parts ("Colour by case" brings back the 
 onto the plate" loads the files straight from the server (no download), after checking they are the files ZOE listed. A
 case does not split over plates; its models (and dies) may be allowed to go to another plate. A case with two versions of a part, a damaged
 file or no _fixed is marked amber and not picked by itself. UniSlicer writes "loaded" / "sent" only to its own folder
-(K:\\_unislicer\\status), and ZOE shows it next to the job. The day's plate plan is written there too
+(K:\\_unislicer\\status), and ZOE shows it next to the job - also for a case
+whose files were opened straight from the day folder, once all its models were sent. The day's plate plan is written there too
 (folder plans) so ZOE sees which case is planned on which plate - ZOE only reads it.</li>
 <li>{t:fl_menu} - through PreForm Server: open PreForm → File → Start PreForm Server, click Connect, choose the
 printer and the resin (picked for you from the resin chosen in UniSlicer) and send.</li>

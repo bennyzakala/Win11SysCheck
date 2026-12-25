@@ -10355,6 +10355,33 @@ class MainWindow(QMainWindow):
         if via != "file":                     # watched until the printer is seen finishing it ("printed")
             zoe.remember_plate(zoe_plates_dir(), plate, printer, host, file,
                                {c: zoe.day_name(d) for d, sods in days.items() if d is not None for c in sods}, est_s)
+        self._zoe_tell(objs, {c for c, _ in (cases[o.uid] for o in objs if o.uid in cases)}, plate, via, printer,
+                       host, file, est_s)
+
+    def _zoe_tell(self, objs, told: set, plate: str, via: str, printer: str, host: str, file: str, est_s: float) -> None:
+        """Parts opened straight from their files: the cases ZOE lists them in are told to her as well (Benny 25.12).
+        On a thread: her lists are read from the server."""
+        import threading
+        from .. import zoe
+        from .zoe_dialog import roots
+        if os.environ.get("UNISLICER_ISOLATED_SETTINGS") and not self.store.value("zoe_root", ""):
+            return                               # a test's window never looks at the lab's server
+        known = self.__dict__.get("_zoe_case", {})
+        files = [self._model_path.get(o.uid) or o.name or "" for o in objs if o.uid not in known and o.role != "cutter"]
+        if not plate or not files:
+            return
+        root, status = roots(self.store)
+        folder = zoe_plates_dir()
+
+        def work():
+            try:
+                days = zoe.tell_sent(root, status, files, plate, printer, via, skip=told)
+                if days and via != "file":
+                    zoe.remember_plate(folder, plate, printer, host, file, days, est_s)
+            except Exception:
+                pass
+        self._tell_thread = threading.Thread(target=work, name="zoe-tell")    # not a daemon: closing never cuts it short
+        self._tell_thread.start()
 
     def zoe_look(self) -> None:
         """Once a minute: read only the printers that have a plate sent from here waiting for its end (none

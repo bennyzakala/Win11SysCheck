@@ -8,10 +8,12 @@ names. ZOE writes only the manifest; UniSlicer writes only ``<status root>\\<DDM
 from __future__ import annotations
 
 import datetime as _dt
+import functools
 import hashlib
 import json
 import os
 import re
+import threading
 
 from . import history
 
@@ -21,6 +23,8 @@ MANIFEST = "manifest.json"
 VERSION = 1
 PRINTABLE_EXT = (".stl", ".obj", ".3mf", ".ply")
 DIE_KINDS = ("die", "modeldie")
+_STATUS_LOCK = threading.RLock()      # a sent plate is told on a thread while the window may write too
+_PLATES_LOCK = threading.RLock()
 SIZE_CLASSES = ("units_or_bridge_up_to_4", "half_jaw", "full_jaw", "unknown")
 
 
@@ -209,6 +213,11 @@ def _read_json(path: str) -> dict:
 def write_status(status_root: str, day: _dt.date, entries: list[dict], now: _dt.datetime | None = None) -> bool:
     """Add / replace this computer's entries (by case) in its own status file of that day, written
     atomically (a temporary file, then renamed). Never raises: False when the folder cannot be reached."""
+    with _STATUS_LOCK:
+        return _write_status(status_root, day, entries, now)
+
+
+def _write_status(status_root: str, day: _dt.date, entries: list[dict], now: _dt.datetime | None) -> bool:
     try:
         now = now or _dt.datetime.now()
         path = status_file(status_root, day)
@@ -291,14 +300,17 @@ def remember_plate(folder: str, plate: str, printer: str, host: str, file: str, 
     if not plate or not days:
         return
     now = time.time() if now is None else now
-    plates = {k: v for k, v in load_plates(folder).items()
-              if isinstance(v, dict) and now - float(v.get("at", 0) or 0) < KEEP_DAYS * 86400}
-    plates[plate] = {"printer": printer, "host": host, "file": os.path.basename(file or ""), "days": dict(days),
-                     "at": now, "est_s": float(est_s or 0)}
-    try:
-        _save_plates(folder, plates)
-    except OSError:
-        pass
+    with _PLATES_LOCK:
+        plates = {k: v for k, v in load_plates(folder).items()
+                  if isinstance(v, dict) and now - float(v.get("at", 0) or 0) < KEEP_DAYS * 86400}
+        before = plates.get(plate) or {}         # its cases opened from files are added a moment later (tell_sent)
+        plates[plate] = {"printer": printer, "host": host, "file": os.path.basename(file or ""),
+                         "days": {**before.get("days", {}), **days}, "at": before.get("at", now),
+                         "est_s": float(est_s or 0)}
+        try:
+            _save_plates(folder, plates)
+        except OSError:
+            pass
 
 
 def _stem(name: str) -> str:
@@ -320,6 +332,15 @@ def _same_printer(rec: dict, card) -> bool:
     return bool(name) and name == (card.name or "").strip().lower()
 
 
+def _plates_locked(fn):
+    @functools.wraps(fn)
+    def inner(*a, **k):
+        with _PLATES_LOCK:
+            return fn(*a, **k)
+    return inner
+
+
+@_plates_locked
 def finished_plates(cards, folder: str, now: float | None = None) -> list[dict]:
     """The dashboard's cards (fleet.collect, after its tracker): a printer this computer sent a ZOE plate to,
     seen finishing that plate's file, gives {"plate", "status": "printed" | "print_failed", "days", "printer",
@@ -369,6 +390,7 @@ def finished_plates(cards, folder: str, now: float | None = None) -> list[dict]:
     return out
 
 
+@_plates_locked
 def ended_plates(ended: list[dict], folder: str) -> list[dict]:
     """ZOE's plates among those whose end print_watch saw, as rows for write_results; each once. The Phrozen XL gives
     no file name, so finished_plates never knew its plates and their cases stayed "sent" (lab 24.12). An end that was
@@ -407,7 +429,10 @@ def log_results(status_root: str, jobs: list[dict], result: str, note: str = "",
         listed = read_status(status_root, d)
         for case, plate in want:
             e = listed.get(case)
-            if case not in found and e and (not plate or not e.get("plate") or e.get("plate") == plate):
+            if status != FAILED and e and e.get("status") == "loaded" and e.get("sent_parts"):
+                continue                         # only some of its models went out: the case is not done
+            one = e and status == FAILED and plate in (e.get("plates") or [])   # any of the plates its models were on
+            if case not in found and e and (one or not plate or not e.get("plate") or e.get("plate") == plate):
                 found[case] = (day_name(d), plate)
     results = [{"days": {case: day}, "status": status, "plate": plate, "note": note if status == FAILED else ""}
                for case, (day, plate) in found.items()]
@@ -464,6 +489,95 @@ def read_status(status_root: str, day: _dt.date) -> dict:
             if isinstance(j, dict) and j.get("sod"):
                 if j["sod"] not in out or str(j.get("at", "")) >= str(out[j["sod"]].get("at", "")):
                     out[j["sod"]] = j
+    return out
+
+
+# ---- cases whose files were opened from the folder, not from ZOE's list (Benny 25.12) ---------------------------
+
+MODEL_KINDS = ("model", "modelbase", "antag", "die")
+LOOK_BACK_DAYS = 10
+
+
+def _part_key(path: str) -> str:
+    """A part's file name as it is compared: Design Gate's copy ("_fixed", saved again "_fixed-2") is the same part.
+    Only a model file's ending is cut: a name without one may hold a dot ("...36-37.46-47_Antag_fixed")."""
+    name = re.split(r"[\\/]", path or "")[-1].lower()
+    base, ext = os.path.splitext(name)
+    return re.sub(r"_fixed(-\d+)?$", "", base if ext in PRINTABLE_EXT else name)
+
+
+def _needed(row: dict) -> set:
+    """What must be sent before the case is "sent". ZOE lists beside a case's models also its crown and its gingiva
+    mask, which are printed in another resin or milled: they neither close the case nor hold it open."""
+    models = {_part_key(p["path"]) for p in row["parts"] if p.get("kind") in MODEL_KINDS}
+    if row["department"] == "MODEL":
+        return models
+    return {_part_key(p["path"]) for p in row["parts"]}
+
+
+def _path_day(path: str) -> _dt.date | None:
+    """The day folder (DDMMYYYY) a file was opened from."""
+    for bit in reversed(re.split(r"[\\/]", path or "")[:-1]):
+        if re.fullmatch(r"\d{8}", bit):
+            try:
+                return _dt.datetime.strptime(bit, "%d%m%Y").date()
+            except ValueError:
+                pass
+    return None
+
+
+def tell_sent(root: str, status_root: str, files: list[str], plate: str, printer: str, via: str,
+              skip=(), today: _dt.date | None = None) -> dict:
+    """A plate reached a printer (or a print file) with parts not opened from ZOE's list: those whose very file is in
+    her manifest are told to her too. ``files``: their paths, or names when the path is not known; ``skip``: cases
+    told already. The day is the folder the file was opened from, else the newest of the last days that lists it.
+    A case is "sent" once all its models went out, on however many plates; until then it is "loaded" with
+    ``sent_parts`` / ``parts_of``. Returns {case: DDMMYYYY} of the cases now sent. Reads the server: on a thread."""
+    today = today or _dt.date.today()
+    if not files or not os.path.isdir(root):
+        return {}
+    days = {}
+
+    def listed(day):
+        if day not in days:
+            try:
+                days[day] = [r for r in job_rows(read_manifest(root, day)) if r["sod"] and r["resin"]]
+            except ZoeError:
+                days[day] = []
+        return days[day]
+    hit = {}                                                     # (day, case) -> (its row, the keys of the parts sent)
+    for f in files:
+        key, own = _part_key(f), _path_day(f)
+        if not key:
+            continue
+        for day in ([own] if own else []) + [today - _dt.timedelta(days=k) for k in range(LOOK_BACK_DAYS + 1)]:
+            rows = [r for r in listed(day) if any(_part_key(p["path"]) == key for p in r["all_parts"])]
+            if len(rows) > 1:                                    # the same name in two departments: by its folder
+                there = [r for r in rows if any(department_key(b) == r["department"]
+                                                for b in re.split(r"[\\/]", f)[:-1])]
+                rows = there if len(there) == 1 else []
+            if rows:
+                hit.setdefault((day, rows[0]["sod"]), (rows[0], set()))[1].add(key)
+                break
+    out = {}
+    for (day, case), (row, keys) in hit.items():
+        need = _needed(row)
+        keys &= need
+        if case in skip or not keys:
+            continue
+        with _STATUS_LOCK:
+            was = read_status(status_root, day).get(case) or {}
+            have = (set(was.get("sent_parts") or []) | keys) & need
+            whole = have == need
+            if not whole and was.get("status") in DONE_STATUSES:
+                continue                                         # done before; one of its models once more
+            plates = [p for p in was.get("plates") or [] if p != plate] + [plate]
+            ok = write_status(status_root, day, [{
+                "sod": case, "status": ("exported" if via == "file" else "sent") if whole else "loaded",
+                "plate": plate, "plates": plates, "printer": printer, "via": via,
+                "sent_parts": sorted(have), "parts_of": len(need)}])
+        if whole and ok:
+            out[case] = day_name(day)
     return out
 
 
