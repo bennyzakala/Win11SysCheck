@@ -1926,7 +1926,7 @@
  "Print again": "اطبع مرة أخرى",
  "The cases go onto a plate with the models, supports and settings that were sent. Nothing is sent to a printer by itself.": "توضع الحالات على منصة بنفس النماذج والدعامات والإعدادات التي أُرسلت. لا يُرسل شيء إلى الطابعة تلقائيًا.",
  "{} cases are on a plate again: {}": "{} حالات وُضعت مرة أخرى على المنصة: {}",
- "The sent plate was not kept, load the files again: {}": "لم تُحفظ المنصة المرسلة، حمّل الملفات من جديد: {}",
+ "The models of this plate were not kept (made with an earlier version, or over three months ago). Load the files again: {}": "لم تُحفظ نماذج هذه المنصة (أُعدّت بإصدار سابق أو قبل أكثر من ثلاثة أشهر). حمّل الملفات من جديد: {}",
  "On a plate again {}": "وُضعت مرة أخرى على المنصة {}",
  "Print again exactly": "اطبع مرة أخرى بالضبط",
  "The whole plate is sent again, the same print file, not sliced anew. Always asks before sending.": "تُرسل المنصة كلها مرة أخرى بنفس ملف الطباعة دون تقطيع جديد. يسأل دائمًا قبل الإرسال.",

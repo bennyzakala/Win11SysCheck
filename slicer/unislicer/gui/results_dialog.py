@@ -112,7 +112,7 @@ class ResultsDialog(QDialog):
         """The failed cases go to a plate in the main window; the window closes to show it. Nothing is sent."""
         jobs = self._failed()
         self.accept()
-        self.parent().reprint(jobs)
+        self.parent().reprint_told(jobs)
 
     def _card(self, plate: list) -> QFrame:
         j = plate[0]

@@ -220,8 +220,8 @@ plate in one click. A print that ended well before its estimate gets a warning; 
 is said so, never guessed.</li>
 <li>Printing again - in {t:res_title} one button puts only the failed cases on a plate, and in {t:hist_menu} the button
 {t:again_one} does it for the chosen cases - with the models, supports, printer, resin and settings that were sent.
-Nothing is sent by itself. For this every plate sent to a printer is kept for three months next to the shared log (a
-shared log folder must be chosen).</li>
+Nothing is sent by itself. For this every plate sent to a printer or saved as a print file is kept for three months next
+to the shared log, or on this computer when no shared folder was chosen.</li>
 <li>{t:exact_title} - the whole plate is sent again, the same print file, not sliced anew: in {t:hist_menu}, or in
 {t:res_title} when the whole plate failed. The send window always opens first, and the file goes only to the printer it
 was sent to or another of the same model (a Formlabs plate: only the same printer).</li>

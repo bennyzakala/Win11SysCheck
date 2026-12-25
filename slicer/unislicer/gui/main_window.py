@@ -10054,9 +10054,9 @@ class MainWindow(QMainWindow):
             if rows and via != "file":            # watched until its end is seen: the real print time (stage 2)
                 from .. import print_watch
                 print_watch.remember(zoe_plates_dir(), rows[0]["plate"], info["printer"], ip, file, float(t or 0))
-            whole, kept = bool(kept), kept or self._sent_copy(objs, job)
+            kept = kept or self._sent_copy(objs, job)
             if rows and kept:
-                self._keep_sent(rows[0]["plate"], *kept, printed, whole)
+                self._keep_sent(rows[0]["plate"], *kept, printed)
                 printed = None                               # its temporary copy is that thread's now
             self._zoe_sent(objs, rows, via, info["printer"], ip, file, float(t or 0))
         except Exception:
@@ -10099,11 +10099,9 @@ class MainWindow(QMainWindow):
         except Exception:
             return None
 
-    def _keep_sent(self, plate: str, copies, state, parts, printed: dict | None = None,
-                   whole: bool = True) -> None:
+    def _keep_sent(self, plate: str, copies, state, parts, printed: dict | None = None) -> None:
         """Kept on a thread: a slow network share never holds the window. ``printed``: the print file in a temporary
-        folder of its own, deleted when it was copied. Not ``whole`` (a print file made here), or no shared folder: only
-        what the print history shows of each model."""
+        folder of its own, deleted when it was copied. No shared folder: kept on this computer (sent_plates.local_root)."""
         import shutil
         import threading
         from .. import sent_plates
@@ -10112,10 +10110,7 @@ class MainWindow(QMainWindow):
 
         def work():
             try:
-                if where and whole:
-                    sent_plates.keep(where, plate, copies, state, parts, printed=printed)
-                else:
-                    sent_plates.keep_view(where, plate, copies, parts)
+                sent_plates.keep(where, plate, copies, state, parts, printed=printed)
             finally:
                 if printed:
                     shutil.rmtree(os.path.dirname(printed["path"]), ignore_errors=True)
@@ -10233,6 +10228,14 @@ class MainWindow(QMainWindow):
             self._sent_box(msg, "" if formlabs_job else network.web_page(target))
         self._bg_export(work, done, tr("net_sending").format(target.name))._cancel_on_close = True
         return True
+
+    def reprint_told(self, jobs: list) -> dict:
+        """``reprint``, with a message on screen for what did not go on a plate: the status line alone was missed, the
+        button seemed to do nothing (Benny 25.12)."""
+        out = self.reprint(jobs)
+        if out["missing"] or not out["cases"]:
+            QMessageBox.information(self, tr("again_one"), self.status.text())
+        return out
 
     def reprint(self, jobs: list) -> dict:
         """Failed cases (print log rows) on a plate once more, from the plates kept when they were sent: the same

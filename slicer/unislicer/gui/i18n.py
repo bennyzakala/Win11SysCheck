@@ -250,7 +250,7 @@ STRINGS = {
     "again_one": ("הדפס שוב", "Print again"),
     "again_tip": ("התיקים עולים על פלטה עם אותם מודלים, תמיכות והגדרות שנשלחו. שום דבר לא נשלח למדפסת לבד.", "The cases go onto a plate with the models, supports and settings that were sent. Nothing is sent to a printer by itself."),
     "again_done": ("{} תיקים עלו שוב לפלטה: {}", "{} cases are on a plate again: {}"),
-    "again_missing": ("הפלטה שנשלחה לא נשמרה, צריך לטעון את הקבצים מחדש: {}", "The sent plate was not kept, load the files again: {}"),
+    "again_missing": ("המודלים של הפלטה הזו לא נשמרו (נעשתה בגרסה קודמת, או לפני יותר משלושה חודשים). צריך לטעון את הקבצים מחדש: {}", "The models of this plate were not kept (made with an earlier version, or over three months ago). Load the files again: {}"),
     "again_when": ("עלה שוב לפלטה {}", "On a plate again {}"),
     "exact_title": ("הדפס שוב בדיוק", "Print again exactly"),
     "exact_tip": ("כל הפלטה נשלחת שוב, אותו קובץ הדפסה, בלי לחתוך מחדש. תמיד שואל לפני השליחה.", "The whole plate is sent again, the same print file, not sliced anew. Always asks before sending."),

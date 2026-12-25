@@ -1926,7 +1926,7 @@
  "Print again": "Напечатать ещё раз",
  "The cases go onto a plate with the models, supports and settings that were sent. Nothing is sent to a printer by itself.": "Заказы помещаются на платформу с теми же моделями, поддержками и настройками. На принтер ничего не отправляется само.",
  "{} cases are on a plate again: {}": "Снова на платформе, заказов: {} ({})",
- "The sent plate was not kept, load the files again: {}": "Отправленная платформа не сохранена, загрузите файлы заново: {}",
+ "The models of this plate were not kept (made with an earlier version, or over three months ago). Load the files again: {}": "Модели этой платформы не сохранены (сделана в более ранней версии или больше трёх месяцев назад). Загрузите файлы заново: {}",
  "On a plate again {}": "Снова на платформе {}",
  "Print again exactly": "Напечатать точно так же",
  "The whole plate is sent again, the same print file, not sliced anew. Always asks before sending.": "Вся платформа отправляется снова тем же файлом печати, без новой нарезки. Перед отправкой всегда спрашивает.",

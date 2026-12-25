@@ -444,7 +444,7 @@ class HistoryDialog(QDialog):
         """The chosen cases on a plate in the main window, as they were sent; the window closes to show it."""
         jobs = self.selected()
         self.accept()
-        self.parent().reprint(jobs)
+        self.parent().reprint_told(jobs)
 
     def _exactly(self):
         """The whole plate of the chosen row sent once more, the same print file; asked first."""

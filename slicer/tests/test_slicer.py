@@ -18871,8 +18871,9 @@ def test_a_sent_plate_keeps_a_picture_and_a_light_copy_of_each_model(tmp_path):
     cut.role = "cutter"
     parts = [{"name": "SOD260099001_a.stl", "case": "SOD260099001"}, {"name": "SOD260099001_b.stl", "case": "SOD260099001"},
              {"name": "c.stl", "case": ""}, {"name": "cut", "case": ""}]
-    path = sent_plates.keep_view(where, plate, [a, b, c, cut], parts, today=dt.date(2026, 12, 25))
-    assert path and plate_views.find(where, plate) == path and sent_plates.find(where, plate) == ""
+    path = os.path.join(where, "2026-12", plate + ".view")
+    plate_views.write(path, [a, b, c, cut], parts)                # all that 775 kept of a print file
+    assert plate_views.find(where, plate) == path and sent_plates.find(where, plate) == ""
     index, pics = plate_views.pictures(path)
     assert [p["name"] for p in index] == ["SOD260099001_a.stl", "SOD260099001_b.stl", "c.stl"]
     assert np.allclose(index[1]["size"], [4, 30, 4], atol=0.01)
@@ -18903,8 +18904,8 @@ def _picture_column_check(shared: str) -> None:
     from PySide6.QtCore import QEvent, QPointF, Qt
     from PySide6.QtGui import QMouseEvent
     from PySide6.QtWidgets import QApplication
-    from unislicer import history, plate_views, primitives
-    from unislicer.gui import model_window
+    from unislicer import history, primitives, sent_plates
+    from unislicer.gui import main_window, model_window
     from unislicer.gui.history_dialog import HistoryDialog, folder_of
     from unislicer.gui.main_window import MainWindow
     app = QApplication([])
@@ -18920,10 +18921,10 @@ def _picture_column_check(shared: str) -> None:
         w.add_mesh(primitives.box(6, 6, 5, n))
     if shared:
         w.store.setValue("history_dir", shared)
-    w._log_plate("file", "", "", w.objects)                        # a print file made here: pictures, no whole plate
+    w._log_plate("file", "", "", w.objects)                        # a print file made here is kept whole too, also with no shared folder
     w._keep_thread.join(30)
-    kept = glob.glob((os.path.join(os.path.dirname(shared), "sent") if shared else plate_views.local_root()) + "/*/*")
-    assert [os.path.splitext(k)[1] for k in kept] == [".view"], kept
+    kept = glob.glob((os.path.join(os.path.dirname(shared), "sent") if shared else sent_plates.local_root()) + "/*/*")
+    assert sorted(os.path.splitext(k)[1] for k in kept) == [".json", ".unislicer", ".view"], kept
     history.record_plate(folder_of(w.store), [("SOD260099003_old.stl", "die")], {"via": "network"})
     h = HistoryDialog(w.store, w)
     h.show()
@@ -18959,7 +18960,18 @@ def _picture_column_check(shared: str) -> None:
     h.table.cellClicked.emit(row["SOD260099002"], 2)               # another cell only chooses the row
     h.table.cellClicked.emit(row["SOD260099002"], 0)
     assert opened == [(2, 2), (1, 1)], opened
-    h.done(0)
+    # "Print again" (Benny 25.12: nothing came onto the plate, and nothing said why)
+    told = []
+    main_window.QMessageBox.information = lambda *a: told.append(a[2])
+    w.objects = []
+    h.table.selectRow(row["SOD260099001"])
+    h.again_btn.click()
+    app.processEvents()
+    assert sorted(o.name for o in w.objects) == ["SOD260099001_a.stl", "SOD260099001_b.stl"] and told == []
+    h = HistoryDialog(w.store, w)
+    h.table.selectRow(next(i for i, j in enumerate(h.shown) if j["case"] == "SOD260099003"))
+    h.again_btn.click()
+    assert len(told) == 1 and "SOD260099003" in told[0] and len(w.objects) == 2      # not kept: said on screen
 
 
 @pytest.mark.parametrize("shared", [True, False])

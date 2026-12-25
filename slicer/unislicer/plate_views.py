@@ -1,6 +1,6 @@
 """How the models of a sent plate looked: a small picture of each and a light copy to turn around in 3D, for the print
 history (Benny 25.12). One file per plate, ``<plate>.view``, next to the kept plate (unislicer.sent_plates) and deleted
-with it after three months; a print log kept only on this computer has these files too, though not the whole plates.
+with it after three months; 775 kept only this file, not the whole plate, of a print file or on a computer without a shared log.
 
 The file is a numpy archive: ``index`` (JSON: name and case of each part), and for part i ``p<i>`` (its picture, RGBA),
 ``v<i>`` (corners, 16 bits an axis inside ``b<i>``, its box) and ``f<i>`` (triangles). Only what is asked for is read."""
@@ -11,18 +11,13 @@ import os
 
 import numpy as np
 
-from . import history, project
+from . import project
 from .mesh import Mesh
 
 FACES = 300_000                # nearly every lab model as it is: a jaw stays sharp when it fills the window
 PICTURE = (240, 168)
 _LIGHT = np.array([-0.35, -0.55, 0.76])
 _COLOUR = np.array([0.88, 0.85, 0.80])
-
-
-def local_root() -> str:
-    """Where a computer without a shared log folder keeps them."""
-    return os.path.join(os.path.dirname(history.LOCAL_DIR), "sent")
 
 
 def picture(mesh: Mesh, size: tuple = PICTURE, yaw: float = -62.0, pitch: float = 38.0) -> np.ndarray:
@@ -95,7 +90,7 @@ def find(where: str, plate: str) -> str:
     if not plate:
         return ""
     month = sent_plates._month(plate)
-    for folder in ([os.path.join(where, month)] if where else []) + [os.path.join(local_root(), month), sent_plates.WAITING]:
+    for folder in ([os.path.join(where, month)] if where else []) + [os.path.join(sent_plates.local_root(), month), sent_plates.WAITING]:
         path = os.path.join(folder, plate + ".view")
         if os.path.exists(path):
             return path

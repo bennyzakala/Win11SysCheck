@@ -4,6 +4,9 @@ printed again from the very models, supports and settings that were sent - next 
 which part belongs to which case. Never inside the production folders. The print file itself is kept too, with its
 checksum, so the whole plate can be printed again exactly, without slicing it anew.
 
+A print log kept only on this computer has its plates in ~/.unislicer/sent, without the print files (its own disk is
+not filled with them). A plate made only as a print file is kept as well, so "Print again" works for it too (Benny 25.12).
+
 A plate whose folder cannot be reached waits in ~/.unislicer/sent_waiting and moves later. Only copies this computer
 made are ever deleted, by the date in their own name; the print log itself is kept for ever."""
 from __future__ import annotations
@@ -27,11 +30,15 @@ _lock = threading.Lock()
 
 
 def root(log_folder: str) -> str:
-    """The folder of kept plates for a print log folder; "" for the log kept only on this computer (its own disk
-    is not filled with them)."""
+    """The lab's folder of kept plates for a print log folder; "" for a log kept only on this computer (local_root)."""
     if not log_folder or os.path.normcase(os.path.abspath(log_folder)) == os.path.normcase(os.path.abspath(history.LOCAL_DIR)):
         return ""
     return os.path.join(os.path.dirname(os.path.normpath(log_folder)), "sent")
+
+
+def local_root() -> str:
+    """Where a computer without a shared log folder keeps its plates."""
+    return os.path.join(os.path.dirname(history.LOCAL_DIR), "sent")
 
 
 def _month(plate: str) -> str:
@@ -75,9 +82,12 @@ def keep(where: str, plate: str, objects: list, state: dict, parts: list, today:
          printed: dict | None = None) -> str:
     """Keep one sent plate; the folder it went to ("" when it could not be kept). ``objects`` are copies made when it
     was sent, ``parts`` = [{"name", "case", "teeth", "day", "path"}] in their order. ``printed`` = the print file: {"path",
-    "name" (on the printer), "time_s"...}. Runs on a thread; never raises."""
-    if not where or not plate:
+    "name" (on the printer), "time_s"...}. No ``where`` = this computer's own folder, without the print file. Runs on a
+    thread; never raises."""
+    if not plate:
         return ""
+    if not where:
+        where, printed = local_root(), None
     with _lock:
         for folder in (os.path.join(where, _month(plate)), WAITING):
             try:
@@ -89,26 +99,12 @@ def keep(where: str, plate: str, objects: list, state: dict, parts: list, today:
             if folder == WAITING:
                 _trim_waiting()
             elif folder:
-                _move_waiting(where)
+                if where != local_root():                # what waits for the lab's folder stays waiting for it
+                    _move_waiting(where)
                 clean(where, today)
         except Exception:
             pass
         return folder
-
-
-def keep_view(where: str, plate: str, objects: list, parts: list, today: _dt.date | None = None) -> str:
-    """Only the pictures and light 3D copies of a sent plate, for the print history: a plate made as a print file, or
-    sent from a computer without a shared log folder ("" = kept in its own ~/.unislicer/sent). Never raises."""
-    from . import plate_views
-    where = where or plate_views.local_root()
-    path = os.path.join(where, _month(plate), plate + ".view")
-    with _lock:
-        try:
-            plate_views.write(path, objects, parts)
-            clean(where, today)
-            return path
-        except Exception:
-            return ""
 
 
 def _trim_waiting() -> None:
@@ -167,7 +163,7 @@ def clean(where: str, today: _dt.date | None = None) -> list:
 
 def find(where: str, plate: str) -> str:
     """The kept project file of a plate, "" when there is none (sent before this version, or over three months)."""
-    for folder in ([os.path.join(where, _month(plate))] if where else []) + [WAITING]:
+    for folder in ([os.path.join(where, _month(plate))] if where else []) + [os.path.join(local_root(), _month(plate)), WAITING]:
         base = os.path.join(folder, plate)
         if os.path.exists(base + ".json") and os.path.exists(base + ".unislicer"):
             return base + ".unislicer"
