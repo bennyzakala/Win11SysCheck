@@ -10042,7 +10042,8 @@ class MainWindow(QMainWindow):
                 parts.append((o.name or "", "" if kind in ("auto", "plate") else kind,
                               history.doctor_of(self._model_path.get(o.uid, "")), case, teeth))
             info = {"via": via, "printer": printer or prof.get("name", ""), "ip": ip, "profile": prof.get("name", ""),
-                    "material": material or mat.get("name", ""), "lot": lot, "version": __version__, "file": file}
+                    "material": material or mat.get("name", ""), "lot": lot, "version": __version__, "file": file,
+                    "sent_file": file}                   # each row's "file" becomes its own part's name
             if pcfg.get("technology") == "sla" and via != "formlabs":
                 info.update(layer_mm=pcfg.get("sla_layer_height"), exposure_s=pcfg.get("exposure_time"))
             if setting:

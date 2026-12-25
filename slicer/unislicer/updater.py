@@ -14,6 +14,7 @@ REPO = "bennyzakala/Win11SysCheck"
 TAG = "unislicer-latest"
 API = f"https://api.github.com/repos/{REPO}/releases/tags/{TAG}"
 ASSET = "UniSlicer-Setup.exe"
+MARKER_ASSET = "UniSlicerMarker-Setup.exe"          # the small program that marks failed prints (unislicer.marker)
 FILES = f"https://github.com/{REPO}/releases/download/{TAG}/"
 
 
@@ -24,6 +25,18 @@ def build_commit() -> str:
         return str(getattr(_build, "COMMIT", "") or "")
     except Exception:
         return ""
+
+
+def latest_marker(timeout: float = 10.0) -> dict | None:
+    """The published UniSlicer Marker, as ``latest`` gives UniSlicer; None when it is not there."""
+    req = urllib.request.Request(FILES + "latest.json", headers={"User-Agent": "UniSlicer-updater"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        d = json.loads(resp.read().decode("utf-8-sig"))
+    m = d.get("marker")
+    if not isinstance(m, dict):
+        return None
+    return {"commit": str(m["code"]), "date": str(d.get("date", "")), "url": FILES + MARKER_ASSET, "size": int(m["size"]),
+            "sha256": str(m["sha256"]).lower(), "name": MARKER_ASSET}
 
 
 def latest(timeout: float = 10.0) -> dict | None:
@@ -78,7 +91,7 @@ def download(info: dict, dest_dir: str, progress=None, cancelled=None) -> str:
     if not info.get("sha256") and not info.get("size"):
         raise OSError("the update cannot be checked (no size or fingerprint published)")
     os.makedirs(dest_dir, exist_ok=True)
-    path = os.path.join(dest_dir, ASSET)
+    path = os.path.join(dest_dir, info.get("name") or ASSET)
     part = path + ".part"
     req = urllib.request.Request(info["url"], headers={"User-Agent": "UniSlicer-updater"})
     with urllib.request.urlopen(req, timeout=60) as resp, open(part, "wb") as out:

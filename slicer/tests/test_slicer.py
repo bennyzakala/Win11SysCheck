@@ -19093,3 +19093,134 @@ def test_models_one_millimetre_apart_are_never_called_touching():
         m = small.translated([5, 5, z])
         maps = {1: collision.ColumnMap(big), 2: collision.ColumnMap(m)}
         assert bool(collision.colliding_pairs(maps, 0.5, lambda i, j, spots: collision.close_look(big, m, spots))) is expect, z
+
+
+def test_the_marker_lists_the_plates_that_wait(tmp_path):
+    """UniSlicer Marker (Benny 25.12): ended plates first; its own look sees an end when no UniSlicer is open."""
+    import datetime as dt
+    from unislicer import fleet, history, marker
+    log, own = str(tmp_path / "log"), str(tmp_path / "own")
+    now = dt.datetime.now().replace(microsecond=0)
+
+    def plate(name, ago, via="network", **kw):
+        info = {"via": via, "printer": name, "ip": "10.0.0." + name[-1], "sent_file": name + ".prz", "est_min": 60, **kw}
+        return history.record_plate(log, [(f"SOD26009900{ago % 10}_UpperJaw.stl", "model")], info,
+                                    now=now - dt.timedelta(minutes=ago))[0]
+    old, a, b, c = plate("P1", 3000), plate("P1", 101), plate("P2", 82), plate("P3", 33, via="file")
+    done = plate("P4", 204)
+    history.mark(log, [done["id"]], "ok")
+    history.finished(log, a["plate"], 60, how="seen", ended=(now - dt.timedelta(minutes=30)).timestamp())
+
+    def look(kind, at, since=now - dt.timedelta(days=1)):
+        card = fleet.Card("k2", "P2", "Phrozen", "10.0.0.2", kind=kind, file="P2.prz", remaining_s=600, percent=50)
+        got = marker.plates(history.read_all(log), [card], since.isoformat(), own, at.timestamp())
+        return [(p.id, p.kind, p.card is not None) for p in got], got
+    assert look("printing", now)[0] == [(a["plate"], "ended", False), (b["plate"], "sent", True), (c["plate"], "file", False)]
+    look("done", now + dt.timedelta(minutes=1))                    # one look may be wrong: the next one decides
+    rows, got = look("done", now + dt.timedelta(minutes=2))
+    assert (b["plate"], "ended", False) in rows and rows[-1][0] == c["plate"], rows
+    assert look("idle", now + dt.timedelta(minutes=4))[0] == rows                 # and stays ended
+    assert old["plate"] in [r[0] for r in look("idle", now, now - dt.timedelta(days=5))[0]]
+    assert all("end_how" not in j or j["plate"] == a["plate"] or not j["end_how"] for j in history.read_all(log))
+    assert marker.model_name("X-SOD260053582-044-E-UnsectionedModel_LowerJaw_fixed.stl") == ("mk_lower", "")
+    assert marker.model_name("X-SOD260053582_Tooth_27.stl") == ("mk_die", "27")
+    assert marker.model_name("X-SOD260053582-044-P-46-crown_cad.stl") == ("", "46-crown_cad")
+
+
+def _marker_window_check(tmp: str) -> None:
+    import datetime as dt
+    import time
+    from PySide6.QtCore import QEvent, QPointF, QSettings, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QApplication, QPushButton
+    from unislicer import history, primitives, sent_plates
+    from unislicer.gui import i18n, marker_window, theme
+    from unislicer.scene import SceneObject
+    log = os.path.join(tmp, "unislicer", "history")
+    names = ["SOD260099001_UpperJaw.stl", "SOD260099001_LowerJaw.stl", "SOD260099002_Tooth_26.stl"]
+    objs = []
+    for n, x in zip(names, (10, 80, 150)):
+        o = SceneObject(primitives.box(40, 30, 10).translated([x, 20, 0]))
+        o.name = n
+        objs.append(o)
+    row = history.record_plate(log, [(n, "model") for n in names], {
+        "via": "network", "printer": "XL1", "profile": "Phrozen Sonic XL 4K Plus (dental)", "est_min": 60},
+        now=dt.datetime.now() - dt.timedelta(minutes=90))[0]
+    history.finished(log, row["plate"], 60, how="seen", ended=time.time() - 600)
+    sent_plates.keep(sent_plates.root(log), row["plate"], objs, {}, [{"name": n, "case": history.case_of(n)} for n in names])
+    app = QApplication([])
+    i18n.set_language("he")
+    theme.set_theme("neon")
+    theme.apply(app)
+    st = QSettings(os.path.join(tmp, "m.ini"), QSettings.IniFormat)
+    st.setValue("history_dir", log)
+    w = marker_window.MarkerWindow(st)
+    assert os.path.normpath(st.value("zoe_status")) == os.path.normpath(os.path.join(tmp, "unislicer", "status"))
+    w.show()
+
+    def until(ok, what):
+        end = time.time() + 40
+        while not ok():
+            assert time.time() < end, what
+            app.processEvents()
+            time.sleep(0.01)
+    until(lambda: w.plates and w.plates[0].id in w.reader.models, "the plate and its models")
+    w.open_plate(w.plates[0])
+    v = w.view
+    assert len(v.models) == 3 and v.models[0]["pic"] is not None and v.size_mm[0] > 150
+    assert np.allclose(v.models[1]["lo"], [80, 20], atol=0.01), v.models[1]["lo"]
+
+    def press(i):
+        at = v.rect_of(i).center()
+        app.sendEvent(v, QMouseEvent(QEvent.MouseButtonPress, at, v.mapToGlobal(at), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+        return w.popup.findChildren(QPushButton)
+    left = v.rect_of(0).x()
+    w._turn()
+    assert v.rect_of(0).x() > left and v.model_at(v.rect_of(2).center()) == 2
+    w._turn()
+    press(1)[0].click()                                            # "a support broke"
+    press(2)[0].click()
+    assert v.bad == {1, 2} and not history.read_all(log)[0].get("result")      # nothing written yet
+    press(2)[0].click()                                            # a wrong touch, taken back
+    assert v.bad == {1}
+    again = marker_window.MarkerWindow(st)                         # closed in the middle: the marks are still there
+    assert len(again.drafts[row["plate"]]) == 1
+    again.close()
+    w.finish()
+    jobs = {j["case"]: j for j in history.read_all(log)}
+    assert (jobs["SOD260099001"]["result"], jobs["SOD260099001"]["failed_models"]) == ("failed", [1])
+    assert jobs["SOD260099002"]["result"] == "ok" and w.pages.currentIndex() == 0 and not w.drafts
+    until(lambda: not w.plates, "a marked plate leaves the list")
+    st.setValue("history_dir", os.path.join(tmp, "nowhere"))       # the server is off: said, nothing breaks
+    w.reader.look()
+    until(lambda: "nowhere" in w.said.text(), "the folder that cannot be reached is said")
+    w.close()
+
+
+def test_the_marker_window_marks_one_model_and_the_rest_good(tmp_path):
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
+            "import test_slicer; test_slicer._marker_window_check(sys.argv[1]); print('ok'); test_slicer._end_now()")
+    home = tmp_path / "home"
+    home.mkdir(exist_ok=True)
+    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), UNISLICER_ISOLATED_SETTINGS="1", UNISLICER_NO_SEED="1",
+               UNISLICER_AGENT_FILE=str(home / "agent.json"))
+    r = subprocess.run([sys.executable, "-c", code, str(tmp_path)], cwd=root, env=env, capture_output=True, text=True, timeout=200)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-1500:] + r.stderr[-3000:]
+
+
+def test_the_marker_is_offered_only_its_own_updates(monkeypatch):
+    import io
+    import json
+    from tools import marker_code
+    from unislicer import updater
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    assert all(os.path.isfile(os.path.join(root, f)) for f in marker_code.FILES) and len(marker_code.code()) == 16
+    d = {"commit": "c", "date": "", "size": 5, "sha256": "aa", "marker": {"code": "m2", "size": 7, "sha256": "BB"}}
+    monkeypatch.setattr(updater.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(json.dumps(d).encode()))
+    info = updater.latest_marker()
+    assert info["url"].endswith("/UniSlicerMarker-Setup.exe") and (info["size"], info["sha256"]) == (7, "bb")
+    assert updater.newer(info, "m1") and not updater.newer(info, "m2")
+    del d["marker"]
+    assert updater.latest_marker() is None
