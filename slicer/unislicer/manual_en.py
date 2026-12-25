@@ -219,7 +219,7 @@ button in the top bar shows how many plates nobody marked yet. Mark each case go
 plate in one click. A print that ended well before its estimate gets a warning; an end nobody saw (UniSlicer was closed)
 is said so, never guessed.</li>
 <li>Printing again - in {t:res_title} one button puts only the failed cases on a plate, and in {t:hist_menu} the button
-{t:again_one} does it for the chosen cases - with the models, supports, printer, resin and settings that were sent.
+{t:again_one} does it for the chosen cases (click a case's picture to print only one of its models again) - with the models, supports, printer, resin and settings that were sent.
 Nothing is sent by itself. For this every plate sent to a printer or saved as a print file is kept for three months next
 to the shared log, or on this computer when no shared folder was chosen.</li>
 <li>{t:exact_title} - the whole plate is sent again, the same print file, not sliced anew: in {t:hist_menu}, or in

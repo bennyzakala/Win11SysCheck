@@ -1940,5 +1940,7 @@
  "Loading the model…": "جارٍ تحميل النموذج…",
  "The model cannot be shown": "لا يمكن عرض النموذج",
  "Drag to turn · drag with the right button to move · wheel to zoom": "السحب يدير · السحب بالزر الأيمن يحرّك · العجلة للتقريب",
+ "Print this model again": "اطبع هذا النموذج مرة أخرى",
+ "Print all the models again": "اطبع كل النماذج مرة أخرى",
  "Whole model": "النموذج كاملاً"
 }

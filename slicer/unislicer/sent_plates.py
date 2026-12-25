@@ -201,15 +201,19 @@ def fetch_print(path: str, to: str) -> None:
 
 def take(path: str, jobs: list) -> tuple[list, dict]:
     """([(part, what the note beside it says)], settings) of the ``jobs`` (print log rows) on a kept plate: every part
-    of their cases, and the plate's cutters (they cut these models too)."""
+    of their cases, and the plate's cutters (they cut these models too). A job with "only" = [0, 2...]: just these of its
+    models, counted as the print history's 3D window shows them (plate_views)."""
     objects, state = project.load(path)
     with open(path[:-len(".unislicer")] + ".json", encoding="utf-8") as fh:
         parts = json.load(fh)["parts"]
-    cases = {j.get("case") for j in jobs if j.get("case")}
-    files = {j.get("file") for j in jobs if not j.get("case")}
-    out = []
+    want = {(j.get("case") or "", "" if j.get("case") else j.get("file")): j.get("only") for j in jobs}
+    out, seen = [], {}
     for o, p in zip(objects, parts):
-        if p["case"] in cases if p.get("case") else os.path.basename(p.get("name", "")) in files:
+        key = (p.get("case") or "", "" if p.get("case") else os.path.basename(p.get("name", "")))
+        if key not in want or o.role == "cutter" or not len(o.mesh.faces):
+            continue
+        n = seen[key] = seen.get(key, -1) + 1
+        if want[key] is None or n in want[key]:
             out.append((o, p))
     if out:
         out += [(o, p) for o, p in zip(objects, parts) if o.role == "cutter"]

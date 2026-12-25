@@ -219,7 +219,7 @@ class HistoryDialog(QDialog):
             acts.addWidget(b)
         self.again_btn = QPushButton(tr("again_one"))
         self.again_btn.setToolTip(tr("again_tip"))
-        self.again_btn.clicked.connect(self._again)
+        self.again_btn.clicked.connect(lambda: self._again())
         self.again_btn.setVisible(hasattr(parent, "reprint"))
         acts.addWidget(self.again_btn)
         self.exact_btn = QPushButton(tr("exact_title") + "…")
@@ -355,11 +355,14 @@ class HistoryDialog(QDialog):
             return
         from .. import plate_views
         from .model_window import ModelWindow
-        job, path = dict(self.shown[row]), got[0]
+        job, path, chosen = dict(self.shown[row]), got[0], []
         d = ModelWindow(" · ".join(x for x in (job.get("case") or job.get("file", ""), kind_text(job)) if x),
-                        lambda: plate_views.models(path, job), self)
+                        lambda: plate_views.models(path, job), self,
+                        again=chosen.append if hasattr(self.parent(), "reprint_told") else None)
         d.exec()
         d.deleteLater()
+        if chosen:                                             # "Print again" there: this model only, or all of the case
+            self._again([job if chosen[0] is None else dict(job, only=[chosen[0]])])
 
     def selected(self) -> list:
         rows = sorted({i.row() for i in self.table.selectionModel().selectedIndexes()})
@@ -440,9 +443,9 @@ class HistoryDialog(QDialog):
             self._tell_zoe(todo, "ok")
         self._fill()
 
-    def _again(self):
+    def _again(self, jobs=None):
         """The chosen cases on a plate in the main window, as they were sent; the window closes to show it."""
-        jobs = self.selected()
+        jobs = jobs or self.selected()
         self.accept()
         self.parent().reprint_told(jobs)
 

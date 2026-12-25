@@ -186,6 +186,8 @@ STRINGS = {
     "mv_failed": ("אי אפשר להציג את המודל", "The model cannot be shown"),
     "mv_hint": ("גרירה מסובבת · גרירה בכפתור הימני מזיזה · הגלגלת מקרבת ומרחיקה", "Drag to turn \u00b7 drag with the right button to move \u00b7 wheel to zoom"),
     "mv_whole": ("כל המודל", "Whole model"),
+    "mv_again_this": ("הדפס שוב את המודל הזה", "Print this model again"),
+    "mv_again_all": ("הדפס שוב את כל המודלים", "Print all the models again"),
     "mv_all": ("הכול", "All"),
     "hist_c_case": ("קוד תיק", "Case code"),
     "hist_c_kind": ("סוג", "Type"),

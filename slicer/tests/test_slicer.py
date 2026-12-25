@@ -18968,6 +18968,22 @@ def _picture_column_check(shared: str) -> None:
     h.again_btn.click()
     app.processEvents()
     assert sorted(o.name for o in w.objects) == ["SOD260099001_a.stl", "SOD260099001_b.stl"] and told == []
+    # from the 3D window: only the model shown there, or all of the case (Benny 25.12)
+    for which, names in ((1, ["SOD260099001_b.stl"]), (-1, ["SOD260099001_a.stl", "SOD260099001_b.stl"])):
+        def choose(self):
+            wait(lambda: self.models)
+            assert self.again_btn.isEnabled()
+            self.show_models(which)
+            self.again_btn.click()
+        model_window.ModelWindow.exec = choose
+        w.objects = []
+        h = HistoryDialog(w.store, w)
+        h.show()
+        r = next(i for i, j in enumerate(h.shown) if j["case"] == "SOD260099001")
+        wait(lambda: h._picture(r))
+        h.table.cellClicked.emit(r, 0)
+        app.processEvents()
+        assert sorted(o.name for o in w.objects) == names and told == [] and not h.isVisible()
     h = HistoryDialog(w.store, w)
     h.table.selectRow(next(i for i, j in enumerate(h.shown) if j["case"] == "SOD260099003"))
     h.again_btn.click()

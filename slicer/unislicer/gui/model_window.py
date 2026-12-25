@@ -66,9 +66,10 @@ class _Load(QThread):
 
 
 class ModelWindow(QDialog):
-    """``load()`` gives the models (unislicer.plate_views.models), called on a thread: they may be on the server."""
+    """``load()`` gives the models (unislicer.plate_views.models), called on a thread: they may be on the server.
+    ``again(which)`` puts the models shown on a plate once more: one of them, or all (None)."""
 
-    def __init__(self, title: str, load, parent=None):
+    def __init__(self, title: str, load, parent=None, again=None):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setWindowFlag(Qt.WindowMaximizeButtonHint, True)
@@ -98,6 +99,14 @@ class ModelWindow(QDialog):
         whole = QPushButton(theme.icon("fit", theme.TEXT, 16), tr("mv_whole"))
         whole.clicked.connect(self.home)
         foot.addWidget(whole)
+        self.again_btn = QPushButton(tr("again_one"))
+        self.again_btn.setObjectName("Primary")
+        self.again_btn.setToolTip(tr("again_tip"))
+        self.again_btn.clicked.connect(self._again)
+        self.again_btn.setEnabled(False)                    # until the models are read
+        self.again_btn.setVisible(again is not None)
+        self._on_again, self.which = again, -1
+        foot.addWidget(self.again_btn)
         close = QPushButton(tr("close"))
         close.clicked.connect(self.accept)
         foot.addWidget(close)
@@ -130,7 +139,11 @@ class ModelWindow(QDialog):
         self.show_models(-1)
 
     def show_models(self, which: int) -> None:
-        """All the models side by side (-1), or one of them."""
+        """All the models side by side (-1), or one of them; "Print again" is for what is shown."""
+        self.which = which
+        self.again_btn.setEnabled(True)
+        if len(self.models) > 1:
+            self.again_btn.setText(tr("mv_again_all" if which < 0 else "mv_again_this"))
         for uid in list(self.view.objects):
             self.view.remove_object(uid)
         x = 0.0
@@ -143,6 +156,10 @@ class ModelWindow(QDialog):
             self.view.set_object(i, m, at)
             x += hi[0] - lo[0] + GAP
         self.home()
+
+    def _again(self) -> None:
+        self.accept()
+        self._on_again(None if self.which < 0 else self.which)
 
     def home(self) -> None:
         self.view.camera.yaw, self.view.camera.pitch = -62.0, 38.0       # as in the small picture
