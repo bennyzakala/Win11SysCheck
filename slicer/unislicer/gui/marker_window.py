@@ -733,7 +733,7 @@ def run() -> int:
     settings, state = store(), {}
     theme.set_theme("neon")
     theme.apply(app)
-    app.setWindowIcon(theme.app_icon())
+    app.setWindowIcon(theme.app_icon("marker_icon.png"))
     if smoke:
         settings.setValue("history_dir", os.path.join(os.path.expanduser("~"), ".unislicer", "history"))
 

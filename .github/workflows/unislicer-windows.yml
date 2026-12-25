@@ -93,11 +93,11 @@ jobs:
           UNISLICER_SMOKE_TEST: "1"
         run: |
           pyinstaller --noconfirm --clean --windowed --name UniSlicerMarker `
-            --icon packaging/unislicer.ico `
+            --icon packaging/marker.ico `
             --add-data "unislicer/profiles;unislicer/profiles" `
             --add-data "unislicer/remote_config.json;unislicer" `
             --add-data "unislicer/gui/brand/printers;unislicer/gui/brand/printers" `
-            --add-data "unislicer/gui/brand/app_icon.png;unislicer/gui/brand" `
+            --add-data "unislicer/gui/brand/marker_icon.png;unislicer/gui/brand" `
             --add-data "unislicer/gui/lang;unislicer/gui/lang" `
             --exclude-module OpenGL --exclude-module av --exclude-module shapely --exclude-module PIL run_marker.py
           if ($LASTEXITCODE -ne 0) { throw 'PyInstaller (marker) failed' }

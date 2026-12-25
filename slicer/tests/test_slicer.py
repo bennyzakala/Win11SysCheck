@@ -19210,6 +19210,21 @@ def test_the_marker_window_marks_one_model_and_the_rest_good(tmp_path):
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-1500:] + r.stderr[-3000:]
 
 
+def test_the_marker_has_its_own_icon():
+    """UniSlicer Marker must not look like UniSlicer on the desktop (Benny 25.12): the exe, the installer and the window
+    take marker.ico / marker_icon.png."""
+    from PIL import Image
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    ico = Image.open(os.path.join(root, "packaging", "marker.ico"))
+    assert {(16, 16), (24, 24), (32, 32), (48, 48), (256, 256)} <= set(ico.ico.sizes())
+    brand = os.path.join(root, "unislicer", "gui", "brand")
+    a, b = (np.asarray(Image.open(os.path.join(brand, n)).convert("RGB"), dtype=int) for n in ("marker_icon.png", "app_icon.png"))
+    assert a.shape == b.shape and (np.abs(a - b).sum(axis=2) > 60).mean() > 0.2
+    read = lambda *p: open(os.path.join(root, *p), encoding="utf-8-sig").read()
+    assert "SetupIconFile=marker.ico" in read("packaging", "marker.iss")
+    assert 'app_icon("marker_icon.png")' in read("unislicer", "gui", "marker_window.py")
+
+
 def test_the_marker_is_offered_only_its_own_updates(monkeypatch):
     import io
     import json
