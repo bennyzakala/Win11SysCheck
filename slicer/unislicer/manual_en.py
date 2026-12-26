@@ -101,6 +101,10 @@ file format and the exposure settings follow the printer. The full list of print
 exposure and motion come from the table for the printer and the layer height.</p>
 <p>Under {t:quality} you choose the layer height. Every setting you change is kept; you can save the combination
 as your own profile ({t:save_printer} / {t:save_material}).</p>
+<p><b>Stratasys (PolyJet):</b> the send button is {t:gc_btn} instead: each model opens in GrabCAD Print as its own file, with
+no slicing first. The shade does not pass in the file, so the window lists the shade to pick there, in Model Settings, for each
+model. GrabCAD lays the models out on the tray by itself, and UniSlicer sends nothing to the printer. The base and teeth of one
+denture, loaded together, become one model exactly as designed.</p>
 <p><b>Formlabs:</b> Formlabs printers print only jobs PreForm prepared. Choose the printer and the resin (such as
 Grey V5 or White V5), arrange in UniSlicer, and send with {t:more} → {t:more_g_printers} → {t:fl_menu} (chapter 12).</p>
 """),

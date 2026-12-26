@@ -1,11 +1,9 @@
 """Dental shades for multi-material (PolyJet / TrueDent) dentures, crowns and bridges.
 
 Tooth shades follow the VITA classical scale with the "T" prefix GrabCAD Print uses for TrueDent
-(A1 -> TA1), including the darker shades added in 2025 (TA3.5-TD4). Gingiva (denture base) shades are
-the usual clinical range from light pink to dark ethnic tones plus a light brown, each in four
-translucency levels. The display colours are sRGB approximations for the screen only; what prints is
-the shade name, which GrabCAD Print maps to its own formulations. Names live in this one table so they
-can be matched exactly to a lab's GrabCAD library later.
+(A1 -> TA1), including the darker shades added in 2025 (TA3.5-TD4). Gingiva (denture base) shades
+are the six of GrabCAD Print. The display colours are sRGB approximations for the screen only; what prints is
+the shade picked in GrabCAD Print, which does not take it from the file.
 
 A denture that arrives as one file usually holds the base and every tooth as separate shells:
 :func:`split_denture` separates them, keeps the base as gingiva and numbers the teeth along the arch."""
@@ -44,33 +42,30 @@ TOOTH_SHADES = [
     _t("TD2", (228, 216, 194), "D"), _t("TD3", (218, 202, 176), "D"), _t("TD4", (214, 198, 166), "D"),
 ]
 
+# the six gingiva shades GrabCAD Print offers for TrueDent, by its own names (read in its Model Settings 26.12)
 GINGIVA_BASE = [
-    ("Light Pink", "ורוד בהיר", (242, 168, 176)),
-    ("Pink", "ורוד", (232, 142, 152)),
-    ("Medium Pink", "ורוד בינוני", (218, 118, 130)),
-    ("Dark Pink", "ורוד כהה", (198, 92, 106)),
-    ("Red Pink", "ורוד-אדום", (185, 71, 90)),
-    ("Veined Pink", "ורוד עם ורידים", (217, 128, 138)),
-    ("Clear Pink", "ורוד שקוף", (240, 194, 198)),
-    ("Light Ethnic", "אתני בהיר", (185, 122, 110)),
-    ("Medium Ethnic", "אתני בינוני", (156, 93, 83)),
-    ("Dark Ethnic", "אתני כהה", (122, 68, 64)),
-    ("Light Brown", "חום בהיר", (168, 122, 92)),
+    ("Intense Pink", "ורוד עז", (240, 127, 115)),
+    ("Light Pink", "ורוד בהיר", (241, 132, 113)),
+    ("Pink", "ורוד", (243, 142, 124)),
+    ("Light Brown", "חום בהיר", (173, 132, 108)),
+    ("Light Purple", "סגול בהיר", (144, 108, 87)),
+    ("TrueDent Clear", "שקוף", (245, 245, 245)),
 ]
-TRANSLUCENCY = (1, 2, 3, 4)          # 1 = most opaque ... 4 = most translucent
+GINGIVA_SHADES = [Shade(n, "gingiva", rgb, f"{he} · {n}", n) for n, he, rgb in GINGIVA_BASE]
 
-
-def gingiva_code(name: str, level: int = 2) -> str:
-    return f"G {name} T{int(level)}"
-
-
-GINGIVA_SHADES = [Shade(gingiva_code(n, t), "gingiva", rgb, f"{he} T{t}", f"{n} T{t}")
-                  for n, he, rgb in GINGIVA_BASE for t in TRANSLUCENCY]
-ALL = {s.code: s for s in TOOTH_SHADES + GINGIVA_SHADES}
+# the made-up names used until 26.12 ("G Pink T2"): still read from older projects and shown, never offered; which
+# real shade each one should be is for a person to choose
+_OLD_GINGIVA = {"Light Pink": (242, 168, 176), "Pink": (232, 142, 152), "Medium Pink": (218, 118, 130),
+                "Dark Pink": (198, 92, 106), "Red Pink": (185, 71, 90), "Veined Pink": (217, 128, 138),
+                "Clear Pink": (240, 194, 198), "Light Ethnic": (185, 122, 110), "Medium Ethnic": (156, 93, 83),
+                "Dark Ethnic": (122, 68, 64), "Light Brown": (168, 122, 92)}
+OLD_GINGIVA_SHADES = [Shade(f"G {n} T{k}", "gingiva", rgb, f"G {n} T{k}", f"G {n} T{k}")
+                      for n, rgb in _OLD_GINGIVA.items() for k in (1, 2, 3, 4)]
+ALL = {s.code: s for s in TOOTH_SHADES + GINGIVA_SHADES + OLD_GINGIVA_SHADES}
 INCISAL = ("off", "low", "medium", "high")      # incisal translucency (TrueVoxel, GrabCAD Print 1.115+)
 
 DEFAULT_TOOTH = "TA2"
-DEFAULT_GINGIVA = gingiva_code("Pink", 2)
+DEFAULT_GINGIVA = "Pink"
 
 
 def find(code: str) -> Shade | None:
@@ -91,15 +86,17 @@ def find(code: str) -> Shade | None:
     return None
 
 
+def in_grabcad(code: str) -> bool:
+    """Whether GrabCAD Print offers this shade by this name."""
+    s = find(code)
+    return s is not None and s not in OLD_GINGIVA_SHADES
+
+
 def display_rgb(code: str) -> tuple | None:
     s = find(code)
     if s is None:
         return None
     r, g, b = s.rgb
-    if s.kind == "gingiva":             # more translucent: a little lighter on screen
-        level = int(s.code.rsplit("T", 1)[-1]) if s.code[-1].isdigit() else 2
-        mix = (level - 1) * 0.07
-        r, g, b = (int(c + (255 - c) * mix) for c in (r, g, b))
     return (r / 255.0, g / 255.0, b / 255.0)
 
 

@@ -1674,7 +1674,7 @@ class MainWindow(QMainWindow):
         self.slice_info.hide()
         al.addWidget(self.slice_info, 0, Qt.AlignLeading)
         # three equal buttons, a picture over one word each (the lab chose it 23.12)
-        words = [tr(k) for k in ("slice", "cancel", "action_export", "net_send_btn")]
+        words = [tr(k) for k in ("slice", "cancel", "action_export", "net_send_btn", "gc_btn")]
         self.slice_btn = ActionButton("layers", tr("slice"), words)
         self.slice_btn.setObjectName("Primary")
         self.slice_btn.clicked.connect(lambda: self._act("slice", "button", self.slice_or_cancel))
@@ -2037,6 +2037,7 @@ class MainWindow(QMainWindow):
             added += group
         if not added:
             return
+        added = self._join_dentures(added)
         self._open_up(added, kinds)
         self._arrange_added(added)
         self._objects_changed()
@@ -2139,6 +2140,9 @@ class MainWindow(QMainWindow):
             self._import_project_filaments(meshes)
             loaded += new_objs
             self._breathe()
+        loaded = self._join_dentures(loaded)
+        if added is not None and added not in loaded:
+            added = loaded[-1]
         self._open_up(loaded)                     # crowns and bridges: opening up, before arranging
         if added is not None:
             self._warm_outlines(self.objects)
@@ -2223,6 +2227,88 @@ class MainWindow(QMainWindow):
         if turned:
             self.status.setText(tr("auto_turn_done").format(turned))
         return turned
+
+    # ================================================================ dentures: base and teeth as one
+    def _is_stratasys(self) -> bool:
+        return profiles.load("printers").get(self.settings.printer_id, {}).get("vendor") == "Stratasys"
+
+    def _join_dentures(self, objs, allow_open: bool = False) -> list:
+        """A printer that prints a denture in one go (PolyJet): its base and teeth, separate files in the same
+        coordinates, become one model exactly as designed, each still with its own shade - laid out as separate
+        models they came apart (Benny 26.12). Only parts still lying as in their files. A part with holes waits
+        until these are closed (``_on_closed`` comes back here): closing them changes its faces, and the shades'
+        regions would be lost. Returns ``objs`` with each joined model in place of its parts."""
+        if self.settings.config()["sla_process"] != "polyjet":
+            return objs
+        from .. import denture_join
+        parts = [o for o in objs if o.role != "cutter" and o in self.objects and o.__dict__.get("_design_box")
+                 and denture_join.candidate(o.name) and not o.labels and not len(o.drain_holes)]
+        if len(parts) < 2:
+            return objs
+
+        def offset(o):
+            lo, hi = o.__dict__["_design_box"]
+            return (lo + hi) / 2                      # the mesh is centred on its own origin
+        found = self._in_background(lambda: denture_join.groups(
+            [(denture_join.case_key(o.name), o.mesh, offset(o)) for o in parts]))
+        out, done = list(objs), 0
+        for group in found:
+            group = [parts[i] for i in group]
+            back = np.linalg.inv(group[0].matrix()[:3, :3])
+            rel = [o.matrix()[:3, :3] @ back for o in group[1:]]
+            if any(not np.allclose(m[2], [0, 0, 1]) or not np.allclose(m[:, 2], [0, 0, 1])
+                   or not np.isclose(np.linalg.det(m), 1) for m in rel):
+                continue                              # tilted or scaled on their own: left as the user has them
+            #                                           (a turn about the vertical is only how the layout laid them)
+            if not allow_open and not all(o.mesh.is_watertight() for o in group):
+                continue
+            if allow_open and not done:
+                self._push_undo()                     # (while loading, the load itself is the one undo step)
+            new = self._denture_of(group, [offset(o) for o in group])
+            at = min(self.objects.index(o) for o in group)
+            for o in group:
+                self.objects.remove(o)
+                self.viewer.remove_object(o.uid)
+            self.objects.insert(at, new)
+            at = min(out.index(o) for o in group)
+            out = [o for o in out if o not in group]
+            out.insert(at, new)
+            done += 1
+        if done:
+            self.status.setText(tr("denture_joined").format(done))
+        return out
+
+    def _denture_of(self, group, offsets) -> SceneObject:
+        """One model of a base (first) and its teeth, at the base's place on the plate."""
+        base = group[0]
+        whole = Mesh.merge([o.mesh.translated(c) for o, c in zip(group, offsets)], base.name)
+        new = SceneObject.from_mesh(whole, base.name)
+        regions, off = [], 0
+        teeth = sum(r["name"].startswith("Teeth ") for o in group for r in o.regions)
+        for o in group:
+            n = len(o.mesh.faces)
+            if o.regions:
+                regions += [dict(r, faces=np.asarray(r["faces"], dtype=np.int64) + off) for r in o.regions]
+            else:
+                if o is not base:
+                    teeth += 1
+                regions.append({"name": "Gingiva" if o is base else f"Teeth {teeth}",
+                                "faces": np.arange(off, off + n), "shade": o.material})
+            off += n
+        new.regions = regions
+        new.x, new.y, new.z = base.x, base.y, base.z
+        new.rotation, new.scale = base.rotation.copy(), base.scale.copy()
+        new.base_rotation, new.mirror = base.base_rotation.copy(), base.mirror.copy()
+        new.direct, new.settings = base.direct, dict(base.settings)
+        for memo in ("_model_source", "_model_path", "_zoe_case", "_zoe_day"):
+            kept = self.__dict__.get(memo)
+            if kept and base.uid in kept:
+                kept[new.uid] = kept[base.uid]
+        joined = self.__dict__.setdefault("_joined_paths", {})              # ZOE lists each of the files
+        joined[new.uid] = [f for o in group for f in joined.get(o.uid) or [self._model_path.get(o.uid) or o.name]]
+        if getattr(self, "_long_job", 0):
+            self._added_in_job = getattr(self, "_added_in_job", []) + [new.uid]
+        return new
 
     # ================================================================ "Flip gingiva" tile
     def _gingiva_tile(self, tech: str):
@@ -2387,6 +2473,10 @@ class MainWindow(QMainWindow):
         o.__dict__.pop("_bounds_cache", None)
         o.regions = []
         o.filament_parts = []
+        before = list(self.objects)
+        joined = [x for x in self._join_dentures(before) if x not in before] if ok else []
+        if joined:                            # the last hole of a denture's parts is closed: now as one model
+            self._arrange_added(joined)
         self._objects_changed()
         self.status.setText(tr("holes_closed" if ok else "holes_partly_closed").format(o.name or "model"))
 
@@ -5500,9 +5590,9 @@ class MainWindow(QMainWindow):
         menu.exec(pos)
 
     # ------------------------------------------------------------ dental shades
-    def dental_shades_dialog(self):
+    def dental_shades_dialog(self, objs=None):
         from .shade_dialog import ShadeDialog
-        group = self.selected_objects() or list(self.objects)
+        group = (objs if isinstance(objs, list) else None) or self.selected_objects() or list(self.objects)
         if not group:
             self.status.setText(tr("select_first"))
             return
@@ -7400,6 +7490,10 @@ class MainWindow(QMainWindow):
         self._plate = rect
         self.stat_material.set("—", tr("stat_resin") if tech == "sla" else tr("stat_filament"))
         self.export_btn.setToolTip(tr("export_sla") if tech == "sla" else tr("export_gcode"))
+        gc = self._is_stratasys()                # takes jobs only through its own program
+        self.send_btn.set_face("cube" if gc else "wifi", tr("gc_btn") if gc else tr("net_send_btn"))
+        self.send_btn.setToolTip(tr("gc_tip") if gc else tr("net_send_tip"))
+        self._update_export()
         self._update_overhang()
         self._objects_changed(refresh_list=False)
 
@@ -7745,6 +7839,8 @@ class MainWindow(QMainWindow):
         file, without the fix, could be sent meanwhile)."""
         ok = self._exportable() is not None and not getattr(self, "_fixing", False)
         self.export_btn.setEnabled(ok)
+        if self._is_stratasys():                 # GrabCAD Print slices by itself: no slice of ours is needed
+            ok = any(o.role != "cutter" for o in self.objects) and not self._opening_grabcad()
         self.send_btn.setEnabled(ok)
 
     def _outside_of_plate(self, result):
@@ -9503,6 +9599,68 @@ class MainWindow(QMainWindow):
                 plates.append(k)
         return objs, plates, self.plate_index()
 
+    # ------------------------------------------------------------ GrabCAD Print (Stratasys)
+    def _opening_grabcad(self) -> bool:
+        return _alive(getattr(self, "_grabcad_task", None))
+
+    def open_in_grabcad(self):
+        """The plate's models opened in GrabCAD Print, a file for each, with a list of the shades to pick there.
+        Nothing is sent to a printer: that is done by a person in GrabCAD Print."""
+        from .. import grabcad
+        from .grabcad_dialog import GrabcadDialog
+        if self._opening_grabcad() or not any(o.role != "cutter" for o in self.objects):
+            return
+        before = list(self.objects)
+        if any(o not in before for o in self._join_dentures(before, allow_open=True)):   # e.g. another printer's
+            self._refresh_objects()
+        cfg = self.settings.config()
+        models = [o for o in self.objects if o.role != "cutter"]
+
+        def parts_of(o):
+            mesh = sla._shrink_compensate(o.world_mesh(), cfg)       # set by the user: the file carries it
+            return grabcad.bodies(o.name or "model", mesh, o.material, o.regions)
+
+        def listed():
+            return [(o.name or "model", [(s, k) for _n, _m, s, k in parts_of(o)]) for o in models]
+
+        def pick():
+            self.dental_shades_dialog(models)
+            return listed()
+        cut = any(o.role == "cutter" for o in self.objects)
+        left_out = [o.name or "model" for o in models if cut or o.labels or len(o.drain_holes)]
+        dental = "truedent" in str(cfg["pj_material"]).lower() or any(o.regions or o.material for o in models)
+        dlg = GrabcadDialog(listed(), dental, left_out, pick, self)
+        if dlg.exec() != QDialog.Accepted:
+            return
+        folder = grabcad.new_folder(os.path.join(os.path.expanduser("~"), ".unislicer", "grabcad"))
+        ready = [(o.name or "model", parts_of(o)) for o in models]
+        exe = grabcad.program()
+        total = len(ready)
+        self.status.setText(tr("gc_opening").format(1, total))
+
+        def work(progress, cancelled):
+            paths = grabcad.write(folder, ready)
+            return (grabcad.open_files(exe, paths, progress, cancelled) if exe else None), folder
+
+        def done(res):
+            n, where = res
+            self.status.setText("")
+            if n is None:
+                QMessageBox.warning(self, tr("gc_title"), tr("gc_missing").format(where))
+            elif n < total:
+                QMessageBox.warning(self, tr("gc_title"), tr("gc_some").format(n, total, where))
+            else:
+                self.status.setText(tr("gc_opened").format(n))
+
+        task = self._grabcad_task = Task(work, self)
+        task.progress.connect(lambda _s, f: self.status.setText(
+            tr("gc_opening").format(min(total, int(round(f * total)) + 1), total)))
+        task.succeeded.connect(done)
+        task.failed.connect(lambda msg: msg and QMessageBox.critical(self, tr("gc_title"), msg))
+        task.finished.connect(lambda: self._later(0, self._update_export))
+        task.start()
+        self._update_export()
+
     def send_to_formlabs(self):
         """Send the plate (or the selected models) to a Formlabs printer through PreFormServer."""
         from .. import formlabs
@@ -10391,7 +10549,9 @@ class MainWindow(QMainWindow):
         if os.environ.get("UNISLICER_ISOLATED_SETTINGS") and not self.store.value("zoe_root", ""):
             return                               # a test's window never looks at the lab's server
         known = self.__dict__.get("_zoe_case", {})
-        files = [self._model_path.get(o.uid) or o.name or "" for o in objs if o.uid not in known and o.role != "cutter"]
+        joined = self.__dict__.get("_joined_paths", {})
+        files = [f for o in objs if o.uid not in known and o.role != "cutter"
+                 for f in joined.get(o.uid) or [self._model_path.get(o.uid) or o.name or ""]]
         if not plate or not files:
             return
         root, status = roots(self.store)
@@ -10760,6 +10920,9 @@ class MainWindow(QMainWindow):
         if profiles.load("printers").get(self.settings.printer_id, {}).get("vendor") == "Formlabs":
             self.send_to_formlabs()                 # Formlabs printers take jobs only through PreForm
             return
+        if self._is_stratasys():
+            self.open_in_grabcad()
+            return
         res = self._exportable()
         if res is None:
             return
@@ -10884,7 +11047,8 @@ class MainWindow(QMainWindow):
             if t is not None and t.isRunning():
                 t.wait(60000)
         for t in [self.task, getattr(self, "_sup_task", None), getattr(self, "_pre_task", None),
-                  getattr(self, "_auto_island_task", None)] + list(getattr(self, "_close_tasks", []) or []):
+                  getattr(self, "_auto_island_task", None), getattr(self, "_grabcad_task", None)] \
+                + list(getattr(self, "_close_tasks", []) or []):
             if t is not None and hasattr(t, "cancel") and t.isRunning():
                 try:
                     t.cancel()
@@ -10919,6 +11083,7 @@ class MainWindow(QMainWindow):
                   getattr(self, "_auto_island_task", None),
                   getattr(self, "_results_task", None), getattr(self, "_ends_task", None),
                   getattr(self, "_joints_task", None), getattr(self, "_thin_task", None),
+                  getattr(self, "_grabcad_task", None),
                   *list(getattr(self, "_close_tasks", []) or [])):   # holes being closed: cancelled above, ending
             if t is not None and t.isRunning():
                 t.wait(5000)

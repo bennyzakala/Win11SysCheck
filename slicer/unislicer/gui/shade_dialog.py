@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPixmap
-from PySide6.QtWidgets import (QComboBox, QDialog, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+from PySide6.QtWidgets import (QDialog, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                                QPushButton, QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
 from .. import dental_shades as ds
@@ -76,15 +76,6 @@ class ShadeDialog(QDialog):
         # gingiva: shade list + translucency
         gum = QWidget()
         gl = QVBoxLayout(gum)
-        trow = QHBoxLayout()
-        trow.addWidget(QLabel(tr("shade_translucency")))
-        self.trans = QComboBox()
-        for t in ds.TRANSLUCENCY:
-            self.trans.addItem(tr(f"shade_trans_{t}"), t)
-        self.trans.setCurrentIndex(1)
-        self.trans.currentIndexChanged.connect(self._fill_gingiva)
-        trow.addWidget(self.trans, 1)
-        gl.addLayout(trow)
         self.gum_grid = QGridLayout()
         gl.addLayout(self.gum_grid)
         gnote = QLabel(tr("shade_gingiva_note"))
@@ -127,6 +118,8 @@ class ShadeDialog(QDialog):
     def _region_label(name: str) -> str:
         if name == "Gingiva":
             return tr("region_gingiva")
+        if name.startswith("Teeth "):
+            return tr("region_teeth").format(name.split(" ", 1)[1])
         if name.startswith("Tooth "):
             return tr("region_tooth").format(name.split(" ", 1)[1])
         return name
@@ -168,10 +161,9 @@ class ShadeDialog(QDialog):
             w = self.gum_grid.takeAt(0).widget()
             if w is not None:
                 w.deleteLater()
-        level = self.trans.currentData() or 2
-        for k, (name, he, _rgb) in enumerate(ds.GINGIVA_BASE):
-            code = ds.gingiva_code(name, level)
-            b = QPushButton(swatch(ds.display_rgb(code), 22), i18n.pick(he, name))
+        for k, s in enumerate(ds.GINGIVA_SHADES):
+            code = s.code
+            b = QPushButton(swatch(ds.display_rgb(code), 22), i18n.pick(s.he, s.en))
             b.setIconSize(QSize(22, 22))
             b.setToolTip(code)
             b.clicked.connect(lambda _=False, c=code: self._apply(c))

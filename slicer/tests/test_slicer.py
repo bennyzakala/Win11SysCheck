@@ -1762,7 +1762,10 @@ def test_dental_shades_regions_import_export(tmp_path):
 
     assert ds.find("A2").code == "TA2" and ds.find("VITA A3.5").code == "TA3.5" and ds.find("ta1").code == "TA1"
     assert ds.find(ds.DEFAULT_GINGIVA).kind == "gingiva" and ds.hex_color("TA2").startswith("#")
-    assert len(ds.TOOTH_SHADES) >= 16 and len(ds.GINGIVA_BASE) >= 10
+    assert len(ds.TOOTH_SHADES) >= 16 and [s.code for s in ds.GINGIVA_SHADES] == [
+        "Intense Pink", "Light Pink", "Pink", "Light Brown", "Light Purple", "TrueDent Clear"]
+    # the names made up before 26.12: older projects still show them, GrabCAD has none of them
+    assert ds.find("G Pink T2").kind == "gingiva" and not ds.in_grabcad("G Pink T2") and ds.in_grabcad("A2")
 
     # a denture as one file: base plus 10 separate teeth along the arch -> one model with 11 regions
     base = primitives.box(60, 50, 4).translated([-30, -25, 0])
@@ -11795,6 +11798,173 @@ def test_merging_models_keeps_each_part_colour_a_monoblock(tmp_path):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=240)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def _denture_parts():
+    """An upper and a lower denture of one case as 3Shape writes them: each base with a pocket its teeth fill, all
+    in the same coordinates, the two rows of teeth 0.2 mm apart. [(file name, mesh)]"""
+    def bar(x, y, z, at):
+        return primitives.box(x, y, z).translated(np.array(at, dtype=float) - primitives.box(x, y, z).bounds[0])
+    from unislicer.mesh import Mesh
+    lower = Mesh.merge([bar(40, 20, 10, (0, 0, 0)), bar(40, 5, 8, (0, 0, 10.01)), bar(40, 5, 8, (0, 15, 10.01))])
+    upper = Mesh.merge([bar(40, 20, 10, (0, 0, 34)), bar(40, 5, 8, (0, 0, 25.99)), bar(40, 5, 8, (0, 15, 25.99))])
+    return [("SOD260000001-T001-PUD_PLD_0_Print", bar(18, 10, 12, (1, 5, 10))),
+            ("SOD260000001-T001-PUD_PLD_1_Print", bar(18, 10, 11.8, (1, 5, 22.2))),
+            ("SOD260000001-T001-PUD_PLD_2_Print_fixed", lower),
+            ("SOD260000001-T001-PUD_PLD_3_Print", upper),
+            ("SOD260000001-T001-PUD_PLD_4_Print", bar(18, 10, 12, (21, 5, 10)))]
+
+
+def test_a_dentures_teeth_find_their_own_base():
+    """Benny 26.12: base and teeth are separate files in the same coordinates and came apart on the J5's tray. The
+    teeth go to the base they sit in, not to the opposing jaw's; a monoblock, a jaw model and another case stay out."""
+    from unislicer import denture_join as dj
+    names, meshes = zip(*_denture_parts())
+    zero = np.zeros(3)
+    keys = [dj.case_key(n) for n in names]
+    assert set(keys) == {"sod260000001-t001-pud_pld"}
+    assert dj.case_key("shell_2_of_SOD260000001-T001-PLD 2.stl") == dj.case_key("SOD260000001-T001-PLD_1_Print.stl")
+    parts = [(k, m, zero) for k, m in zip(keys, meshes)]
+    assert sorted(map(tuple, dj.groups(parts))) == [(2, 0, 4), (3, 1)]
+    # each file opened twice: two of each denture, never two bases in one
+    twice = dj.groups(parts + parts)
+    assert sorted(len(g) for g in twice) == [2, 2, 3, 3] and len({i for g in twice for i in g}) == 10
+    # the same shapes of two cases, or moved apart: nobody's
+    assert dj.groups([(str(i), m, zero) for i, m in enumerate(meshes)]) == []
+    assert dj.groups([(keys[0], m, np.array([100.0 * i, 0, 0])) for i, m in enumerate(meshes)]) == []
+    assert dj.candidate("X-FLD_1_Print.stl")
+    for other in ("X-FLD_1_Monoblock_Print.stl", "X-FUD_Antag.stl", "X-FUD_Model_UpperJaw.stl", "X_crown_14.stl"):
+        assert not dj.candidate(other), other
+
+
+def test_grabcad_files_and_handing_them_over_one_by_one(tmp_path, monkeypatch):
+    """GrabCAD Print does not take the shade from the file: each shade is its own body there, to be picked by hand.
+    It takes one file a call and loses one handed over too early, so each waits until the one before was opened."""
+    from unislicer import grabcad
+    from unislicer.mesh import Mesh, load_mesh
+    base, tooth = primitives.box(30, 20, 6), primitives.box(5, 5, 8).translated([0, 0, 7])
+    one = Mesh.merge([base, tooth, tooth.translated([8, 0, 0])], "d")
+    n, k = len(base.faces), len(tooth.faces)
+    regions = [{"name": "Gingiva", "faces": np.arange(n), "shade": "Pink"},
+               {"name": "Teeth 1", "faces": np.arange(n, n + k), "shade": "TA2"},
+               {"name": "Teeth 2", "faces": np.arange(n + k, n + 2 * k), "shade": "TA2"}]
+    got = grabcad.bodies("d", one, "", regions)
+    assert [(b[2], b[3], len(b[1].faces)) for b in got] == [("Pink", "gingiva", n), ("TA2", "tooth", 2 * k)]
+    for r in regions:
+        r["shade"] = ""
+    assert [b[3] for b in grabcad.bodies("d", one, "", regions)] == ["gingiva", "tooth"]     # told apart unshaded too
+    paths = grabcad.write(str(tmp_path / "out"), [("a/b.stl", got), ("a/b.stl", got)])
+    assert [os.path.basename(p) for p in paths] == ["a_b.3mf", "a_b (2).3mf"]
+    back = load_mesh(paths[1])
+    assert len(back) == 2 and np.allclose(back[0].bounds[1] - back[0].bounds[0], [30, 20, 6], atol=1e-3)
+
+    log, calls, state = tmp_path / "print.log", [], {"dead": False}
+    log.write_text("Finished command in 5ms: open_files (an earlier one)\n")
+
+    class Stand:
+        def __init__(self, args, **_kw):
+            calls.append(args)
+            if not state["dead"]:
+                with open(log, "a") as fh:
+                    fh.write("Finished command in 1184ms: open_files(readOnly:false)\n")
+
+        def poll(self):
+            return 0
+    monkeypatch.setattr(grabcad.subprocess, "Popen", Stand)
+    monkeypatch.setattr(grabcad, "_running", lambda: True)
+    assert grabcad.open_files("G.exe", paths, log=str(log), poll=0.01) == 2
+    assert calls == [["G.exe", f"--project={p}"] for p in paths]
+    state["dead"] = True                                     # nothing seen to open: the rest are not sent
+    calls.clear()
+    assert grabcad.open_files("G.exe", paths, wait=0.05, log=str(log), poll=0.01) == 0 and len(calls) == 1
+    # our own old folders go, anything else in there stays
+    for name in ("20200101-101010", "mine"):
+        (tmp_path / "root" / name).mkdir(parents=True)
+        os.utime(tmp_path / "root" / name, (0, 0))
+    grabcad.new_folder(str(tmp_path / "root"))
+    assert not (tmp_path / "root" / "20200101-101010").exists() and (tmp_path / "root" / "mine").exists()
+
+
+def test_stratasys_plate_opens_in_grabcad_with_dentures_joined(tmp_path):
+    """The J5: a denture's files load as one model with its shades apart, Send is GrabCAD and needs no slice, each
+    model is its own file. On another printer the files stay separate and Send is Send."""
+    import subprocess, sys, textwrap
+    from unislicer.mesh import save_stl
+    files = []
+    for name, m in _denture_parts():
+        files.append(str(tmp_path / (name + ".stl")))
+        save_stl(m, files[-1])
+    code = textwrap.dedent(f"""
+        import os, sys, time
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication, QDialog
+        app = QApplication([])
+        import numpy as np
+        sys.path.insert(0, "tests")
+        from test_slicer import _end_now
+        from unislicer import grabcad
+        from unislicer.gui import grabcad_dialog
+        from unislicer.gui.i18n import tr
+        from unislicer.gui.main_window import MainWindow
+        files, home = {files!r}, {str(tmp_path)!r}
+        os.environ["USERPROFILE"] = os.environ["HOME"] = home
+        w = MainWindow(); w.show(); app.processEvents()
+        w.store.setValue("preslice", "false")
+        w.settings.select_printer("phrozen_sonic_xl_4k_plus"); w._settings_now(); app.processEvents()
+        w.load_files(files); app.processEvents()
+        assert len(w.objects) == 5 and w.send_btn.text() == tr("net_send_btn") and not w.send_btn.isEnabled()
+        w.objects.clear(); w._refresh_objects()
+        w.settings.select_printer("stratasys_j5_dentajet"); w._settings_now(); app.processEvents()
+        assert w.send_btn.text() == "GrabCAD" and not w.send_btn.isEnabled()
+        w.load_files(files); app.processEvents()
+        assert sorted(len(o.regions) for o in w.objects) == [2, 3], [(o.name, len(o.regions)) for o in w.objects]
+        low = next(o for o in w.objects if len(o.regions) == 3)
+        assert np.allclose(low.mesh.bounds[1] - low.mesh.bounds[0], [40, 20, 22], atol=0.05)   # teeth in their base
+        assert sorted(os.path.basename(f)[-11:-4] for f in w._joined_paths[low.uid]) == ["0_Print", "4_Print", "t_fixed"]
+        assert w.send_btn.isEnabled() and not w.export_btn.isEnabled()          # no slice needed
+        w._apply_shade("Pink", [(low, 0)]); w._apply_shade("TA2", [(low, 1)]); w._apply_shade("TA3", [(low, 2)])
+        seen, asked = [], []
+        def answer(dlg):
+            asked.append([(n, p) for n, p in w._last_models]); return QDialog.Accepted
+        real = grabcad_dialog.GrabcadDialog.set_models
+        def noted(self, models):
+            w._last_models = models; real(self, models)
+        grabcad_dialog.GrabcadDialog.set_models = noted
+        grabcad_dialog.GrabcadDialog.exec = answer
+        grabcad.program = lambda: "G.exe"
+        grabcad.open_files = lambda exe, paths, *a, **k: seen.extend(paths) or len(paths)
+        def opened():
+            w.send_btn.click(); end = time.time() + 60
+            while w._opening_grabcad() and time.time() < end: app.processEvents(); time.sleep(0.01)
+            app.processEvents(); app.processEvents()
+        opened()
+        want = {{(("Pink", "gingiva"), ("TA2", "tooth"), ("TA3", "tooth")), (("", "gingiva"), ("", "tooth"))}}
+        assert {{tuple(p) for _n, p in asked[0]}} == want, asked
+        assert len(seen) == 2 and all(os.path.getsize(p) for p in seen) and seen[0].startswith(home), seen
+        assert w.status.text() == tr("gc_opened").format(2) and w.send_btn.isEnabled(), w.status.text()
+        from unislicer.mesh import load_mesh
+        def width():
+            return max(float(np.ptp(np.vstack([m.bounds for m in load_mesh(p)])[:, 0])) for p in seen)
+        plain = width(); w.settings.set_value("shrink_xy", 2.0); w._settings_now(); seen.clear(); opened()
+        assert abs(width() / plain - 1.02) < 1e-3, (plain, width())              # the user's own compensation
+        w.settings.set_value("shrink_xy", 0.0); w._settings_now()
+        assert grabcad_dialog.GrabcadDialog.shade_text("G Pink T2") == (tr("gc_not_there").format("G Pink T2"), False)
+        # opened for another printer first: joined when it is opened in GrabCAD
+        w.objects.clear(); w._refresh_objects()
+        w.settings.select_printer("phrozen_sonic_xl_4k_plus"); w._settings_now(); app.processEvents()
+        w.load_files(files); app.processEvents()
+        w.settings.select_printer("stratasys_j5_dentajet"); w._settings_now(); app.processEvents()
+        assert len(w.objects) == 5
+        seen.clear(); opened()
+        assert len(w.objects) == 2 and len(seen) == 2
+        w.undo(); app.processEvents()
+        assert len(w.objects) == 5
+        print("ok", flush=True)
+        _end_now()
+    """)
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=240)
+    assert "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
 
 
 def test_j5_dentajet_printable_area_matches_the_spec():
