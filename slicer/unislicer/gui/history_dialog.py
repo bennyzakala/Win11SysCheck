@@ -21,7 +21,9 @@ from .i18n import tr
 KIND_NAMES = {"cb": "hist_k_cb", "model": "hist_k_model", "model_u": "hist_k_model_u", "die": "hist_k_die",
               "guide": "hist_k_guide", "gingiva": "hist_k_gingiva", "splint_h": "hist_k_splint",
               "splint_v": "hist_k_splint", "denture": "hist_k_denture"}
-DAYS = (("hist_days_7", 7), ("hist_days_30", 30), ("hist_days_365", 365), ("hist_days_all", 0))
+TODAY = -1                     # since midnight, not the last 24 hours
+DAYS = (("hist_days_today", TODAY), ("hist_days_7", 7), ("hist_days_30", 30), ("hist_days_90", 90),
+        ("hist_days_365", 365), ("hist_days_all", 0))
 
 
 def folder_of(store) -> str:
@@ -184,7 +186,7 @@ class HistoryDialog(QDialog):
         self.days = QComboBox()
         for text, n in DAYS:
             self.days.addItem(tr(text), n)
-        self.days.setCurrentIndex(1)
+        self.days.setCurrentIndex(self.days.findData(30))
         for label, box in ((tr("hist_printer"), self.printer), (tr("hist_material"), self.material),
                            (tr("hist_date"), self.days)):
             bar.addWidget(QLabel(label))
@@ -285,7 +287,11 @@ class HistoryDialog(QDialog):
     def visible_jobs(self) -> list:
         q = self.search.text().strip().lower()
         p, m, days = self.printer.currentData(), self.material.currentData(), self.days.currentData()
-        since = (_dt.datetime.now() - _dt.timedelta(days=days)).isoformat() if days else ""
+        since = ""
+        if days == TODAY:
+            since = _dt.date.today().isoformat()
+        elif days:
+            since = (_dt.datetime.now() - _dt.timedelta(days=days)).isoformat()
         out = []
         for j in self.jobs:
             if q and not any(q in str(j.get(k, "")).lower() for k in ("case", "short", "doctor", "file", "lot", "note", "plate")):

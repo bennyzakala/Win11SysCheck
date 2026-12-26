@@ -19234,6 +19234,18 @@ def _picture_column_check(shared: str) -> None:
     h.table.selectRow(next(i for i, j in enumerate(h.shown) if j["case"] == "SOD260099003"))
     h.again_btn.click()
     assert len(told) == 1 and "SOD260099003" in told[0] and len(w.objects) == 2      # not kept: said on screen
+    # the dates to choose from (Benny 26.12): today is since midnight, not the last 24 hours
+    import datetime as dt
+    now, day = dt.datetime.now(), dt.timedelta(days=1)
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    ats = [midnight, midnight - dt.timedelta(seconds=1), now - 6 * day, now - 20 * day, now - 80 * day, now - 200 * day, now - 500 * day]
+    h = HistoryDialog(w.store, w, jobs=[{"id": str(i), "case": str(i), "at": t.isoformat(timespec="seconds")} for i, t in enumerate(ats)])
+    assert h.days.currentData() == 30
+    seen = []
+    for i in range(h.days.count()):
+        h.days.setCurrentIndex(i)
+        seen.append(len(h.shown))
+    assert seen == [1, 3, 4, 5, 6, 7], seen
 
 
 @pytest.mark.parametrize("shared", [True, False])

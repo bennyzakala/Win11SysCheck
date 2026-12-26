@@ -173,6 +173,8 @@ STRINGS = {
     "hist_printer": ("מדפסת:", "Printer:"),
     "hist_material": ("חומר:", "Resin:"),
     "hist_date": ("תאריך:", "Date:"),
+    "hist_days_today": ("היום", "Today"),
+    "hist_days_90": ("3 חודשים", "3 months"),
     "hist_days_7": ("7 ימים", "7 days"),
     "hist_days_30": ("30 יום", "30 days"),
     "hist_days_365": ("שנה", "A year"),
