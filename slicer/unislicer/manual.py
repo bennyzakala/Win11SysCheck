@@ -78,7 +78,8 @@ CHAPTERS = (
 <h3>תצוגת התלת-ממד</h3>
 <p>בצד התצוגה סרגל הכלים: הזזה ({k:tool_move}), סיבוב ({k:tool_rotate}), פאה למשטח ({k:tool_face}),
 חור ניקוז ({k:tool_hole}), אזור ללא תמיכות ({k:tool_keepout}), כיתוב ({k:tool_label}) ומדידה
-({k:tool_measure}). למעלה: {t:view_iso}, {t:view_top}, {t:view_front}, {t:view_side} ו{t:view_fit},
+({k:tool_measure}). למעלה: {t:view_iso}, {t:view_top}, {t:view_front}, {t:view_side} ו{t:view_fit}
+(לחיצה נוספת על מבט עליון, חזיתי או צד מראה את הצד הנגדי),
 וגם {t:overhangs}, הצגת משטחים שאין להם תמיכה ותצוגת חתך. הקובייה בפינה מסובבת את המבט בלחיצה על פאה.</p>
 <h3>לוח ההגדרות (משמאל)</h3>
 <p>למעלה בוחרים משפחת מדפסות: RESIN (LCD / DLP / SLA) או UV (PolyJet). מתחת:

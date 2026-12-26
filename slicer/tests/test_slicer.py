@@ -19410,3 +19410,37 @@ def test_the_marker_is_offered_only_its_own_updates(monkeypatch):
     assert updater.newer(info, "m1") and not updater.newer(info, "m2")
     del d["marker"]
     assert updater.latest_marker() is None
+
+
+def _opposite_view_check() -> None:
+    from PySide6.QtWidgets import QApplication, QToolButton
+    from unislicer.gui.i18n import tr
+    from unislicer.gui.main_window import MainWindow
+    app = QApplication([])  # noqa: F841 - kept while the window lives
+    w = MainWindow()
+    cam = w.viewer.camera
+
+    def click(name):
+        next(b for b in w.findChildren(QToolButton) if b.toolTip() == tr(f"view_{name}_tip")).click()
+        d = cam.eye() - cam.target
+        return tuple(int(round(x)) for x in d / np.linalg.norm(d))       # the side the plate is looked at from
+    for name, first, second in (("top", (0, 0, 1), (0, 0, -1)), ("front", (0, -1, 0), (0, 1, 0)), ("side", (1, 0, 0), (-1, 0, 0))):
+        assert click(name) == first, name
+        cam.distance, cam.target = 77.0, np.array([12.0, 34.0, 5.0])
+        assert click(name) == second, name
+        assert cam.distance == 77.0 and list(cam.target) == [12.0, 34.0, 5.0]       # zoom and place stay
+        assert click(name) == first and click(name) == second, name
+        cam.yaw += 20                                                    # turned by hand: a first click again
+        cam.pitch *= 0.8
+        assert click(name) == first and cam.distance != 77.0, name
+
+
+def test_a_second_click_on_a_view_button_shows_the_opposite_side(tmp_path):
+    """Benny 26.12: Top, again = bottom; Front, again = rear; Side, again = the other side."""
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
+            "import test_slicer; test_slicer._opposite_view_check(); print('ok'); test_slicer._end_now()")
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path), UNISLICER_ISOLATED_SETTINGS="1", UNISLICER_NO_SEED="1")
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, env=env, capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-1500:] + r.stderr[-3000:]

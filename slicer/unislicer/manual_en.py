@@ -62,7 +62,8 @@ For resin there is also the {t:supports_card} card. {k:panel_left} hides and sho
 <h3>The 3D view</h3>
 <p>Along the side of the view is the toolbar: Move ({k:tool_move}), Rotate ({k:tool_rotate}), Face to plate
 ({k:tool_face}), Drain hole ({k:tool_hole}), Support keep-out ({k:tool_keepout}), Label ({k:tool_label}) and
-Measure ({k:tool_measure}). On top: {t:view_iso}, {t:view_top}, {t:view_front}, {t:view_side} and {t:view_fit},
+Measure ({k:tool_measure}). On top: {t:view_iso}, {t:view_top}, {t:view_front}, {t:view_side} and {t:view_fit}
+(click Top, Front or Side again to see the opposite side),
 plus {t:overhangs}, showing surfaces without supports, and the section view. The cube in the corner turns the
 view when you click one of its faces.</p>
 <h3>The settings panel</h3>

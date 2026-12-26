@@ -1139,9 +1139,9 @@ class MainWindow(QMainWindow):
         tl.setContentsMargins(6, 6, 6, 6)
         tl.setSpacing(2)
         for icon_name, tip, fn in (("view_iso", tr("view_iso"), lambda: self.viewer.view_preset("iso")),
-                                   ("view_top", tr("view_top"), lambda: self.viewer.view_preset("top")),
-                                   ("view_front", tr("view_front"), lambda: self.viewer.view_preset("front")),
-                                   ("view_side", tr("view_side"), lambda: self.viewer.view_preset("side")),
+                                   ("view_top", tr("view_top_tip"), lambda: self.viewer.view_or_opposite("top")),
+                                   ("view_front", tr("view_front_tip"), lambda: self.viewer.view_or_opposite("front")),
+                                   ("view_side", tr("view_side_tip"), lambda: self.viewer.view_or_opposite("side")),
                                    ("fit", tr("view_fit"), self.viewer.fit_objects)):
             b = QToolButton()
             b.setIcon(theme.icon(icon_name, theme.TEXT, 18))

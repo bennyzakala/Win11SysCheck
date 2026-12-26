@@ -858,12 +858,33 @@ class Viewer(QOpenGLWidget):
         x0, y0, x1, y1 = getattr(self, "plate", (0.0, 0.0, self.bed[0], self.bed[1]))
         return np.array([(x0 + x1) / 2, (y0 + y1) / 2, 0.0])
 
+    VIEWS = {"iso": (-62.0, 30.0), "top": (-90.0, 89.9), "front": (-90.0, 6.0), "side": (0.0, 6.0),
+             "bottom": (-90.0, -89.9), "rear": (90.0, 6.0), "other_side": (180.0, 6.0)}
+    OPPOSITE = {"top": "bottom", "front": "rear", "side": "other_side"}
+
+    def view_or_opposite(self, name: str):
+        """The Top / Front / Side buttons (Benny 26.12): one more click shows the opposite side, the next one is back.
+        It goes by where the camera looks from now, so after turning the view by hand a click is a first click again.
+        Going round to the other side keeps the zoom and the place looked at."""
+        c = self.camera
+        yaw, pitch = self.VIEWS[name]
+        off = abs((c.yaw - yaw + 180.0) % 360.0 - 180.0)
+        other = self.OPPOSITE[name]
+        back = abs((c.yaw - self.VIEWS[other][0] + 180.0) % 360.0 - 180.0)
+        if off < 0.5 and abs(c.pitch - pitch) < 0.5:
+            c.yaw, c.pitch = self.VIEWS[other]
+        elif back < 0.5 and abs(c.pitch - self.VIEWS[other][1]) < 0.5:
+            c.yaw, c.pitch = yaw, pitch
+        else:
+            self.view_preset(name)
+        self.update()
+
     def view_preset(self, name: str):
         c = self.camera
         bx, by, bz = self.bed
         c.target = self._scene_center() + np.array([0, 0, min(bz, 60) * 0.3])
         c.distance = max(bx, by, bz * 0.8) * 2.05 + 30
-        c.yaw, c.pitch = {"iso": (-62.0, 30.0), "top": (-90.0, 89.9), "front": (-90.0, 6.0), "side": (0.0, 6.0)}[name]
+        c.yaw, c.pitch = self.VIEWS[name]
         self.update()
 
     @staticmethod
