@@ -1321,6 +1321,7 @@ STRINGS = {
     "printer_photo_bad": ("הקובץ אינו תמונה שאפשר לפתוח (PNG, JPG, WEBP או BMP).", "That file is not a picture that can be opened (PNG, JPG, WEBP or BMP)."),
     "theme_hud": ("הולוגרמה (HUD)", "Hologram HUD"),
     "theme_glass": ("זכוכית מט", "Frosted glass"),
+    "theme_tooth": ("שן ופלטה", "Tooth and plate"),
     "theme_cyber": ("ניאון סייברפאנק", "Neon cyberpunk"),
     "theme_logo": ("בחר קובץ לוגו…", "Choose logo file…"),
     "theme_logo_clear": ("הסר לוגו", "Remove logo"),

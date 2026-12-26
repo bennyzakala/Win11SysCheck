@@ -17,6 +17,11 @@ PILL_STYLE = ("QPushButton#FoldPill {{ background: qlineargradient(x1:0, y1:0, x
               "font-weight: 600; min-height: 44px; }}"
               "QPushButton#FoldPill:hover {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #6fe4ff, "
               "stop:0.5 #b07cff, stop:1 {b}); }}")
+# a theme with a "PILL" (three colours) of its own: those instead of the cyan-violet
+PILL_OWN = ("QPushButton#FoldPill {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {0}, stop:0.5 {1}, "
+            "stop:1 {2}); color: white; border: 1px solid {0}; border-radius: 22px; padding: 0 16px; "
+            "font-weight: 600; min-height: 44px; }}"
+            "QPushButton#FoldPill:hover {{ background: {1}; }}")
 PICTURE = 34                   # px: the printer's picture on the button
 PILL_MAX = 270                 # px of text on the button (longer names end in "…")
 
@@ -34,7 +39,9 @@ class Fold:
         parent = card.parentWidget()
         self.pill = QPushButton(theme.icon(icon, "#ffffff", 18), "", parent)
         self.pill.setObjectName("FoldPill")
-        self.pill.setStyleSheet(PILL_STYLE.format(a=getattr(theme, "GLOW", "#3fd7ff"), b=theme.ACCENT))
+        own = theme.THEMES.get(theme.CURRENT, {}).get("PILL")
+        self.pill.setStyleSheet(PILL_OWN.format(*own) if own else
+                                PILL_STYLE.format(a=getattr(theme, "GLOW", "#3fd7ff"), b=theme.ACCENT))
         self.pill.setCursor(Qt.PointingHandCursor)
         self.pill.setToolTip(tr("fold_open_tip"))
         shadow = QGraphicsDropShadowEffect(self.pill)

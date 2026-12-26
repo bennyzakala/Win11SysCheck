@@ -242,7 +242,7 @@ class PlateBadge(QWidget):
         of = QFont()
         of.setPixelSize(12)
         p.setFont(of)
-        p.setPen(QColor(theme.TEXT_DIM))
+        p.setPen(QColor(theme.on_bed(theme.TEXT_DIM)))
         p.drawText(QRectF(circle.right() + 10 * k, r.top(), 60, r.height()), Qt.AlignVCenter | Qt.AlignLeft,
                    f"/ {self.total}")
         p.end()

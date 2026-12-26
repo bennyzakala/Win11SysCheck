@@ -44,6 +44,28 @@ THEMES = {
         MODEL_COLOR=(0.80, 0.80, 0.83), CONTACT_COLOR=(0.15, 0.72, 0.8), MODEL_SELECTED=(0.92, 0.10, 0.57), MODEL_OUTSIDE=(0.95, 0.55, 0.20),
         SUPPORT_COLOR=(0.55, 0.56, 0.62), BED_COLOR=(0.90, 0.90, 0.93), GRID_COLOR=(0.66, 0.66, 0.72),
         LOGO_GRADIENT=("#eb1a91", "#0b0b0c"), DARK=False, BRAND="Prodentix", BRAND_IMAGE="prodentix"),
+    # Tooth and plate: the program icon's own colours - tooth white panels and models, the black of the plate for
+    # the plate and the main buttons, the greys of the layers between them. Only warnings keep a colour.
+    "tooth": dict(
+        BG="#eeeef1", SURFACE="#ffffff", SURFACE_2="#f6f6f8", SURFACE_3="#e6e6ea", BORDER="#d6d6db",
+        BORDER_HOVER="#a9a9b0", TEXT="#17181c", TEXT_DIM="#4c4d54", TEXT_FAINT="#7a7b83",
+        ACCENT="#26272d", ACCENT_HOVER="#44454c", ACCENT_PRESSED="#0f1013", ACCENT_SOFT="#dfdfe4",
+        ACCENT_DISABLED="#c3c3c9", ACCENT_DISABLED_TEXT="#ffffff", ON_ACCENT="#ffffff",
+        SUCCESS="#1a9c6b", WARNING="#b57b10", DANGER="#cf3340", OVERLAY=(255, 255, 255),
+        VIEW_BG_TOP=(0.985, 0.985, 0.99), VIEW_BG_BOTTOM=(0.80, 0.80, 0.83),
+        MODEL_COLOR=(0.93, 0.93, 0.94), CONTACT_COLOR=(0.15, 0.72, 0.80), MODEL_SELECTED=(0.45, 0.46, 0.50), MODEL_OUTSIDE=(0.95, 0.42, 0.40),
+        SUPPORT_COLOR=(0.56, 0.56, 0.59), BED_COLOR=(0.15, 0.155, 0.175), GRID_COLOR=(0.32, 0.33, 0.36),
+        LOGO_GRADIENT=("#111114", "#111114"), DARK=False, ON_BED="#b4b5bc", PILL=("#97979d", "#55565c", "#26272d"),
+        LIGHT={"uKey": (0.74, 0.74, 0.74), "uFill": (0.27, 0.27, 0.27), "uRim": (0.15, 0.15, 0.155),
+               "uAmbLo": (0.14, 0.14, 0.145), "uAmbHi": (0.32, 0.32, 0.325)},
+        EXTRA_QSS="""
+QFrame#TopBar {{ background: {SURFACE}; border-bottom: 3px solid {TEXT}; }}
+QPushButton#Success {{ background: {ACCENT}; color: {ON_ACCENT}; }}
+QPushButton#Success:hover {{ background: {ACCENT_HOVER}; }}
+QProgressBar::chunk {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #ffffff, stop:0.34 #f1f1f3,
+    stop:0.35 #cfcfd3, stop:0.51 #c4c4c9, stop:0.52 #97979d, stop:0.67 #8a8a90, stop:0.68 #55565c, stop:0.84 #4a4b51,
+    stop:0.85 #26272d, stop:1 #1d1e23); border: 1px solid {BORDER_HOVER}; border-radius: 4px; }}
+"""),
     # Neon: an animated film's dusk - deep violet night, neon cyan light, a magenta creature, lime hills
     "neon": dict(
         BG="#0e0b2b", SURFACE="#171343", SURFACE_2="#201a55", SURFACE_3="#2b2368", BORDER="#3b3184",
@@ -262,6 +284,12 @@ DEFAULT_LIGHT = {"uKey": (0.72, 0.72, 0.72), "uFill": (0.28, 0.28, 0.28), "uRim"
 
 def light() -> dict:
     return {**DEFAULT_LIGHT, **THEMES.get(CURRENT, {}).get("LIGHT", {})}
+
+
+def on_bed(colour: str) -> str:
+    """The colour of small words lying straight on the 3D view, over the plate: ``colour``, unless the theme's
+    plate is so unlike its panels (a black plate in a light theme) that it names its own."""
+    return THEMES.get(CURRENT, {}).get("ON_BED") or colour
 
 
 def decorate(root) -> None:

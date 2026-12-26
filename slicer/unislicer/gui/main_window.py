@@ -1268,7 +1268,7 @@ class MainWindow(QMainWindow):
 
         nav = QLabel(tr("hint_nav_chitubox"))
         self._nav_label = nav
-        nav.setStyleSheet(f"color: {theme.TEXT_FAINT}; font-size: 11px; background: transparent; padding: 10px;")
+        nav.setStyleSheet(f"color: {theme.on_bed(theme.TEXT_FAINT)}; font-size: 11px; background: transparent; padding: 10px;")
         nav.setAttribute(Qt.WA_TransparentForMouseEvents)
         grid.addWidget(nav, 0, 0, Qt.AlignBottom | Qt.AlignHCenter)
 
