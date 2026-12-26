@@ -8527,8 +8527,9 @@ def test_a_crash_while_saving_never_breaks_the_project(tmp_path):
 
 
 def test_the_program_icon_is_the_same_everywhere():
-    """One icon - a tooth built in layers, with the Prodentix fox (Benny 25.12) - for the exe and the installer (every
-    size Windows asks for) and the running window in every theme; the phone page keeps the fox alone."""
+    """One icon - a tooth built in layers, with the Prodentix fox (Benny 25.12), in a black frame (26.12) - for the exe
+    and the installer (every size Windows asks for) and the running window in every theme; the phone page has
+    its own of the same family, a phone on the plate (26.12)."""
     from PIL import Image
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     ico = Image.open(os.path.join(root, "packaging", "unislicer.ico"))
@@ -8538,8 +8539,12 @@ def test_the_program_icon_is_the_same_everywhere():
     px = np.asarray(app_png, dtype=int)
     assert px.shape == big.shape and np.abs(px - big).mean() < 2          # the window shows what the exe shows
     assert (px[..., 0] - px[..., 1] > 90).mean() > 0.01                   # the Prodentix magenta is in it
-    for name, size in (("icon-192.png", 192), ("icon-512.png", 512), ("icon-maskable-512.png", 512)):
-        assert Image.open(os.path.join(root, "remote_web", name)).size == (size, size)
+    assert max(px[y, x].max() for y, x in ((4, 128), (251, 128), (128, 4), (128, 251))) < 40      # the black frame
+    assert min(px[y, x].min() for y, x in ((18, 128), (128, 18))) > 200                             # white inside it
+    for name, size in (("icon-192.png", 192), ("icon-512.png", 512), ("icon-maskable-512.png", 512),
+                       ("apple-touch-icon.png", 180)):
+        go = Image.open(os.path.join(root, "remote_web", name)).convert("RGB")
+        assert go.size == (size, size) and max(go.getpixel((size // 2, 2))) < 40, name        # the same black frame
     import subprocess, sys
     code = ("import os; os.environ['QT_QPA_PLATFORM'] = 'offscreen'\n"
             "from PySide6.QtWidgets import QApplication; app = QApplication([])\n"
@@ -8547,6 +8552,16 @@ def test_the_program_icon_is_the_same_everywhere():
             "for name in ('dark', 'light', 'prodentix'):\n"
             "    theme.set_theme(name, '')\n"
             "    assert not theme.app_icon().isNull() and theme.app_icon().availableSizes(), name\n"
+            "seen = set()\n"
+            "for name in theme.THEME_NAMES:                  # the top bar: the same icon in each theme's own colours\n"
+            "    theme.set_theme(name, '')\n"
+            "    im = theme.header_pixmap(44).toImage()\n"
+            "    assert (im.width(), im.height()) == (88, 88), name\n"
+            "    seen.add(im.pixelColor(44, 3).name())\n"
+            "assert len(seen) >= 6, seen\n"
+            "own = os.path.join(theme.BRAND_DIR, 'marker_icon.png')\n"
+            "theme.set_theme('dark', own)                    # a logo the user chose stays\n"
+            "assert theme.header_pixmap(44).toImage() == theme.logo_pixmap(28, 32).toImage()\n"
             "print('ok')\n")
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=120)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-1000:] + r.stderr[-2000:]

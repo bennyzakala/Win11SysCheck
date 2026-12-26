@@ -604,6 +604,17 @@ def _make_icon(name: str, color: str, size: int) -> QIcon:
     return result
 
 
+def header_pixmap(height: int = 44) -> QPixmap:
+    """The top bar's picture: the logo file the user chose, else the program's icon in the active theme's own
+    colours - the frame, the fox and the plate (brand/header/<theme>.png, Benny 26.12)."""
+    pm = QPixmap() if LOGO_FILE else QPixmap(os.path.join(BRAND_DIR, "header", CURRENT + ".png"))
+    if pm.isNull():
+        return logo_pixmap(28, 32)
+    pm = pm.scaledToHeight(height * 2, Qt.SmoothTransformation)
+    pm.setDevicePixelRatio(2)
+    return pm
+
+
 def logo_pixmap(size: int = 30, height: int | None = None) -> QPixmap:
     """The chosen logo file (scaled to ``height``, keeping its shape) or the built-in stacked-layers logo."""
     if LOGO_FILE:

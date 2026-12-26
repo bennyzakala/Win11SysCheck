@@ -615,8 +615,7 @@ class MainWindow(QMainWindow):
         lay.setContentsMargins(16, 0, 16, 0)
         lay.setSpacing(6)
         logo = QLabel()
-        mark = theme.brand_pixmap("mark", 32) if not theme.LOGO_FILE else None
-        logo.setPixmap(mark or theme.logo_pixmap(28, 32))
+        logo.setPixmap(theme.header_pixmap())
         lay.addWidget(logo)
         word = theme.brand_pixmap("wordmark", 18) if not theme.LOGO_FILE else None
         if word is not None:
