@@ -171,6 +171,7 @@ STRINGS = {
     "hist_where_local": ("היומן נשמר רק במחשב הזה ({}). כדי שכל המחשבים יראו יומן אחד – לבחור תיקייה משותפת בשרת המעבדה.", "The log is kept on this computer only ({}). For one log across all computers, choose a shared folder on the lab's server."),
     "hist_search": ("חיפוש לפי קוד תיק, רופא, קובץ, LOT או הערה", "Search by case code, doctor, file, LOT or note"),
     "hist_printer": ("מדפסת:", "Printer:"),
+    "hist_kind": ("סוג:", "Type:"),
     "hist_material": ("חומר:", "Resin:"),
     "hist_date": ("תאריך:", "Date:"),
     "hist_days_today": ("היום", "Today"),

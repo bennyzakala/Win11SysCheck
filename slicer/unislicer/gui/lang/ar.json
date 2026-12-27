@@ -1695,6 +1695,7 @@
  "The log is kept on this computer only ({}). For one log across all computers, choose a shared folder on the lab's server.": "يُحفظ السجل على هذا الحاسوب فقط ({}). لسجل واحد لكل الحواسيب، اختر مجلدًا مشتركًا على خادم المختبر.",
  "Search by case code, doctor, file, LOT or note": "البحث برمز الحالة أو الطبيب أو الملف أو LOT أو ملاحظة",
  "Printer:": "الطابعة:",
+ "Type:": "النوع:",
  "Resin:": "الراتنج:",
  "Date:": "التاريخ:",
  "Today": "اليوم",

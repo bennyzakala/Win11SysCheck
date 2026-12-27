@@ -182,12 +182,13 @@ class HistoryDialog(QDialog):
         self.search.textChanged.connect(self._fill)
         bar.addWidget(self.search, 2)
         self.printer = QComboBox()
+        self.kind = QComboBox()
         self.material = QComboBox()
         self.days = QComboBox()
         for text, n in DAYS:
             self.days.addItem(tr(text), n)
         self.days.setCurrentIndex(self.days.findData(30))
-        for label, box in ((tr("hist_printer"), self.printer), (tr("hist_material"), self.material),
+        for label, box in ((tr("hist_printer"), self.printer), (tr("hist_kind"), self.kind), (tr("hist_material"), self.material),
                            (tr("hist_date"), self.days)):
             bar.addWidget(QLabel(label))
             bar.addWidget(box, 1)
@@ -282,11 +283,22 @@ class HistoryDialog(QDialog):
             i = box.findData(cur)
             box.setCurrentIndex(max(i, 0))
             box.blockSignals(False)
+        cur = self.kind.currentData()             # only the types that are in the log, in their own order
+        there = {KIND_NAMES.get(k) for j in self.jobs for k in j.get("kinds") or []}
+        self.kind.blockSignals(True)
+        self.kind.clear()
+        self.kind.addItem(tr("hist_all"), "")
+        for name in dict.fromkeys(KIND_NAMES.values()):
+            if name in there:
+                self.kind.addItem(tr(name), name)
+        self.kind.setCurrentIndex(max(self.kind.findData(cur), 0))
+        self.kind.blockSignals(False)
         self._fill()
 
     def visible_jobs(self) -> list:
         q = self.search.text().strip().lower()
         p, m, days = self.printer.currentData(), self.material.currentData(), self.days.currentData()
+        kind = self.kind.currentData()
         since = ""
         if days == TODAY:
             since = _dt.date.today().isoformat()
@@ -298,6 +310,8 @@ class HistoryDialog(QDialog):
                 continue
             if (p and j.get("printer") != p) or (m and j.get("material") != m):
                 continue
+            if kind and not any(KIND_NAMES.get(k) == kind for k in j.get("kinds") or []):
+                continue                      # a case with a model and a gingiva is found under both
             if since and j.get("at", "") < since:
                 continue
             if self.failed_only.isChecked() and j.get("result") != "failed":

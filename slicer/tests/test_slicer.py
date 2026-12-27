@@ -11540,10 +11540,12 @@ def test_performance_log_records_stalls_without_names(tmp_path):
             while time.monotonic() < end:
                 sum(range(1000))
         busy_on_the_window()
-        for _ in range(10):
-            app.processEvents(); time.sleep(0.06)
         path = os.path.join({str(tmp_path)!r}, perflog.LOG_NAME)
-        lines = [json.loads(l) for l in open(path, encoding="utf-8")]
+        end, lines = time.time() + 10, []                # the watching thread writes it a little later on a busy computer
+        while time.time() < end and not any(l["ms"] >= 500 for l in lines):
+            app.processEvents(); time.sleep(0.06)
+            if os.path.exists(path):                     # only after the click: opening the window may be a stall too
+                lines = [l for l in map(json.loads, open(path, encoding="utf-8")) if l["last_click"]]
         stall = max(lines, key=lambda l: l["ms"])
         assert 500 <= stall["ms"] < 3000, stall
         assert stall["models"] == 1 and stall["faces"] == len(o.mesh.faces)
@@ -17468,6 +17470,12 @@ def test_a_plate_left_lets_go_of_what_only_the_view_needs():
         from unislicer.gui import main_window as mw
         w = mw.MainWindow(); w.show(); app.processEvents()
         a = w.add_mesh(primitives.sphere(10, 200, 200)); app.processEvents()
+        import time                                   # what is worked out in the background after loading ends first:
+        end, known, since = time.time() + 60, None, time.time()      # on a busy computer it came after the plate was left
+        while time.time() < end and time.time() - since < 2:
+            app.processEvents(); time.sleep(0.02)
+            if set(a.mesh.__dict__) != known:
+                known, since = set(a.mesh.__dict__), time.time()
         a.mesh.triangles; a.mesh.face_areas()
         a.mesh.__dict__["_pick_cache"] = ("x", None)
         w.add_plate(show=True); app.processEvents()
@@ -19246,6 +19254,20 @@ def _picture_column_check(shared: str) -> None:
         h.days.setCurrentIndex(i)
         seen.append(len(h.shown))
     assert seen == [1, 3, 4, 5, 6, 7], seen
+    # by type (Benny 27.12: only the gingiva): only the types in the log, a case with two types is found under both
+    kinds = [["model", "gingiva"], ["gingiva"], ["model", "die"], ["splint_h"], ["splint_v"], []]
+    rows = [{"id": str(i), "case": str(i), "at": now.isoformat(timespec="seconds"), "kinds": k} for i, k in enumerate(kinds)]
+    h = HistoryDialog(w.store, w, jobs=rows)
+    assert [h.kind.itemData(i) for i in range(h.kind.count())] == [
+        "", "hist_k_model", "hist_k_die", "hist_k_gingiva", "hist_k_splint"]
+    found = {}
+    for i in range(h.kind.count()):
+        h.kind.setCurrentIndex(i)
+        found[h.kind.currentData()] = "".join(j["case"] for j in h.shown)
+    assert found == {"": "012345", "hist_k_model": "02", "hist_k_die": "2", "hist_k_gingiva": "01", "hist_k_splint": "34"}, found
+    h.kind.setCurrentIndex(h.kind.findData("hist_k_gingiva"))
+    h.reload()                                                     # after a mark: the choice stays
+    assert h.kind.currentData() == "hist_k_gingiva" and len(h.shown) == 2
 
 
 @pytest.mark.parametrize("shared", [True, False])
@@ -19567,3 +19589,28 @@ def test_the_marker_shows_each_model_where_it_stood_on_the_plate(tmp_path):
     assert len(got) == 2 and all(m["pic"] is None for m in got)
     assert got[0]["hi"][0] <= got[1]["lo"][0] or got[0]["lo"][1] >= got[1]["hi"][1]
     assert len(plate_views.models(view, {"case": "SOD260099001"})) == 1          # the 3D window still shows it
+
+
+def test_fix_reaches_an_island_of_a_gingiva_mask_beside_a_jaw():
+    """Benny 27.12: layer 208 stayed however often Fix was pressed. The mask has a second skin 0.2 mm inside: the support
+    was put to the inner one, which the outer skin hides; and no pillar was allowed, as the mask stands inside the curve
+    of a jaw model."""
+    from shapely.geometry import MultiPoint, MultiPolygon, Point, box
+    from unislicer import primitives, sla, sla_supports as ss
+    from unislicer.mesh import Mesh
+    mask = Mesh.merge([primitives.box(8, 8, 0.1).translated([0, 0, 10.35]), primitives.box(8, 8, 3).translated([0, 0, 10.53])])
+    caster, spot = ss.caster_for(mask), np.array([1.0, 1.0, 10.40])
+    outer = mask.bounds[0][2]
+    got = ss.island_contact(caster, spot)
+    assert abs(got[2] - outer) < 1e-6, (got, outer)
+    assert not ss.has_point(None, got) and not ss.has_point([[1.0, 1.0, 10.53]], got) and ss.has_point([[5, 5, 5], got], got)
+    # the jaw: a wall on each side, the mask between them, inside its outline
+    jaw = Mesh.merge([primitives.box(4, 40, 20).translated([x, -20, 0]) for x in (-20, 16)])
+    hull = MultiPoint(jaw.vertices[:, :2]).convex_hull
+    planes = [0.05 * (k + 1) for k in range(300)]
+    walls = MultiPolygon([box(-20, -20, -16, 20), box(16, -20, 20, 20)])
+    layers, bottom = [walls] * 300, float(jaw.bounds[0][2])
+    assert hull.contains(Point(spot[:2]))
+    assert not sla.jaw_pillar_blocked(layers, planes, 207, Point(spot[:2]), [(hull, bottom, 3.0, jaw)])
+    # the jaw's own overhang, high on its wall: still left to the user (the lab's rule)
+    assert sla.jaw_pillar_blocked(layers, planes, 207, Point(-15.9, 0.0), [(hull, bottom, 3.0, jaw)])

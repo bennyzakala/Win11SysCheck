@@ -1695,6 +1695,7 @@
  "The log is kept on this computer only ({}). For one log across all computers, choose a shared folder on the lab's server.": "Журнал хранится только на этом компьютере ({}). Чтобы у всех компьютеров был один журнал, выберите общую папку на сервере лаборатории.",
  "Search by case code, doctor, file, LOT or note": "Поиск по коду заказа, врачу, файлу, LOT или заметке",
  "Printer:": "Принтер:",
+ "Type:": "Тип:",
  "Resin:": "Смола:",
  "Date:": "Дата:",
  "Today": "Сегодня",
