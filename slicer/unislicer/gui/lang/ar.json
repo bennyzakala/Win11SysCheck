@@ -2009,5 +2009,16 @@
  "Only models of this type are shown, and only they go to the plate": "تظهر النماذج من هذا النوع فقط، وهي وحدها تنتقل إلى المنصة",
  "({} of {} chosen)": "(تم اختيار {} من {})",
  "Click to see the case's models one by one, each with its own tick": "انقر لعرض نماذج الحالة واحدًا واحدًا، ولكل نموذج علامة خاصة به",
- "No picture: the file could not be read": "لا توجد صورة: تعذرت قراءة الملف"
+ "No picture: the file could not be read": "لا توجد صورة: تعذرت قراءة الملف",
+ "All dates": "كل التواريخ",
+ "Reading the lists of all days\u2026": "قراءة قوائم كل الأيام…",
+ "ZOE's job lists of all dates \u00b7 {} days, {} to {} \u00b7 {} jobs for resin printing": "قوائم ZOE لكل التواريخ · {} أيام، من {} إلى {} · {} أعمال للطباعة بالراتنج",
+ "Lists that could not be read: {}": "قوائم تعذرت قراءتها: {}",
+ "the newest {} shown, {} more can be found by the search": "يُعرض أحدث {}، ويمكن إيجاد {} أخرى بالبحث",
+ "The day's plan is made for one day: choose a date": "خطة اليوم تُعد ليوم واحد: اختر تاريخًا",
+ "Choose": "اختيار",
+ "Click a model to choose whether it goes to the plate": "انقر على النموذج لاختيار ما إذا كان سيُضاف إلى اللوحة",
+ "Ticked: the model goes to the plate": "محدد: سيُضاف النموذج إلى اللوحة",
+ "Load the ticked ones onto the plate ({})": "تحميل المحددة إلى اللوحة ({})",
+ "Only the ticked models of this case": "النماذج المحددة من هذه الحالة فقط"
 }

@@ -65,6 +65,27 @@ class _Ready(QObject):
     path = Signal(str)                       # from the picture threads to the window's
 
 
+class _Choice:
+    """What the 3D window needs to tick the models of a case (gui/model_window.py ``choose``)."""
+
+    def __init__(self, dlg, r: dict):
+        self.dlg, self.r = dlg, r
+        self.parts: list = []                # the part each shown model was read from
+
+    def label(self, i: int) -> str:
+        name = os.path.splitext(self.parts[i]["path"].replace("\\", "/").rsplit("/", 1)[-1])[0]
+        return tr(kind_key(self.parts[i])) + " · " + _ltr(name if len(name) <= 14 else "…" + name[-13:])
+
+    def on(self, i: int) -> bool:
+        return any(self.parts[i] is p for p in self.dlg.picked(self.r))
+
+    def set(self, i: int, on: bool) -> None:
+        self.dlg._tick_part(self.r, self.parts[i], on)
+
+    def load(self) -> None:
+        self.dlg.load_case(self.r)
+
+
 class _PartCard(QFrame):
     """One model of an opened case: its tick, picture and the end of its file name."""
 
@@ -116,6 +137,9 @@ class _PartCard(QFrame):
 
 
 ARROW, PICTURE = 9, 10                       # the last columns of the table, shown right after the tick
+DAY = 11                                     # which day's list a case is from, shown with "All dates" only
+ALL_DAYS = "all"
+MOST_ROWS = 300                              # of all dates, the newest: more are found by the search
 
 
 class ZoeDialog(QDialog):
@@ -132,8 +156,11 @@ class ZoeDialog(QDialog):
         self.order: dict = {}
         self.status: dict = {}
         self.plates: list[dict] = []
+        self.more = 0                         # cases found that the list has no room for (all dates)
+        self._state_before: str | None = None        # the state filter before "All dates" set it to all
         self.planned_for: tuple = ()
         self.opened: set = set()              # cases whose models are shown one by one
+        self._alone, self._alone_shut = None, False        # the one case the search found; closed again by hand
         self.lines: list = []                 # what each table row is: (case row, its models' row?)
         self._cards: dict = {}                # case -> its models' cards
         self._ready = _Ready(self)
@@ -155,9 +182,11 @@ class ZoeDialog(QDialog):
         top = QHBoxLayout()
         top.addWidget(QLabel(tr("zoe_day")))
         self.day = QComboBox()
+        self.day.addItem(tr("zoe_all_days"), ALL_DAYS)
         for i in range(8):
             d = today - _dt.timedelta(days=i)
             self.day.addItem(d.strftime("%d.%m.%Y") + (" " + tr("zoe_today") if i == 0 else ""), d)
+        self.day.setCurrentIndex(1)              # today
         self.day.currentIndexChanged.connect(self.reload)
         top.addWidget(self.day)
         top.addSpacing(12)
@@ -186,17 +215,18 @@ class ZoeDialog(QDialog):
         lay.addLayout(top)
 
         cols = ["", tr("hist_c_case"), tr("zoe_c_department"), tr("hist_c_kind"), tr("zoe_c_teeth"),
-                tr("zoe_c_parts"), tr("zoe_c_state"), tr("zoe_c_hint"), tr("zoe_c_note"), "", tr("hist_c_pic")]
+                tr("zoe_c_parts"), tr("zoe_c_state"), tr("zoe_c_hint"), tr("zoe_c_note"), "", tr("hist_c_pic"), tr("zoe_day").rstrip(":")]
         self.table = QTableWidget(0, len(cols))
         self.table.setHorizontalHeaderLabels(cols)
         self.table.verticalHeader().hide()
         self.table.setShowGrid(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        for c, w in enumerate((34, 150, 80, 110, 120, 330, 90, 110, 100, 28, 96)):
+        for c, w in enumerate((34, 150, 80, 110, 120, 330, 90, 110, 100, 74, 96, 90)):
             self.table.setColumnWidth(c, w)
         self.table.horizontalHeader().moveSection(ARROW, 1)
         self.table.horizontalHeader().moveSection(PICTURE, 2)
+        self.table.horizontalHeader().moveSection(DAY, 4)
         self.table.setIconSize(QSize(78, 54))
         self.table.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.table.setMouseTracking(True)
@@ -277,8 +307,10 @@ class ZoeDialog(QDialog):
         self.reload()
 
     # ---- data ------------------------------------------------------------------------------------------
-    def current_day(self) -> _dt.date:
-        return self.day.currentData()
+    def current_day(self) -> _dt.date | None:
+        """The day whose list is shown; None with "All dates"."""
+        day = self.day.currentData()
+        return None if day == ALL_DAYS else day
 
     def select_day(self, day: _dt.date) -> None:
         """Show that day's list (a day older than the last week is added to the choice)."""
@@ -335,6 +367,17 @@ class ZoeDialog(QDialog):
     def reload(self, *_):
         root, status_root = roots(self.store)
         day = self.current_day()
+        self.split_btn.setEnabled(day is not None)           # a board belongs to one day
+        self.split_btn.setToolTip(tr("zoe_board_one_day") if day is None else "")
+        if (day is None) != (self._state_before is not None):          # "search in everything": every state too
+            state = "all" if day is None else self._state_before
+            self._state_before = self.state.currentData() if day is None else None
+            self.state.blockSignals(True)
+            self.state.setCurrentIndex(self.state.findData(state))
+            self.state.blockSignals(False)
+        if day is None:
+            self._read_all_days(root, status_root)
+            return
         folder = zoe.day_folder(root, day)
         try:
             manifest = zoe.read_manifest(root, day)
@@ -357,6 +400,45 @@ class ZoeDialog(QDialog):
         self._forget_plan()
         self._fill()
         self._suggest_printer()
+
+    def _read_all_days(self, root: str, status_root: str):
+        """Every day's list as one. Nothing is ticked by itself here: an old case may have been printed long ago."""
+        self.source.setText(tr("zoe_reading_days"))
+        got = self.mw._in_background(lambda: zoe.all_days(root, status_root))
+        if self.current_day() is not None:                   # another day was chosen meanwhile
+            return
+        self.rows, self.status = got["rows"], got["status"]
+        for r in self.rows:
+            r["checked"] = False
+        self.pristine = {r["sod"]: copy.deepcopy(r) for r in self.rows}
+        self.order = {r["sod"]: i for i, r in enumerate(self.rows)}
+        n, days = sum(1 for r in self.rows if r["resin"]), got["days"]
+        text = tr("zoe_source_all").format(len(days), f"{days[-1]:%d.%m.%Y}", f"{days[0]:%d.%m.%Y}", n) if days \
+            else tr("zoe_err_missing").format("⁦" + root + "⁩")
+        if got["failed"]:
+            text += " · ⚠ " + tr("zoe_days_failed").format(", ".join(f"{d:%d.%m.%Y}" for d in got["failed"]))
+        self.source.setText(text)
+        self._departments(got["departments"], every=True)
+        self._kinds()
+        self._forget_plan()
+        self._fill()
+
+    def day_of(self, r: dict) -> _dt.date:
+        return r.get("day") or self.current_day()
+
+    def _read_status(self):
+        """What the lab's computers did with the cases listed, read again."""
+        root, day = roots(self.store)[1], self.current_day()
+        if day is not None:
+            self.status = zoe.read_status(root, day)
+            return
+        read = {}
+        for r in self.rows:
+            if r["sod"] in self.status or r.get("loaded_now"):
+                d = r["day"]
+                read[d] = read[d] if d in read else zoe.read_status(root, d)
+                if r["case"] in read[d]:
+                    self.status[r["sod"]] = read[d][r["case"]]
 
     def _kinds(self):
         """The model types in the day's list, to show only one of them."""
@@ -408,7 +490,7 @@ class ZoeDialog(QDialog):
         order = getattr(self, "order", {})
         return zoe.case_colour(order.get(case, len(order) + abs(hash(case)) % 7))
 
-    def _departments(self, names: list[str]):
+    def _departments(self, names: list[str], every: bool = False):
         while self.dept_box.count():
             w = self.dept_box.takeAt(0).widget()
             if w is not None:
@@ -417,7 +499,7 @@ class ZoeDialog(QDialog):
         self.dept_checks = {}
         for name in names:
             c = QCheckBox(tr("zoe_file_dept") if name == zoe.FILE_DEPARTMENT else name)
-            c.setChecked(name in DEFAULT_DEPARTMENTS)
+            c.setChecked(every or name in DEFAULT_DEPARTMENTS)
             c.toggled.connect(self._fill)
             self.dept_box.addWidget(c)
             self.dept_checks[name] = c
@@ -430,17 +512,23 @@ class ZoeDialog(QDialog):
         on = {n for n, c in self.dept_checks.items() if c.isChecked()}
         text = self.search.text().strip().lower()
         ready_only = self.state.currentData() == "ready"
+        everything, more = self.current_day() is None, 0
         out = []
         for r in self.rows:
             if not r["resin"] or r["department"] not in on:
                 continue
             if ready_only and (r["status"] not in ("", "ready") or (self.sent(r) or {}).get("status") in zoe.DONE_STATUSES):
                 continue
-            if text and text not in r["sod"].lower() and text not in " ".join(map(str, r["teeth"])):
+            ticked = everything and r.get("checked")          # of all dates: chosen by one search, still there in the next
+            if text and not ticked and text not in r["sod"].lower() and text not in " ".join(map(str, r["teeth"])):
                 continue
             if self.kind.currentData() and not self.shown_parts(r):
                 continue
+            if everything and not ticked and len(out) >= MOST_ROWS:
+                more += 1
+                continue
             out.append(r)
+        self.more = more
         return out
 
     def shown_parts(self, r: dict) -> list:
@@ -476,12 +564,15 @@ class ZoeDialog(QDialog):
         self.table.blockSignals(True)
         at = self.table.verticalScrollBar().value()
         rows = self.visible()
+        alone = rows[0]["sod"] if len(rows) == 1 and self.search.text().strip() else None
+        if alone != self._alone:                     # the search found one case: its models are shown at once
+            self._alone, self._alone_shut = alone, False
         self.lines, self._cards = [], {}
         self.table.clearSpans()
         self.table.setRowCount(0)
         for r in rows:
             self.lines.append((r, False))
-            if r["sod"] in self.opened and self.shown_parts(r):
+            if self._is_open(r) and self.shown_parts(r):
                 self.lines.append((r, True))
         self.table.setRowCount(len(self.lines))
         hints = False
@@ -511,9 +602,10 @@ class ZoeDialog(QDialog):
                                                        '"%s"' % st["note"] if failed and st.get("note") else "") if x))
             hint = r.get("printer_hint", "")
             hints = hints or bool(hint)
-            cells = (r["sod"], r["department"], tr(SIZE_KEYS.get(r["size_class"], "zoe_s_unknown")), teeth,
+            cells = (r.get("case") or r["sod"], r["department"], tr(SIZE_KEYS.get(r["size_class"], "zoe_s_unknown")), teeth,
                      "", state, _ltr(hint), " · ".join(n for n in notes if n),
-                     ("▾" if r["sod"] in self.opened else "▸") if self.shown_parts(r) else "", "")
+                     ("▾ " if self._is_open(r) else "▸ ") + tr("zoe_pick") if self.shown_parts(r) else "", "",
+                     f"{self.day_of(r):%d.%m.%Y}")
             for c, text in enumerate(cells, 1):
                 it = QTableWidgetItem(text)
                 if c == 6 and (ended or failed):
@@ -530,6 +622,7 @@ class ZoeDialog(QDialog):
             self._put_picture(i, r)
             self._show_ticks(r, i)
         self.table.setColumnHidden(7, not hints)     # ZOE suggests no printer today: no empty column
+        self.table.setColumnHidden(DAY, self.current_day() is not None)
         self.table.verticalScrollBar().setValue(at)
         self.table.blockSignals(False)
         self._count()
@@ -645,11 +738,16 @@ class ZoeDialog(QDialog):
         if col == PICTURE:
             self.show_models(r, self.shown_parts(r))
         else:
-            self.open_case(r["sod"], r["sod"] not in self.opened)
+            self.open_case(r["sod"], not self._is_open(r))
+
+    def _is_open(self, r: dict) -> bool:
+        return r["sod"] in self.opened or (r["sod"] == self._alone and not self._alone_shut)
 
     def open_case(self, case: str, on: bool = True):
         """Show the case's models one by one, each with its picture and tick."""
         (self.opened.add if on else self.opened.discard)(case)
+        if case == self._alone:
+            self._alone_shut = not on
         self._fill()
 
     def show_models(self, r: dict, parts: list):
@@ -660,19 +758,32 @@ class ZoeDialog(QDialog):
         from ..plate_views import FACES
         from .model_window import ModelWindow
 
+        choose = _Choice(self, r)
+
         def read():
             out = []
             for p in parts:
                 try:
                     for m in load_mesh(p["path"]):
                         light = m.decimated(FACES)
+                        choose.parts.append(p)
                         out.append(Mesh(light.vertices, light.faces, os.path.basename(p["path"].replace("\\", "/"))))
                 except Exception:            # one damaged file: the others are shown
                     continue
             return out
-        d = ModelWindow(" · ".join(x for x in (r["sod"], parts_text(parts)) if x), read, self)
+        d = ModelWindow(" · ".join(x for x in (r.get("case") or r["sod"], parts_text(parts)) if x), read, self,
+                        choose=choose)
         d.exec()
         d.deleteLater()
+
+    def load_case(self, r: dict):
+        """The ticked models of this case alone go to the plate, whatever else is ticked in the list."""
+        parts = self.picked(r)
+        row = dict(r, parts=parts, partial=self._is_partial(r, parts))
+        if not parts or not self._ambiguous_choice([row]) or not row["parts"]:
+            return
+        self._keep_choice([row])
+        self.load_entries([(r["sod"], [p["path"] for p in row["parts"]] if row["partial"] else "all")], "")
 
     ALL_MARKS = {"all": "\u2611", "some": "\u229f", "none": "\u2610"}
 
@@ -730,7 +841,10 @@ class ZoeDialog(QDialog):
         if head is not None:
             head.setText(self.ALL_MARKS[self.tick_state()])
         ch = self.chosen()
-        self.count.setText(tr("zoe_count").format(len(ch), sum(len(r["parts"]) for r in ch)))
+        text = tr("zoe_count").format(len(ch), sum(len(r["parts"]) for r in ch))
+        if self.more:
+            text += " · " + tr("zoe_more_days").format(MOST_ROWS, self.more)
+        self.count.setText(text)
         self.load_btn.setEnabled(bool(ch))
 
     # ---- printer / resin: the main window's own choosers ----------------------------------------------
@@ -931,7 +1045,7 @@ class ZoeDialog(QDialog):
         """Load these cases ([(case, part)], part "all", a list of the case's files to load, or the older
         "main" = without its dies / "dies") onto the main window's plate straight from the server. False when
         nothing could be loaded."""
-        paths, info, bad, partial = [], {}, [], {}
+        paths, info, bad, partial, days, loaded = [], {}, [], {}, {}, set()
         for case, part in entries:
             r = self.row_of(case)
             if r is None:
@@ -949,27 +1063,31 @@ class ZoeDialog(QDialog):
                     bad.append((case, p["path"], why))
                     continue
                 paths.append(p["path"])
-                info[p["path"]] = (case, " ".join(map(str, r["teeth"])))
+                info[p["path"]] = (r.get("case") or case, " ".join(map(str, r["teeth"])))
+                days[p["path"]] = self.day_of(r)
+                loaded.add(case)
             if not r.get("files_chosen"):          # models of the case left out: ZOE is told it went out in part
                 failed = {b[1] for b in bad}
-                partial[case] = any(p["path"] not in info and p["path"] not in failed and not p.get("ambiguous")
-                                    for p in (self.pristine.get(case) or r)["parts"])
+                name = r.get("case") or case
+                partial[name] = partial.get(name, False) or any(
+                    p["path"] not in info and p["path"] not in failed and not p.get("ambiguous")
+                    for p in (self.pristine.get(case) or r)["parts"])
         if bad:
             self._report_bad(bad)
         if not paths:
             return False
         from .. import profiles
         name = profiles.load("printers").get(self.printer.currentData() or "", {}).get("name", "")
-        colours = {case: self.case_colour(case) for case, _ in info.values()}
+        colours = {(self.row_of(c) or {}).get("case") or c: self.case_colour(c) for c in loaded}
         plate, options = self._plate_and_options()
-        self.mw.load_from_zoe(paths, info, self.current_day(), label, name or self.printer.currentText(),
+        self.mw.load_from_zoe(paths, info, days, label, name or self.printer.currentText(),
                               colours=colours, arrange=(plate, options), partial=partial)
-        self.status = zoe.read_status(roots(self.store)[1], self.current_day())
-        loaded = {case for case, _ in info.values()}
         for r in self.rows:                # what is on a plate now leaves the list; a split case keeps its dies
             if r["sod"] in loaded:
+                r["loaded_now"] = True
                 r["parts"] = [p for p in r["parts"] if p["path"] not in info]
                 r["checked"] = any(not p.get("off") for p in r["parts"])
+        self._read_status()
         self._forget_plan()
         self._fill()
         return True
@@ -979,6 +1097,8 @@ class ZoeDialog(QDialog):
         return "zoe_plan_" + zoe.day_name(self.current_day())
 
     def saved_plan(self) -> dict:
+        if self.current_day() is None:
+            return {}
         try:
             data = json.loads(str(self.store.value(self._plan_key(), "") or "{}"))
         except (TypeError, ValueError):
@@ -1014,6 +1134,8 @@ class ZoeDialog(QDialog):
 
     def open_board(self, show: bool = True):
         """Plan the whole day: every chosen case (and the board kept from earlier today) on plates."""
+        if self.current_day() is None:
+            return None
         saved = self.saved_plan()
         same = saved.get("printer") == (self.printer.currentData() or "") and saved.get("plates")
         rows = self.chosen()

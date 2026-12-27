@@ -19813,6 +19813,48 @@ def _zoe_choice_check() -> None:
     cards["antag"].tick.click()
     assert on(case) == ["die", "model"] and dlg.table.item(line(case), 0).checkState() == Qt.PartiallyChecked
     assert "2" in dlg.table.item(line(case), 5).text() and dlg.tick_state() == "some"
+    # in the 3D window (Benny 27.12): the same ticks, a click on a model does it too, and these models alone are loaded
+    from unislicer.gui import model_window
+    made, real = [], model_window.ModelWindow.exec
+    model_window.ModelWindow.exec = lambda self: made.append(self)
+    r = next(r for r, _ in dlg.lines if r["sod"] == case)
+    row = [p["kind"] for p in r["parts"]]
+    dlg.show_models(r, r["parts"])
+    model_window.ModelWindow.exec = real
+    big = made[0]
+    wait(lambda: len(big.models) == 3)
+    assert [t.isChecked() for t in big.ticks] == [k != "antag" for k in row] and "2" in big.load_btn.text()
+    grey = {i for i, o in big.view.objects.items() if o["color"] == big.OUT}
+    assert grey == {row.index("antag")}
+    big.ticks[row.index("model")].click()                 # by its tick
+    assert on(case) == ["die"] and "1" in big.load_btn.text()
+    from PySide6.QtCore import QEvent, QPointF
+    from PySide6.QtGui import QMouseEvent
+
+    def click(a, b):
+        for what, at, b_ in ((QEvent.MouseButtonPress, a, Qt.LeftButton), (QEvent.MouseButtonRelease, b, Qt.NoButton)):
+            e = QMouseEvent(what, QPointF(*at), QPointF(*at), Qt.LeftButton, b_, Qt.NoModifier)
+            (big.view.mousePressEvent if what == QEvent.MouseButtonPress else big.view.mouseReleaseEvent)(e)
+    big.view.pick = lambda *_a, **_k: row.index("model")
+    click((50, 50), (90, 50))                             # a drag turns the view, and ticks nothing
+    assert on(case) == ["die"]
+    click((50, 50), (51, 50))                             # a click on the model
+    assert on(case) == ["die", "model"] and big.ticks[row.index("model")].isChecked()
+    asked = []
+    dlg.load_entries = lambda entries, label: asked.append(entries)
+    big.load_btn.click()                                  # the other case is ticked in the list, and stays there
+    del dlg.load_entries
+    assert asked == [[(case, [p["path"] for p in r["parts"] if p["kind"] != "antag"])]]
+    # a search that finds one case shows its models at once; closed by hand it stays closed
+    dlg.open_case(case, False)
+    dlg.search.setText(case)
+    assert [cards for _r, cards in dlg.lines] == [False, True] and len(dlg._cards[case]) == 3
+    dlg._clicked(0, 1)
+    assert len(dlg.lines) == 1
+    dlg._clicked(0, 1)
+    assert len(dlg.lines) == 2
+    dlg.search.setText("")
+    assert not any(cards for r_, cards in dlg.lines if r_["sod"] == other)
     # only dies: the other case has none and leaves the list, and only the die goes to the plate
     dlg.kind.setCurrentIndex(dlg.kind.findData("zoe_k_die"))
     assert on(case) == ["die"] and on(other) == [] and other not in {r["sod"] for r in dlg.visible()}
@@ -19880,6 +19922,86 @@ def test_zoe_jobs_show_pictures_and_load_only_the_models_ticked(tmp_path):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
             "import test_slicer; test_slicer._zoe_choice_check(); print('ok', flush=True); test_slicer._end_now()")
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path), UNISLICER_ISOLATED_SETTINGS="1")
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def _zoe_all_days_check() -> None:
+    """Benny 27.12: "All dates" searches the lists of every day; a case is told to ZOE on the day it is listed in."""
+    import datetime as dt
+    from PySide6.QtWidgets import QApplication
+    from unislicer import zoe
+    from unislicer.gui import zoe_dialog
+    from unislicer.gui.main_window import MainWindow
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow()
+    home, day, case = os.path.expanduser("~"), dt.date.today(), "SOD260050564"
+    old = day - dt.timedelta(days=30)                    # further back than the days in the choice
+    root, status = os.path.join(home, "Design Finish"), os.path.join(home, "_unislicer", "status")
+    _zoe_day(root, day)
+    _zoe_day(root, old, [{"sod": "SOD260049999", "department": "MODEL", "teeth": [11], "status": "ready", "parts": []}])
+    broken = day - dt.timedelta(days=3)
+    os.makedirs(zoe.day_folder(root, broken))
+    open(os.path.join(zoe.day_folder(root, broken), "manifest.json"), "w").write("{")
+    os.makedirs(os.path.join(root, "20260101"))          # not a date the way ZOE writes it
+    zoe.write_status(status, old, [{"sod": case, "status": "printed", "plate": "P-1"}])
+    for key, v in (("zoe_root", root), ("zoe_status", status), ("history_dir", os.path.join(home, "_unislicer", "history")),
+                   ("preslice", "false")):
+        w.store.setValue(key, v)
+    w.settings.select_printer("phrozen_sonic_ls_plus")
+    dlg = zoe_dialog.ZoeDialog(w)
+    dlg.show()
+    app.processEvents()
+    assert dlg.current_day() == day and dlg.table.isColumnHidden(zoe_dialog.DAY)          # opens on today, as before
+    assert len(dlg.chosen()) == 2 and dlg.state.currentData() == "ready"
+    dlg.day.setCurrentIndex(dlg.day.findData(zoe_dialog.ALL_DAYS))
+    app.processEvents()
+    # both days, the newest first; every department and state; nothing is ticked by itself; no day's board
+    assert [r["day"] for r in dlg.visible()] == [day] * 5 + [old] * 6 and dlg.chosen() == []
+    assert not dlg.table.isColumnHidden(zoe_dialog.DAY) and not dlg.split_btn.isEnabled() and dlg.open_board() is None
+    assert broken.strftime("%d.%m.%Y") in dlg.source.text()
+    dlg.search.setText("260049999")
+    assert [r["day"] for r in dlg.visible()] == [old]
+    dlg.search.setText(case)
+    new_row, old_row = dlg.visible()
+    assert (new_row["day"], old_row["day"]) == (day, old) and new_row["sod"] != old_row["sod"]
+    assert [dlg.table.item(i, 1).text() for i in (0, 1)] == [case, case]
+    assert dlg.table.item(1, zoe_dialog.DAY).text() == old.strftime("%d.%m.%Y")
+    assert dlg.sent(old_row)["status"] == "printed" and dlg.sent(new_row) is None
+    # chosen by one search, still chosen in the next
+    dlg._tick_part(old_row, next(p for p in old_row["parts"] if p["kind"] == "die"), True)
+    dlg.search.setText("50975")
+    assert [r["sod"] for r in dlg.visible()][-1] == "SOD260050975 (%s)" % old.strftime("%d.%m.%Y")
+    dlg._tick_case(next(r for r in dlg.visible() if r["sod"] == "SOD260050975"), True)
+    dlg._fill()
+    assert len(dlg.chosen()) == 2 and old_row in dlg.visible()
+    # loaded together: each case is told on its own day, by its own number
+    dlg.load()
+    assert len(w.objects) == 3 and {w._zoe_case[o.uid][0]: w._zoe_day[o.uid] for o in w.objects} == {
+        case: old, "SOD260050975": day}
+    assert zoe.read_status(status, old)[case]["status"] == "loaded" and case not in zoe.read_status(status, day)
+    assert zoe.read_status(status, day)["SOD260050975"]["status"] == "loaded"
+    assert dlg.sent(old_row)["status"] == "loaded" and not dlg.chosen()
+    # a long list shows its newest cases; the search finds the others
+    zoe_dialog.MOST_ROWS = 3
+    dlg.search.setText("")
+    assert len(dlg.visible()) == 3 and dlg.more == 8 and "8" in dlg.count.text()
+    dlg.search.setText("260049999")
+    assert len(dlg.visible()) == 1 and dlg.more == 0
+    dlg.search.setText("")
+    # back to a day: its own list, state and board again
+    dlg.select_day(day)
+    assert dlg.state.currentData() == "ready" and dlg.split_btn.isEnabled() and dlg.table.isColumnHidden(zoe_dialog.DAY)
+    assert {r["sod"] for r in dlg.chosen()} == {case}
+    dlg.close()
+
+
+def test_zoe_jobs_of_all_dates_are_searched_together(tmp_path):
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
+            "import test_slicer; test_slicer._zoe_all_days_check(); print('ok', flush=True); test_slicer._end_now()")
     env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path), UNISLICER_ISOLATED_SETTINGS="1")
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]

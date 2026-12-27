@@ -492,6 +492,56 @@ def read_status(status_root: str, day: _dt.date) -> dict:
     return out
 
 
+def listed_days(root: str) -> list[_dt.date]:
+    """Every day ZOE wrote a list for, the newest first."""
+    out = []
+    try:
+        names = [n for n in os.listdir(root) if re.fullmatch(r"\d{8}", n)]
+    except OSError:
+        return out
+    for n in names:
+        try:
+            day = _dt.datetime.strptime(n, "%d%m%Y").date()
+        except ValueError:
+            continue
+        if os.path.exists(os.path.join(root, n, MANIFEST)):
+            out.append(day)
+    return sorted(out, reverse=True)
+
+
+def all_days(root: str, status_root: str) -> dict:
+    """The lists of every day as one (Benny 27.12), the newest day first: {"rows", "status", "departments", "days",
+    "failed": days whose list could not be read}. Each row knows its ``day`` and its ``case`` (as in ZOE's list of that
+    day); ``sod`` is one of a kind here too: an older day's row of a case listed again later carries its date."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def read(day):
+        try:
+            manifest = read_manifest(root, day)
+            return day, job_rows(manifest), resin_departments(manifest), read_status(status_root, day)
+        except ZoeError:
+            return day, None, [], {}
+    out = {"rows": [], "status": {}, "departments": [], "days": [], "failed": []}
+    seen = set()
+    with ThreadPoolExecutor(8) as pool:
+        read_days = list(pool.map(read, listed_days(root)))
+    for day, rows, departments, status in read_days:
+        if rows is None:
+            out["failed"].append(day)
+            continue
+        out["days"].append(day)
+        out["departments"] += [d for d in departments if d not in out["departments"]]
+        for r in rows:
+            r["case"], r["day"] = r["sod"], day
+            if r["sod"] in seen:
+                r["sod"] = f"{r['sod']} ({day:%d.%m.%Y})"
+            seen.add(r["sod"])
+            if r["case"] in status:
+                out["status"][r["sod"]] = status[r["case"]]
+            out["rows"].append(r)
+    return out
+
+
 # ---- cases whose files were opened from the folder, not from ZOE's list (Benny 25.12) ---------------------------
 
 MODEL_KINDS = ("model", "modelbase", "antag", "die")

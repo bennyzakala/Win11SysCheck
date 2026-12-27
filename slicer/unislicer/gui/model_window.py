@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import numpy as np
 from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtWidgets import QButtonGroup, QDialog, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QDialog, QGridLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout,
+                               QWidget)
 
 from . import theme
 from .i18n import tr
@@ -22,9 +23,12 @@ class ModelView(Viewer):
         self.show_defects = False              # light copies: their small gaps are not the model's
         self.set_bed(2e4, 2e4, 2e4, "sla", plate=(-1e4, -1e4, 1e4, 1e4))
         self.setCursor(Qt.OpenHandCursor)
+        self.on_click = None                   # a click on a model (no drag): on_click(its number)
+        self._pressed = None
 
     def mousePressEvent(self, e):
         self._last = e.position()
+        self._pressed = e.position() if e.button() == Qt.LeftButton else None
         self.setCursor(Qt.ClosedHandCursor)
 
     def mouseMoveEvent(self, e):
@@ -45,6 +49,12 @@ class ModelView(Viewer):
 
     def mouseReleaseEvent(self, e):
         self.setCursor(Qt.OpenHandCursor)
+        at, self._pressed = self._pressed, None
+        if self.on_click is None or at is None or (e.position() - at).manhattanLength() > 4:
+            return
+        uid = self.pick(e.position(), supports=False)
+        if uid is not None:
+            self.on_click(uid)
 
     def leaveEvent(self, e):
         pass
@@ -68,9 +78,13 @@ class _Load(QThread):
 class ModelWindow(QDialog):
     """``load()`` gives the models (unislicer.plate_views.models), called on a thread: they may be on the server.
     ``again(which)`` puts the models shown on a plate once more: one of them, or all (None).
-    ``failed(which)`` asks what happened and marks it; ``marks()`` = (the models marked so far, what was said)."""
+    ``failed(which)`` asks what happened and marks it; ``marks()`` = (the models marked so far, what was said).
+    ``choose``: which of the models go to the plate is ticked here too (jobs from ZOE, Benny 27.12): an object with
+    ``label(i)``, ``on(i)``, ``set(i, bool)`` and ``load()``, which puts the ticked ones on the plate."""
 
-    def __init__(self, title: str, load, parent=None, again=None, failed=None, marks=None):
+    OUT = (0.42, 0.42, 0.45)                     # a model that stays off the plate
+
+    def __init__(self, title: str, load, parent=None, again=None, failed=None, marks=None, choose=None):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setWindowFlag(Qt.WindowMaximizeButtonHint, True)
@@ -94,7 +108,8 @@ class ModelWindow(QDialog):
         self.view.glFailed.connect(lambda _why: self._say(tr("mv_failed")))
         lay.addWidget(holder, 1)
         foot = QHBoxLayout()
-        hint = QLabel(tr("mv_hint"))
+        self._choose, self.ticks = choose, []
+        hint = QLabel(tr("mv_choose_hint") + " · " + tr("mv_hint") if choose is not None else tr("mv_hint"))
         hint.setObjectName("Faint")
         foot.addWidget(hint, 1)
         whole = QPushButton(theme.icon("fit", theme.TEXT, 16), tr("mv_whole"))
@@ -114,6 +129,13 @@ class ModelWindow(QDialog):
         self.again_btn.setVisible(again is not None)
         self._on_again, self.which = again, -1
         foot.addWidget(self.again_btn)
+        self.load_btn = QPushButton(theme.icon("download", None, 16), tr("mv_load").format(0))
+        self.load_btn.setObjectName("Primary")
+        self.load_btn.setToolTip(tr("mv_load_tip"))
+        self.load_btn.clicked.connect(self._load_chosen)
+        self.load_btn.setEnabled(False)
+        self.load_btn.setVisible(choose is not None)
+        foot.addWidget(self.load_btn)
         close = QPushButton(tr("close"))
         close.clicked.connect(self.accept)
         foot.addWidget(close)
@@ -132,9 +154,19 @@ class ModelWindow(QDialog):
         if not self.models:
             return self._say(tr("mv_failed"))
         self._say("")
-        if len(self.models) > 1:                       # a case of several models: all of them, or one alone
+        if self._choose is not None:
+            self.view.on_click = lambda i: self._tick(i, not self._choose.on(i))
+        if len(self.models) > 1 or self._choose is not None:     # a case of several models: all of them, or one alone
             group = QButtonGroup(self)
             for i, text in enumerate([tr("mv_all")] + [m.name for m in self.models]):
+                if self._choose is not None and i:
+                    t = QCheckBox()
+                    t.setToolTip(tr("mv_tick_tip"))
+                    t.toggled.connect(lambda on, k=i - 1: self._tick(k, on))
+                    self.ticks.append(t)
+                    self.names.addSpacing(8)
+                    self.names.addWidget(t)
+                    text = self._choose.label(i - 1)
                 b = QPushButton(text if len(text) <= 34 else text[:14] + "…" + text[-18:])
                 b.setToolTip(text)
                 b.setCheckable(True)
@@ -145,6 +177,29 @@ class ModelWindow(QDialog):
                 self.tabs.append((b, b.text(), text))
             self.names.addStretch(1)
         self.show_models(-1)
+
+    def _tick(self, i: int, on: bool) -> None:
+        if self._choose.on(i) != on:
+            self._choose.set(i, on)
+        self._show_ticks()
+
+    def _show_ticks(self) -> None:
+        """The models that go to the plate are ticked and in colour, the others grey."""
+        if self._choose is None:
+            return
+        on = [self._choose.on(i) for i in range(len(self.models))]
+        for t, v in zip(self.ticks, on):
+            t.blockSignals(True)
+            t.setChecked(v)
+            t.blockSignals(False)
+        for uid in self.view.objects:
+            self.view.set_object_color(uid, None if on[uid] else self.OUT)
+        self.load_btn.setText(tr("mv_load").format(sum(on)))
+        self.load_btn.setEnabled(any(on))
+
+    def _load_chosen(self) -> None:
+        self.accept()
+        self._choose.load()
 
     def show_models(self, which: int) -> None:
         """All the models side by side (-1), or one of them; "Print again" is for what is shown."""
@@ -166,6 +221,7 @@ class ModelWindow(QDialog):
             at[:3, 3] = [x - lo[0], -(lo[1] + hi[1]) / 2, -lo[2]]
             self.view.set_object(i, m, at)
             x += hi[0] - lo[0] + GAP
+        self._show_ticks()
         self.home()
 
     def _show_marks(self) -> None:

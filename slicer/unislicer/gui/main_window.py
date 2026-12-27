@@ -10983,7 +10983,8 @@ class MainWindow(QMainWindow):
                       arrange: tuple | None = None, partial: dict | None = None) -> None:
         """Load ZOE's files (``info`` = {path: (case, teeth)}) onto the plate as any opened file, remember
         which case each part belongs to (for the print log and ZOE's status), and tell what did not fit.
-        ``partial`` = {case: only some of its models are loaded}: such a case is "sent" once the others went out too."""
+        ``partial`` = {case: only some of its models are loaded}: such a case is "sent" once the others went out too.
+        ``day``: the day of ZOE's list, or {path: day} for files of several days."""
         from .. import zoe
         from .zoe_dialog import roots
         before = {o.uid for o in self.objects}
@@ -11004,7 +11005,7 @@ class MainWindow(QMainWindow):
             path = self._model_path.get(o.uid, "")
             if path in info:
                 cases[o.uid] = info[path]
-                days[o.uid] = day
+                days[o.uid] = day[path] if isinstance(day, dict) else day
         if arrange is not None and new:
             # laid out the way the fit check placed them; parts already on the plate stay where they are
             plate, options = arrange
@@ -11031,8 +11032,12 @@ class MainWindow(QMainWindow):
         off = out_of_bounds(new, cfg["bed_x"], cfg["bed_y"], cfg.get("max_z", 1e9), rect=plate_rect(cfg),
                             region=plate_region(cfg))
         loaded = sorted({c for c, _ in info.values()})
-        zoe.write_status(roots(self.store)[1], day, [{"sod": c, "status": "loaded", "plate": label,
-                                                      "printer": printer} for c in loaded])
+        listed: dict = {}
+        for path, (c, _) in info.items():
+            listed.setdefault(day[path] if isinstance(day, dict) else day, set()).add(c)
+        for d, there in listed.items():
+            zoe.write_status(roots(self.store)[1], d, [{"sod": c, "status": "loaded", "plate": label,
+                                                        "printer": printer} for c in sorted(there)])
         if off:
             outside = sorted({cases[o.uid][0] for o in off if o.uid in cases})
             self.status.setText(tr("zoe_loaded_off").format(len(loaded), len(off), ", ".join(outside)))

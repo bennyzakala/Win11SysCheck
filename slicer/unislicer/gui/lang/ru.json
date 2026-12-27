@@ -2009,5 +2009,16 @@
  "Only models of this type are shown, and only they go to the plate": "Показаны только модели этого типа, и только они попадут на платформу",
  "({} of {} chosen)": "(выбрано {} из {})",
  "Click to see the case's models one by one, each with its own tick": "Нажмите, чтобы увидеть модели работы по одной, каждую со своей отметкой",
- "No picture: the file could not be read": "Нет изображения: файл не удалось прочитать"
+ "No picture: the file could not be read": "Нет изображения: файл не удалось прочитать",
+ "All dates": "Все даты",
+ "Reading the lists of all days\u2026": "Чтение списков за все дни…",
+ "ZOE's job lists of all dates \u00b7 {} days, {} to {} \u00b7 {} jobs for resin printing": "Списки ZOE за все даты · дней: {}, с {} по {} · заданий для печати смолой: {}",
+ "Lists that could not be read: {}": "Не удалось прочитать списки: {}",
+ "the newest {} shown, {} more can be found by the search": "показаны новейшие {}, ещё {} можно найти поиском",
+ "The day's plan is made for one day: choose a date": "План дня составляется на один день: выберите дату",
+ "Choose": "Выбор",
+ "Click a model to choose whether it goes to the plate": "Щелчок по модели выбирает, попадёт ли она на платформу",
+ "Ticked: the model goes to the plate": "Отмечено: модель попадёт на платформу",
+ "Load the ticked ones onto the plate ({})": "Загрузить отмеченные на платформу ({})",
+ "Only the ticked models of this case": "Только отмеченные модели этой работы"
 }
