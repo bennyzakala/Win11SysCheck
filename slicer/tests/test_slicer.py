@@ -16587,7 +16587,7 @@ def test_a_models_2mm_raft_is_see_through_from_below(tmp_path):
     import subprocess, sys
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
-            "import test_slicer; test_slicer._raft_view_check(); print('ok'); sys.stdout.flush(); os._exit(0)")
+            "import test_slicer; test_slicer._raft_view_check(); print('ok'); test_slicer._end_now()")
     env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
@@ -17981,7 +17981,7 @@ def test_new_project_lets_go_of_the_slice_kept_for_fix_and_of_late_work(tmp_path
         line = json.loads(open(os.path.join(os.environ["HOME"], "memory.jsonl"), encoding="utf-8").readlines()[-1])
         assert line["mem_mb"] == 1 and line["slices"] == 0 and "meshes" in line
         print("ok", flush=True)
-        os._exit(0)
+        import sys; sys.path.insert(0, 'tests'); import test_slicer; test_slicer._end_now()
     ''')
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     home = tmp_path / "home2"
@@ -18092,7 +18092,7 @@ def test_slice_export_and_send_are_the_same_size(tmp_path):
             w.slice_btn.set_face("x", i18n.tr("cancel")); app.processEvents()
             assert [b.geometry() for b in row] == before
             w.hide()
-        print("EVEN-OK"); import sys; sys.stdout.flush(); os._exit(0)
+        print("EVEN-OK"); import sys; sys.path.insert(0, 'tests'); import test_slicer; test_slicer._end_now()
     ''')
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=180,
                        cwd=str(Path(__file__).resolve().parents[1]))
@@ -18129,7 +18129,7 @@ def test_the_supports_card_has_six_equal_tiles(tmp_path):
             w.sup_add_btn.click(); assert w.viewer.pick_mode == "add"
             w.sup_remove_btn.click(); assert w.viewer.pick_mode == "remove" and not w.sup_add_btn.isChecked()
             w.hide()
-        print("TILES-OK"); import sys; sys.stdout.flush(); os._exit(0)
+        print("TILES-OK"); import sys; sys.path.insert(0, 'tests'); import test_slicer; test_slicer._end_now()
     ''')
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=180,
                        cwd=str(Path(__file__).resolve().parents[1]))
@@ -18163,7 +18163,7 @@ def test_the_top_bar_groups_quick_actions_and_shapes(tmp_path):
         shapes = next(a for a in more.actions() if a.text() == tr("shapes")).menu().actions()
         shapes[0].trigger(); app.processEvents(); assert len(w.objects) == 1
         quick[2].trigger(); app.processEvents(); assert len(w.objects) == 2
-        print("BAR-OK"); import sys; sys.stdout.flush(); os._exit(0)
+        print("BAR-OK"); import sys; sys.path.insert(0, 'tests'); import test_slicer; test_slicer._end_now()
     ''')
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=180,
                        cwd=str(Path(__file__).resolve().parents[1]))
@@ -18304,7 +18304,7 @@ def test_theme_after_theme_leaves_nothing_behind_and_draws_before_the_old_window
                     # a window is ~490 widgets; the advice cards (5-6 each) come from the background, on a
                     # slow computer only after the second switch (build 763: 497 -> 508, then steady)
                     assert widgets[-1] <= widgets[1] + 40, widgets
-                    print("ok", flush=True); os._exit(0)
+                    print("ok", flush=True); sys.path.insert(0, 'tests'); import test_slicer; test_slicer._end_now()
                 w.themeChangeRequested.emit(names[k], "")
                 QTimer.singleShot(400, step)
             except BaseException:
@@ -18379,7 +18379,7 @@ def test_a_3d_view_that_stops_drawing_is_tried_again_and_the_plate_comes_back(tm
         if os.environ.get("TEST_SECOND") == "alone":   # a restart that stops drawing at once: software, not a loop
             env = starts[0][1]
             assert env.get("QT_OPENGL") == "software" and env.get("UNISLICER_RESUME") == "1", env.get("QT_OPENGL")
-            print("ok", flush=True); os._exit(0)
+            print("ok", flush=True); sys.path.insert(0, 'tests'); import test_slicer; test_slicer._end_now()
         env = starts[0][1]
         assert env.get("UNISLICER_RESUME") == "1" and "UNISLICER_GL_RETRY" not in env and "QT_OPENGL" not in env, env.get("QT_OPENGL")
         log = open(os.path.join(profiles.USER_DIR, "graphics.log"), encoding="utf-8").read()
@@ -18388,7 +18388,7 @@ def test_a_3d_view_that_stops_drawing_is_tried_again_and_the_plate_comes_back(tm
         fail["left"] = 0; os.environ["UNISLICER_RESUME"] = "1"
         w = M.MainWindow(); w.show(); w.offer_recovery(); app.processEvents()
         assert len(w.objects) == 1 and not asked and "UNISLICER_RESUME" not in os.environ
-        print("ok", flush=True); os._exit(0)
+        print("ok", flush=True); sys.path.insert(0, 'tests'); import test_slicer; test_slicer._end_now()
     ''')
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
