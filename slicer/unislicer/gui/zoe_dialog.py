@@ -8,13 +8,13 @@ import datetime as _dt
 import json
 import os
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QBrush, QColor
+from PySide6.QtCore import QObject, QSize, Qt, Signal
+from PySide6.QtGui import QBrush, QColor, QImage, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
-                               QFormLayout, QFrame, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QProgressBar,
-                               QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
+                               QFormLayout, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+                               QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
-from .. import zoe
+from .. import part_pictures, zoe
 from . import theme
 from .i18n import tr
 
@@ -57,6 +57,67 @@ def _area(group) -> float:
     return -sum(float(o.world_size()[0] * o.world_size()[1]) for o, _ in group[1])
 
 
+def kind_key(part: dict) -> str:
+    return KIND_KEYS.get(part.get("kind") or "", "zoe_k_other")
+
+
+class _Ready(QObject):
+    path = Signal(str)                       # from the picture threads to the window's
+
+
+class _PartCard(QFrame):
+    """One model of an opened case: its tick, picture and the end of its file name."""
+
+    def __init__(self, part: dict, on: bool, ticked, look, parent=None):
+        super().__init__(parent)
+        self.part = part
+        self.setObjectName("PartCard")
+        self.setFixedSize(152, 168)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(7, 6, 7, 6)
+        lay.setSpacing(2)
+        self.tick = QCheckBox(tr(kind_key(part)))
+        self.tick.setChecked(on)
+        lay.addWidget(self.tick)
+        self.pic = QLabel("…")
+        self.pic.setAlignment(Qt.AlignCenter)
+        self.pic.setCursor(Qt.PointingHandCursor)
+        self.pic.setToolTip(tr("mv_tip"))
+        self.pic.setStyleSheet("background: transparent;")
+        self.pic.mousePressEvent = lambda _e: look(self.part)
+        self._fade = QGraphicsOpacityEffect(self.pic)
+        self.pic.setGraphicsEffect(self._fade)
+        lay.addWidget(self.pic, 1)
+        name = os.path.splitext(part["path"].replace("\\", "/").rsplit("/", 1)[-1])[0]
+        text = QLabel(_ltr(name if len(name) <= 20 else "…" + name[-19:]))
+        text.setObjectName("Faint")
+        text.setAlignment(Qt.AlignCenter)
+        text.setToolTip(_ltr(name))
+        lay.addWidget(text)
+        self.show_on(on)
+        self.tick.toggled.connect(lambda v: ticked(self.part, v))
+
+    def show_on(self, on: bool) -> None:
+        self.tick.blockSignals(True)
+        self.tick.setChecked(on)
+        self.tick.blockSignals(False)
+        self._fade.setOpacity(1.0 if on else 0.4)
+        self.setStyleSheet("QFrame#PartCard { background: transparent; border-radius: 10px; border: %s; }"
+                           % (f"2px solid {theme.ACCENT}" if on else "1px solid rgba(128,128,128,110)"))
+
+    def show_picture(self, pic) -> None:
+        if pic is None:
+            self.pic.setText("—")
+            self.pic.setToolTip(tr("zoe_no_picture"))
+            return
+        h, w = pic.shape[:2]
+        img = QImage(pic.tobytes(), w, h, w * 4, QImage.Format_RGBA8888).copy()
+        self.pic.setPixmap(QPixmap.fromImage(img).scaled(QSize(132, 96), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
+
+ARROW, PICTURE = 9, 10                       # the last columns of the table, shown right after the tick
+
+
 class ZoeDialog(QDialog):
     def __init__(self, window, parent=None, today: _dt.date | None = None):
         super().__init__(parent or window)
@@ -64,13 +125,20 @@ class ZoeDialog(QDialog):
         self.store = window.store
         self.setWindowTitle(tr("zoe_title"))
         self.setWindowFlags(Qt.Window | Qt.WindowMinMaxButtonsHint | Qt.WindowCloseButtonHint)
-        self.resize(1240, 700)
+        room = self.screen().availableSize()
+        self.resize(min(1330, int(room.width() * 0.95)), min(860, int(room.height() * 0.9)))
         self.rows: list[dict] = []
         self.pristine: dict = {}
         self.order: dict = {}
         self.status: dict = {}
         self.plates: list[dict] = []
         self.planned_for: tuple = ()
+        self.opened: set = set()              # cases whose models are shown one by one
+        self.lines: list = []                 # what each table row is: (case row, its models' row?)
+        self._cards: dict = {}                # case -> its models' cards
+        self._ready = _Ready(self)
+        self._ready.path.connect(self._picture_ready)
+        self.pics = part_pictures.Maker(self._ready.path.emit)
         today = today or _dt.date.today()
         lay = QVBoxLayout(self)
 
@@ -104,6 +172,13 @@ class ZoeDialog(QDialog):
         self.state.addItem(tr("hist_all"), "all")
         self.state.currentIndexChanged.connect(self._fill)
         top.addWidget(self.state)
+        top.addSpacing(12)
+        top.addWidget(QLabel(tr("zoe_kind")))
+        self.kind = QComboBox()
+        self.kind.setToolTip(tr("zoe_kind_tip"))
+        self.kind.addItem(tr("hist_all"), "")
+        self.kind.currentIndexChanged.connect(self._kind_picked)
+        top.addWidget(self.kind)
         self.search = QLineEdit()
         self.search.setPlaceholderText(tr("zoe_search"))
         self.search.textChanged.connect(self._fill)
@@ -111,15 +186,24 @@ class ZoeDialog(QDialog):
         lay.addLayout(top)
 
         cols = ["", tr("hist_c_case"), tr("zoe_c_department"), tr("hist_c_kind"), tr("zoe_c_teeth"),
-                tr("zoe_c_parts"), tr("zoe_c_state"), tr("zoe_c_hint"), tr("zoe_c_note")]
+                tr("zoe_c_parts"), tr("zoe_c_state"), tr("zoe_c_hint"), tr("zoe_c_note"), "", tr("hist_c_pic")]
         self.table = QTableWidget(0, len(cols))
         self.table.setHorizontalHeaderLabels(cols)
         self.table.verticalHeader().hide()
         self.table.setShowGrid(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        for c, w in enumerate((34, 150, 80, 110, 120, 300, 90, 110)):
+        for c, w in enumerate((34, 150, 80, 110, 120, 330, 90, 110, 100, 28, 96)):
             self.table.setColumnWidth(c, w)
+        self.table.horizontalHeader().moveSection(ARROW, 1)
+        self.table.horizontalHeader().moveSection(PICTURE, 2)
+        self.table.setIconSize(QSize(78, 54))
+        self.table.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.table.setMouseTracking(True)
+        self.table.cellClicked.connect(self._clicked)
+        self.table.cellEntered.connect(lambda r, c: self.table.viewport().setCursor(
+            Qt.PointingHandCursor if c in (ARROW, PICTURE) else Qt.ArrowCursor))
+        self.table.verticalScrollBar().valueChanged.connect(self._ask_pictures)
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.itemChanged.connect(self._ticked)
         # the first column's header ticks every job shown, or clears them all (Benny 14.12)
@@ -228,6 +312,9 @@ class ZoeDialog(QDialog):
                 cases.append(row["sod"])
         if any(r["department"] == zoe.FILE_DEPARTMENT for r in self.rows) and zoe.FILE_DEPARTMENT not in self.dept_checks:
             self._departments(list(self.dept_checks) + [zoe.FILE_DEPARTMENT])
+        for r in self.rows:                                  # ZOE's request names what to print: no ticks from before
+            for p in r["parts"]:
+                p.pop("off", None)
         self.missing_files = zoe.choose_files(self.rows, files)
         saved = self.saved_plan()
         on_board = {c for pl in saved.get("plates") or [] for c, _ in pl} \
@@ -265,9 +352,40 @@ class ZoeDialog(QDialog):
         n = sum(1 for r in self.rows if r["resin"])
         self.source.setText(tr("zoe_source").format(day.strftime("%d.%m.%Y"), "⁦" + folder + "⁩", when, n))
         self._departments(zoe.resin_departments(manifest))
+        self._kinds()
+        self._ticks_of_board()
         self._forget_plan()
         self._fill()
         self._suggest_printer()
+
+    def _kinds(self):
+        """The model types in the day's list, to show only one of them."""
+        cur, there = self.kind.currentData(), {kind_key(p) for r in self.rows if r["resin"] for p in r["parts"]}
+        self.kind.blockSignals(True)
+        self.kind.clear()
+        self.kind.addItem(tr("hist_all"), "")
+        for key in dict.fromkeys((*KIND_KEYS.values(), "zoe_k_other")):
+            if key in there:
+                self.kind.addItem(tr(key), key)
+        self.kind.setCurrentIndex(max(self.kind.findData(cur), 0))
+        self.kind.blockSignals(False)
+
+    def _ticks_of_board(self):
+        """A case that stands on the day's board with some of its models only: those are the ones ticked."""
+        held = {}
+        for plate in self.saved_plan().get("plates") or []:
+            for case, part in plate:
+                held.setdefault(case, []).append(part)
+        for r in self.rows:
+            parts = held.get(r["sod"])
+            if parts and all(isinstance(x, list) for x in parts):
+                there = {f for x in parts for f in x}
+                for p in r["parts"]:
+                    p["off"] = p["path"] not in there
+
+    def _kind_picked(self, *_):
+        self._forget_plan()
+        self._fill()
 
     def _suggest_printer(self):
         """ZOE's printer_hint: when every chosen case names the same printer, pick it (the user may change it)."""
@@ -320,27 +438,65 @@ class ZoeDialog(QDialog):
                 continue
             if text and text not in r["sod"].lower() and text not in " ".join(map(str, r["teeth"])):
                 continue
+            if self.kind.currentData() and not self.shown_parts(r):
+                continue
             out.append(r)
         return out
 
+    def shown_parts(self, r: dict) -> list:
+        """The case's models in the list: all of them, or those of the type chosen above."""
+        kind = self.kind.currentData()
+        return [p for p in r["parts"] if not kind or kind_key(p) == kind]
+
+    def picked(self, r: dict) -> list:
+        """The case's models that go to the plate: ticked, and in the list now."""
+        return [p for p in self.shown_parts(r) if not p.get("off")] if r.get("checked") else []
+
+    def _tick_case(self, r: dict, on: bool):
+        shown = self.shown_parts(r)
+        if on and not r.get("checked"):              # models of another type, not in the list now, are not added with it
+            for p in r["parts"]:
+                p["off"] = p not in shown
+        if on:
+            for p in shown:
+                p["off"] = False
+        r["checked"] = bool(on and shown)
+
+    def _tick_part(self, r: dict, part: dict, on: bool):
+        if not r.get("checked"):
+            for p in r["parts"]:
+                p["off"] = True
+        part["off"] = not on
+        r["checked"] = any(not p.get("off") for p in r["parts"])
+        self._forget_plan()
+        self._show_ticks(r)
+        self._count()
+
     def _fill(self, *_):
         self.table.blockSignals(True)
+        at = self.table.verticalScrollBar().value()
         rows = self.visible()
-        self.table.setRowCount(len(rows))
-        for i, r in enumerate(rows):
+        self.lines, self._cards = [], {}
+        self.table.clearSpans()
+        self.table.setRowCount(0)
+        for r in rows:
+            self.lines.append((r, False))
+            if r["sod"] in self.opened and self.shown_parts(r):
+                self.lines.append((r, True))
+        self.table.setRowCount(len(self.lines))
+        hints = False
+        for i, (r, cards) in enumerate(self.lines):
+            if cards:
+                self._put_cards(i, r)
+                continue
             st = self.sent(r) or {}
             done = st.get("status") in zoe.DONE_STATUSES
             failed = st.get("status") == zoe.FAILED
             ended = st.get("status") in ("printed", "checked_ok")
-            tick = QTableWidgetItem()
-            tick.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
             if "checked" not in r:
                 # a print that failed is chosen again, to print it once more
                 r["checked"] = (not r["warnings"] and (not st or failed) and r["status"] in ("", "ready")
                                 and bool(r["parts"]))
-            tick.setCheckState(Qt.Checked if r["checked"] else Qt.Unchecked)
-            tick.setData(Qt.UserRole, r["sod"])
-            self.table.setItem(i, 0, tick)
             teeth = " ".join(map(str, r["teeth"])) if len(r["teeth"]) <= 6 else tr("zoe_n_teeth").format(len(r["teeth"]))
             if st:
                 state = tr("zoe_st_" + st.get("status", "loaded"))
@@ -353,8 +509,11 @@ class ZoeDialog(QDialog):
                 when = zoe.local_hhmm(st.get("at", "")) if st.get("status") in ("printed", "checked_ok", zoe.FAILED) else ""
                 notes.insert(0, " · ".join(x for x in (when, st.get("printer", ""), st.get("plate", ""), st.get("computer", ""),
                                                        '"%s"' % st["note"] if failed and st.get("note") else "") if x))
+            hint = r.get("printer_hint", "")
+            hints = hints or bool(hint)
             cells = (r["sod"], r["department"], tr(SIZE_KEYS.get(r["size_class"], "zoe_s_unknown")), teeth,
-                     parts_text(r["parts"]), state, _ltr(r.get("printer_hint", "")), " · ".join(n for n in notes if n))
+                     "", state, _ltr(hint), " · ".join(n for n in notes if n),
+                     ("▾" if r["sod"] in self.opened else "▸") if self.shown_parts(r) else "", "")
             for c, text in enumerate(cells, 1):
                 it = QTableWidgetItem(text)
                 if c == 6 and (ended or failed):
@@ -363,22 +522,170 @@ class ZoeDialog(QDialog):
                     it.setForeground(QBrush(GREY))
                 elif c == 8 and r["warnings"]:
                     it.setForeground(QBrush(AMBER))
+                if c == ARROW:
+                    it.setTextAlignment(Qt.AlignCenter)
+                    it.setToolTip(tr("zoe_open_tip"))
                 self.table.setItem(i, c, it)
+            self.table.setRowHeight(i, 60)
+            self._put_picture(i, r)
+            self._show_ticks(r, i)
+        self.table.setColumnHidden(7, not hints)     # ZOE suggests no printer today: no empty column
+        self.table.verticalScrollBar().setValue(at)
         self.table.blockSignals(False)
         self._count()
+        self._ask_pictures()
+
+    def _show_ticks(self, r: dict, i: int | None = None):
+        """The case's tick (some of its models: half), what of it goes to the plate, and its cards."""
+        if i is None:
+            i = next((k for k, (x, cards) in enumerate(self.lines) if x is r and not cards), None)
+            if i is None:
+                return
+        shown, on = self.shown_parts(r), self.picked(r)
+        was = self.table.blockSignals(True)
+        tick = QTableWidgetItem()
+        tick.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+        tick.setCheckState(Qt.Unchecked if not on else Qt.Checked if len(on) == len(shown) else Qt.PartiallyChecked)
+        tick.setData(Qt.UserRole, r["sod"])
+        self.table.setItem(i, 0, tick)
+        text = parts_text(shown)
+        if on and len(on) < len(shown):
+            text += "   " + tr("zoe_some").format(len(on), len(shown))
+        self.table.item(i, 5).setText(text)
+        self.table.blockSignals(was)
+        for card in self._cards.get(r["sod"], []):
+            card.show_on(any(card.part is p for p in on))
+
+    # ---- pictures, and the models of a case one by one (Benny 27.12) ------------------------------------
+    def _put_cards(self, i: int, r: dict):
+        host = QWidget()
+        lay = QGridLayout(host)
+        lay.setContentsMargins(40, 4, 12, 8)
+        lay.setSpacing(10)
+        wide = self._cards_wide = self._cards_in_row()
+        on = self.picked(r)
+        cards = self._cards[r["sod"]] = []
+        for p in self.shown_parts(r):
+            card = _PartCard(p, any(p is q for q in on), lambda part, v, r=r: self._tick_part(r, part, v),
+                             lambda part, r=r: self.show_models(r, [part]))
+            if p["path"] in self.pics.got:
+                card.show_picture(self.pics.got[p["path"]])
+            lay.addWidget(card, len(cards) // wide, len(cards) % wide)
+            cards.append(card)
+        lay.setColumnStretch(wide, 1)
+        self.table.setSpan(i, 0, 1, self.table.columnCount())
+        self.table.setCellWidget(i, 0, host)
+        self.table.setRowHeight(i, 4 + 178 * max(1, -(-len(cards) // wide)))
+
+    def _cards_in_row(self) -> int:
+        return max(1, (self.table.viewport().width() - 52) // 162)
+
+    def _main_part(self, r: dict) -> dict | None:
+        """The model whose picture stands for the case: its largest file."""
+        return max(self.shown_parts(r), key=lambda p: int(p.get("size") or 0), default=None)
+
+    def _put_picture(self, i: int, r: dict):
+        from .history_dialog import _icon
+        it, big = self.table.item(i, PICTURE), self._main_part(r)
+        if it is None or big is None or big["path"] not in self.pics.got:
+            return
+        pic = self.pics.got[big["path"]]
+        if pic is None:
+            it.setText("—")
+        else:
+            it.setIcon(_icon(pic, len(self.shown_parts(r)) - 1))
+        it.setToolTip(tr("zoe_no_picture" if pic is None else "mv_tip"))
+
+    def _picture_ready(self, path: str):
+        was = self.table.blockSignals(True)
+        for i, (r, cards) in enumerate(self.lines):
+            if cards:
+                for card in self._cards.get(r["sod"], []):
+                    if card.part["path"] == path:
+                        card.show_picture(self.pics.got.get(path))
+            elif (self._main_part(r) or {}).get("path") == path:
+                self._put_picture(i, r)
+        self.table.blockSignals(was)
+
+    def _ask_pictures(self, *_):
+        """Only the rows in view, the top one first (the last asked is drawn first)."""
+        if not self.isVisible() or not self.lines:
+            return
+        first = max(self.table.rowAt(0), 0)
+        last = self.table.rowAt(self.table.viewport().height() - 1)
+        last = len(self.lines) - 1 if last < 0 else last
+        for i in range(last, first - 1, -1):
+            r, cards = self.lines[i]
+            for p in (list(reversed(self.shown_parts(r))) if cards else [self._main_part(r)]):
+                if p is not None:
+                    self.pics.ask(p)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self._ask_pictures()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self._cards and self._cards_in_row() != self._cards_wide:
+            self._fill()                     # more or fewer cards side by side
+        self._ask_pictures()
+
+    def done(self, code):
+        self.pics.stop()
+        super().done(code)
+
+    def closeEvent(self, e):
+        self.pics.stop()
+        super().closeEvent(e)
+
+    def _clicked(self, row: int, col: int):
+        if col == 0 or row >= len(self.lines) or self.lines[row][1]:
+            return
+        r = self.lines[row][0]
+        if col == PICTURE:
+            self.show_models(r, self.shown_parts(r))
+        else:
+            self.open_case(r["sod"], r["sod"] not in self.opened)
+
+    def open_case(self, case: str, on: bool = True):
+        """Show the case's models one by one, each with its picture and tick."""
+        (self.opened.add if on else self.opened.discard)(case)
+        self._fill()
+
+    def show_models(self, r: dict, parts: list):
+        """These models large and in 3D."""
+        if not parts:
+            return
+        from ..mesh import Mesh, load_mesh
+        from ..plate_views import FACES
+        from .model_window import ModelWindow
+
+        def read():
+            out = []
+            for p in parts:
+                try:
+                    for m in load_mesh(p["path"]):
+                        light = m.decimated(FACES)
+                        out.append(Mesh(light.vertices, light.faces, os.path.basename(p["path"].replace("\\", "/"))))
+                except Exception:            # one damaged file: the others are shown
+                    continue
+            return out
+        d = ModelWindow(" · ".join(x for x in (r["sod"], parts_text(parts)) if x), read, self)
+        d.exec()
+        d.deleteLater()
 
     ALL_MARKS = {"all": "\u2611", "some": "\u229f", "none": "\u2610"}
 
     def tick_state(self) -> str:
-        """"all", "some" or "none" of the jobs shown are ticked (those with parts to print)."""
+        """"all", "some" or "none" of the models shown are ticked."""
         rows = [r for r in self.visible() if r["parts"]]
-        n = sum(1 for r in rows if r.get("checked"))
-        return "none" if not n else ("all" if n == len(rows) else "some")
+        on, n = sum(len(self.picked(r)) for r in rows), sum(len(self.shown_parts(r)) for r in rows)
+        return "none" if not on else ("all" if on == n else "some")
 
     def tick_all(self, on: bool):
         """Tick every job shown (with parts to print), or clear every one."""
         for r in self.visible():
-            r["checked"] = bool(on and r["parts"])
+            self._tick_case(r, on)
         self._forget_plan()
         self._fill()
 
@@ -392,12 +699,31 @@ class ZoeDialog(QDialog):
         sod = item.data(Qt.UserRole)
         for r in self.rows:
             if r["sod"] == sod:
-                r["checked"] = item.checkState() == Qt.Checked
+                self._tick_case(r, item.checkState() == Qt.Checked)
+                self._show_ticks(r)
         self._forget_plan()
         self._count()
 
     def chosen(self) -> list[dict]:
-        return [r for r in self.visible() if r.get("checked") and r["parts"]]
+        """The cases to load, each with only its ticked models; ``partial``: that is not the whole case."""
+        out = []
+        for r in self.visible():
+            parts = self.picked(r)
+            if parts:
+                out.append(dict(r, parts=parts, partial=self._is_partial(r, parts)))
+        return out
+
+    def _is_partial(self, r: dict, parts: list) -> bool:
+        whole = r["parts"] if r.get("files_chosen") else (self.pristine.get(r["sod"]) or r)["parts"]
+        return len(parts) < len(whole)
+
+    def _keep_choice(self, rows: list[dict]):
+        """What was left out of these cases stays out: it is not ticked again when the type filter is taken off."""
+        for c in rows:
+            r = next((x for x in self.rows if x["sod"] == c["sod"]), None)
+            for p in (r or {}).get("parts", []):
+                if not any(p is q for q in c["parts"]):
+                    p["off"] = True
 
     def _count(self):
         head = self.table.horizontalHeaderItem(0)
@@ -449,7 +775,11 @@ class ZoeDialog(QDialog):
 
     def _ambiguous_choice(self, rows: list[dict]) -> bool:
         """Two versions of a part ("-2"): the user ticks which to print. False when cancelled."""
-        amb = [(r, p) for r in rows for p in r["parts"] if p.get("ambiguous")]
+        amb = []
+        for r in rows:
+            two = [p for p in (self.row_of(r["sod"]) or r)["parts"] if p.get("ambiguous")]
+            if not any(p.get("off") for p in two):      # one of them was unticked in the list: that is the answer
+                amb += [(r, p) for p in r["parts"] if p.get("ambiguous")]
         if not amb:
             return True
         dlg = QDialog(self)
@@ -470,6 +800,7 @@ class ZoeDialog(QDialog):
         for r, p, b in boxes:
             if not b.isChecked():
                 r["parts"] = [q for q in r["parts"] if q is not p]
+                r["partial"] = p["off"] = True
             else:
                 p["ambiguous"] = False
         return True
@@ -498,6 +829,7 @@ class ZoeDialog(QDialog):
                         bad.append((r["sod"], p["path"], "read"))
                 for o, _k in items:
                     o.__dict__["zoe_total"] = len(items)
+                    o.__dict__["zoe_partial"] = bool(r.get("partial"))
                 groups.append((r["sod"], items))
             return groups, bad
         return self.mw._in_background(work)
@@ -590,14 +922,16 @@ class ZoeDialog(QDialog):
         else:
             if not self._ambiguous_choice(rows):
                 return
-            entries, label = [(r["sod"], "all") for r in rows], ""
+            entries = [(r["sod"], [p["path"] for p in r["parts"]] if r["partial"] else "all") for r in rows if r["parts"]]
+            label = ""
+        self._keep_choice(rows)
         self.load_entries(entries, label)
 
     def load_entries(self, entries: list, label: str) -> bool:
         """Load these cases ([(case, part)], part "all", a list of the case's files to load, or the older
         "main" = without its dies / "dies") onto the main window's plate straight from the server. False when
         nothing could be loaded."""
-        paths, info, bad = [], {}, []
+        paths, info, bad, partial = [], {}, [], {}
         for case, part in entries:
             r = self.row_of(case)
             if r is None:
@@ -616,6 +950,10 @@ class ZoeDialog(QDialog):
                     continue
                 paths.append(p["path"])
                 info[p["path"]] = (case, " ".join(map(str, r["teeth"])))
+            if not r.get("files_chosen"):          # models of the case left out: ZOE is told it went out in part
+                failed = {b[1] for b in bad}
+                partial[case] = any(p["path"] not in info and p["path"] not in failed and not p.get("ambiguous")
+                                    for p in (self.pristine.get(case) or r)["parts"])
         if bad:
             self._report_bad(bad)
         if not paths:
@@ -625,13 +963,13 @@ class ZoeDialog(QDialog):
         colours = {case: self.case_colour(case) for case, _ in info.values()}
         plate, options = self._plate_and_options()
         self.mw.load_from_zoe(paths, info, self.current_day(), label, name or self.printer.currentText(),
-                              colours=colours, arrange=(plate, options))
+                              colours=colours, arrange=(plate, options), partial=partial)
         self.status = zoe.read_status(roots(self.store)[1], self.current_day())
         loaded = {case for case, _ in info.values()}
         for r in self.rows:                # what is on a plate now leaves the list; a split case keeps its dies
             if r["sod"] in loaded:
                 r["parts"] = [p for p in r["parts"] if p["path"] not in info]
-                r["checked"] = bool(r["parts"])
+                r["checked"] = any(not p.get("off") for p in r["parts"])
         self._forget_plan()
         self._fill()
         return True
@@ -685,13 +1023,18 @@ class ZoeDialog(QDialog):
             return None
         if rows and not self._ambiguous_choice(rows):
             return None
+        self._keep_choice(rows)
+        ticked = {r["sod"]: r for r in rows}
+        on_board = {c for pl in saved["plates"] for c, _ in pl} if same else set()
         need = []
         for case in wanted:
             r = self.row_of(case)
             if r is None:
                 continue
-            if not r["parts"] and case in self.pristine:      # loaded earlier: read it again for the picture
-                r = dict(self.pristine[case])
+            if case in ticked and case not in on_board:
+                r = ticked[case]                     # only the models ticked
+            elif case in self.pristine and not r.get("files_chosen") or not r["parts"]:
+                r = dict(self.pristine.get(case) or r)        # on the board already: the board says which of its models
             need.append(r)
         self.result.setText(tr("zoe_planning"))
         groups, bad = self._read_groups(need)
@@ -707,7 +1050,13 @@ class ZoeDialog(QDialog):
             for p in plates:
                 zoe.refresh_plate(p, lift, max_z)
                 self.mw._in_background(lambda p=p: zoe.fits(zoe.plate_objects(p), plate, options, False))
-            unplaced = [(c, "all", by_case[c]) for c in by_case if c not in used]
+            unplaced = [(c, zoe.part_of(by_case[c]), by_case[c]) for c in by_case if c not in used]
+            for c in used:                           # models of a case on the board that were ticked since
+                there = {f for p in plates for e in p["entries"] if e[0] == c for f in zoe.part_paths(e[2])}
+                more = [(o, k) for o, k in by_case[c] if o.__dict__.get("zoe_path") not in there
+                        and any(o.__dict__.get("zoe_path") == q["path"] for q in ticked.get(c, {}).get("parts", []))]
+                if more:
+                    unplaced.append((c, "some", more))
         else:
             ordered = sorted(((c, by_case[c]) for c in wanted if c in by_case), key=_area)
             plates = self.mw._in_background(lambda: zoe.plan_plates(ordered, plate, options,

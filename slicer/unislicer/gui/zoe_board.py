@@ -539,7 +539,7 @@ class ZoeBoard(QDialog):
                 p["entries"] = [e for e in p["entries"] if e[0] not in items]
                 zoe.refresh_plate(p, self.lift, self.max_z)
         have = {e[0] for e in self.unplaced}
-        self.unplaced += [(c, "all", items[c]) for c in cases if c not in have]
+        self.unplaced += [(c, zoe.part_of(items[c]), items[c]) for c in cases if c not in have]
         self.plates[:] = [p for p in self.plates if p["entries"] or p.get("locked")]
         self._say(tr("zoe_board_plate_removed").format(i + 1, len(plate["cases"])), True)
         self.save()

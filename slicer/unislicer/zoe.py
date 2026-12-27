@@ -691,6 +691,11 @@ def fits(objs: list, plate, options, thorough: bool = True) -> bool:
     return not layout.auto_layout(objs, plate, options)
 
 
+def part_of(items) -> str:
+    """"all", or "some" when only some of the case's models were chosen: such a case is saved and loaded by its files."""
+    return "some" if any(o.__dict__.get("zoe_partial") for o, _ in items) else "all"
+
+
 def plan_plates(groups: list, plate, options, allow_split: bool = False, max_plates: int = 0,
                 lift: float = 0.0, max_z: float = 0.0) -> list[dict]:
     """Share the chosen cases out over plates. ``groups`` = [(case, [(SceneObject, kind), ...])], biggest
@@ -714,7 +719,7 @@ def plan_plates(groups: list, plate, options, allow_split: bool = False, max_pla
         if too_tall(items, lift, max_z) and case not in cur["too_tall"]:
             cur["too_tall"].append(case)
 
-    pending = [(c, "all", list(items)) for c, items in groups if items]
+    pending = [(c, part_of(items), list(items)) for c, items in groups if items]
     plates = []
     while pending and (not max_plates or len(plates) < max_plates):
         cur = new()
@@ -821,7 +826,7 @@ def move_entry(plates: list, src: int, row: int, dst: int, plate, options, lift:
         c, part, items = plates[dst]["entries"][twin]
         both = items + entry[2]
         total = max((int(o.__dict__.get("zoe_total", 0) or 0) for o, _ in both), default=0)
-        whole = (total and len(both) >= total) or {part, entry[1]} == {"main", "dies"}
+        whole = part_of(both) == "all" and ((total and len(both) >= total) or {part, entry[1]} == {"main", "dies"})
         plates[dst]["entries"][twin] = (c, "all" if whole else "some", both)
     else:
         plates[dst]["entries"].append(entry)

@@ -19766,3 +19766,120 @@ def test_models_on_the_plate_make_room_for_new_ones_but_never_leave_it():
     left = layout.add_making_room(old + [out] + new, new, plate, opt)
     assert all(on(o) for o in old) and (out.x, out.y) == (160, 30)
     assert new[1] not in left and on(new[1]) and new[2] in left and clear(old + [out] + new)
+
+
+def _zoe_choice_check() -> None:
+    """Benny 27.12: the "Jobs from ZOE" window shows a picture of each case, and which of its models go to the plate."""
+    import datetime as dt
+    import time
+    from PySide6.QtCore import Qt
+    from PySide6.QtWidgets import QApplication
+    from unislicer import part_pictures, zoe
+    from unislicer.gui.main_window import MainWindow
+    from unislicer.gui.zoe_dialog import PICTURE, ZoeDialog
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow()
+    home, day, case, other = os.path.expanduser("~"), dt.date.today(), "SOD260050564", "SOD260050975"
+    root, status = os.path.join(home, "Design Finish"), os.path.join(home, "_unislicer", "status")
+    _zoe_day(root, day)
+    for key, v in (("zoe_root", root), ("zoe_status", status), ("history_dir", os.path.join(home, "_unislicer", "history")),
+                   ("preslice", "false")):
+        w.store.setValue(key, v)
+    w.settings.select_printer("phrozen_sonic_ls_plus")
+    app.processEvents()
+
+    def wait(what, s=60):
+        end = time.time() + s
+        while not what() and time.time() < end:
+            app.processEvents()
+            time.sleep(0.02)
+        assert what()
+
+    def line(sod):
+        return next(i for i, (r, cards) in enumerate(dlg.lines) if r["sod"] == sod and not cards)
+
+    def on(sod):
+        return sorted(p["kind"] for r in dlg.chosen() if r["sod"] == sod for p in r["parts"])
+    dlg = ZoeDialog(w)
+    dlg.show()
+    wait(lambda: not dlg.table.item(line(case), PICTURE).icon().isNull())            # drawn on a thread, and kept
+    assert len(os.listdir(part_pictures.folder())) >= 1
+    assert on(case) == ["antag", "die", "model"] and dlg.table.item(line(case), 0).checkState() == Qt.Checked
+    # opened: a card for each model; one unticked - the case is ticked in half and only the others are chosen
+    dlg._clicked(line(case), 1)
+    cards = {c.part["kind"]: c for c in dlg._cards[case]}
+    assert set(cards) == {"antag", "die", "model"} and dlg.table.rowCount() == 5
+    wait(lambda: all(not c.pic.pixmap().isNull() for c in cards.values()))
+    cards["antag"].tick.click()
+    assert on(case) == ["die", "model"] and dlg.table.item(line(case), 0).checkState() == Qt.PartiallyChecked
+    assert "2" in dlg.table.item(line(case), 5).text() and dlg.tick_state() == "some"
+    # only dies: the other case has none and leaves the list, and only the die goes to the plate
+    dlg.kind.setCurrentIndex(dlg.kind.findData("zoe_k_die"))
+    assert on(case) == ["die"] and on(other) == [] and other not in {r["sod"] for r in dlg.visible()}
+    assert dlg.table.item(line(case), 0).checkState() == Qt.Checked
+    # the day's board keeps the choice, also when the window is opened anew
+    board = dlg.open_board(show=False)
+    assert [len(p["objects"]) for p in board.plates] == [1]
+    assert all(isinstance(part, list) for p in dlg.saved_plan()["plates"] for _c, part in p)
+    board.close()
+    dlg.kind.setCurrentIndex(0)
+    assert on(case) == ["die"], "what the filter left out is not ticked again"
+    dlg.close()
+    dlg = ZoeDialog(w)
+    dlg.show()
+    app.processEvents()
+    assert on(case) == ["die"]
+    dlg.store.remove(dlg._plan_key())
+    # loaded: that model alone. Sent: ZOE is told a part of the case went out, and the rest can still be chosen
+    for r in dlg.rows:
+        r["checked"] = r["sod"] == case
+    dlg._fill()
+    dlg.load()
+    assert len(w.objects) == 1 and w._zoe_case[w.objects[0].uid][0] == case
+    assert on(case) == [] and zoe.read_status(status, day)[case]["status"] == "loaded"
+    w._log_plate("network", "Phrozen Sonic LS+", "192.168.10.93", w.objects, file="a.prz")
+    w._tell_thread.join(30)
+    st = zoe.read_status(status, day)[case]
+    assert st["status"] == "loaded" and len(st["sent_parts"]) == 1 and st["parts_of"] == 3, st
+    w.objects = []
+    w._refresh_objects()
+    dlg.reload()
+    for r in dlg.rows:
+        r["checked"] = False                              # (a ready case is ticked when the list is read)
+    r = next(r for r in dlg.visible() if r["sod"] == case)
+    for p in r["parts"]:
+        if p["kind"] != "die":
+            dlg._tick_part(r, p, True)
+    assert on(case) == ["antag", "model"]
+    dlg.load()
+    assert len(w.objects) == 2, ([o.name for o in w.objects], [[o.name for o in w.plate_objects(k)] for k in range(w.plate_count())], w.status.text())
+    w._log_plate("network", "Phrozen Sonic LS+", "192.168.10.93", w.objects, file="b.prz")
+    w._tell_thread.join(30)
+    assert zoe.read_status(status, day)[case]["status"] == "sent"
+    # a plate with no room: the models go on to the next plate, still known by their case
+    block = w.add_mesh(primitives.box(120, 110, 8, "block"), rearrange=False)
+    w.objects = [block]
+    block.x, block.y, block.locked = 98.0, 61.0, True
+    w._refresh_objects()
+    dlg.reload()
+    for r in dlg.rows:
+        r["checked"] = r["sod"] == other
+    dlg._fill()
+    dlg.load()
+    assert w.objects == [block] and w.plate_count() == 2
+    assert {w._zoe_case[o.uid][0] for o in w.plate_objects(1)} == {other} and len(w.plate_objects(1)) == 2
+    # old pictures go, others' files stay
+    keep = os.path.join(part_pictures.folder(), "note.txt")
+    open(keep, "w").close()
+    assert part_pictures.clean(time.time() + 15 * 86400) >= 1 and os.listdir(part_pictures.folder()) == ["note.txt"]
+    dlg.close()
+
+
+def test_zoe_jobs_show_pictures_and_load_only_the_models_ticked(tmp_path):
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
+            "import test_slicer; test_slicer._zoe_choice_check(); print('ok', flush=True); test_slicer._end_now()")
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path), UNISLICER_ISOLATED_SETTINGS="1")
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]

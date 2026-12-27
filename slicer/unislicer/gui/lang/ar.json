@@ -2004,5 +2004,10 @@
  "Opening in GrabCAD Print… {} of {}": "جارٍ الفتح في GrabCAD Print… {} من {}",
  "Opened in GrabCAD Print: {} models. Nothing was sent to the printer": "فُتح في GrabCAD Print: {} نماذج. لم يُرسل شيء إلى الطابعة",
  "Only {} of {} models were seen to open in GrabCAD Print. All the files are here and can be dragged into its window:\n{}": "شوهد فتح {} فقط من {} نماذج في GrabCAD Print. جميع الملفات هنا ويمكن سحبها إلى نافذته:\n{}",
- "GrabCAD Print was not found on this computer. The files were saved here:\n{}": "لم يُعثر على GrabCAD Print على هذا الحاسوب. حُفظت الملفات هنا:\n{}"
+ "GrabCAD Print was not found on this computer. The files were saved here:\n{}": "لم يُعثر على GrabCAD Print على هذا الحاسوب. حُفظت الملفات هنا:\n{}",
+ "Model type:": "نوع النموذج:",
+ "Only models of this type are shown, and only they go to the plate": "تظهر النماذج من هذا النوع فقط، وهي وحدها تنتقل إلى المنصة",
+ "({} of {} chosen)": "(تم اختيار {} من {})",
+ "Click to see the case's models one by one, each with its own tick": "انقر لعرض نماذج الحالة واحدًا واحدًا، ولكل نموذج علامة خاصة به",
+ "No picture: the file could not be read": "لا توجد صورة: تعذرت قراءة الملف"
 }

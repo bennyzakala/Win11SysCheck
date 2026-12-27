@@ -2004,5 +2004,10 @@
  "Opening in GrabCAD Print… {} of {}": "Открытие в GrabCAD Print… {} из {}",
  "Opened in GrabCAD Print: {} models. Nothing was sent to the printer": "Открыто в GrabCAD Print моделей: {}. На принтер ничего не отправлено",
  "Only {} of {} models were seen to open in GrabCAD Print. All the files are here and can be dragged into its window:\n{}": "В GrabCAD Print открылось моделей: {} из {}. Все файлы находятся здесь, их можно перетащить в его окно:\n{}",
- "GrabCAD Print was not found on this computer. The files were saved here:\n{}": "GrabCAD Print на этом компьютере не найден. Файлы сохранены здесь:\n{}"
+ "GrabCAD Print was not found on this computer. The files were saved here:\n{}": "GrabCAD Print на этом компьютере не найден. Файлы сохранены здесь:\n{}",
+ "Model type:": "Тип модели:",
+ "Only models of this type are shown, and only they go to the plate": "Показаны только модели этого типа, и только они попадут на платформу",
+ "({} of {} chosen)": "(выбрано {} из {})",
+ "Click to see the case's models one by one, each with its own tick": "Нажмите, чтобы увидеть модели работы по одной, каждую со своей отметкой",
+ "No picture: the file could not be read": "Нет изображения: файл не удалось прочитать"
 }

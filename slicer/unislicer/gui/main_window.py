@@ -2024,6 +2024,8 @@ class MainWindow(QMainWindow):
 
     def _spill_loaded(self):
         """After files were opened: those with no room on the plate are on the next one, and the status line says so."""
+        if self.__dict__.get("_hold_spill"):
+            return                                   # ZOE's jobs: first each model is known by its case (load_from_zoe)
         new = self.__dict__.pop("_just_loaded", None) or []
         said = self.status.text()
         if new and self._spill_added(new):
@@ -3335,7 +3337,7 @@ class MainWindow(QMainWindow):
             for k in sorted(plates):
                 entries = []
                 for case, objs in plates[k].items():
-                    whole = everywhere[case] == len(objs)
+                    whole = everywhere[case] == len(objs) and case not in self.__dict__.get("_zoe_some", ())
                     items = [(types.SimpleNamespace(zoe_path=self._model_path.get(o.uid, "")), "") for o in objs]
                     entries.append((case, "all" if whole else "some", items))
                 done = all((status.get(c) or {}).get("status") in zoe.DONE_STATUSES for c in plates[k])
@@ -10670,7 +10672,8 @@ class MainWindow(QMainWindow):
         computer's status file, with the print log's plate number, for ZOE to show."""
         from .. import zoe
         from .zoe_dialog import roots
-        cases = self.__dict__.get("_zoe_case", {})
+        some = self.__dict__.get("_zoe_some", set())      # only some of the case's models: told by its files (_zoe_tell)
+        cases = {u: v for u, v in self.__dict__.get("_zoe_case", {}).items() if v[0] not in some}
         days = {}
         for o in objs:
             if o.uid in cases:
@@ -10696,7 +10699,8 @@ class MainWindow(QMainWindow):
         from .zoe_dialog import roots
         if os.environ.get("UNISLICER_ISOLATED_SETTINGS") and not self.store.value("zoe_root", ""):
             return                               # a test's window never looks at the lab's server
-        known = self.__dict__.get("_zoe_case", {})
+        some = self.__dict__.get("_zoe_some", set())
+        known = {u: v for u, v in self.__dict__.get("_zoe_case", {}).items() if v[0] not in some}
         joined = self.__dict__.get("_joined_paths", {})
         files = [f for o in objs if o.uid not in known and o.role != "cutter"
                  for f in joined.get(o.uid) or [self._model_path.get(o.uid) or o.name or ""]]
@@ -10976,14 +10980,23 @@ class MainWindow(QMainWindow):
             return None
 
     def load_from_zoe(self, paths: list, info: dict, day, label: str, printer: str, colours: dict | None = None,
-                      arrange: tuple | None = None) -> None:
+                      arrange: tuple | None = None, partial: dict | None = None) -> None:
         """Load ZOE's files (``info`` = {path: (case, teeth)}) onto the plate as any opened file, remember
-        which case each part belongs to (for the print log and ZOE's status), and tell what did not fit."""
+        which case each part belongs to (for the print log and ZOE's status), and tell what did not fit.
+        ``partial`` = {case: only some of its models are loaded}: such a case is "sent" once the others went out too."""
         from .. import zoe
         from .zoe_dialog import roots
         before = {o.uid for o in self.objects}
-        self.load_files(paths)
+        self._hold_spill = True
+        try:
+            self.load_files(paths)
+        finally:
+            self._hold_spill = False
+        self.__dict__.pop("_just_loaded", None)
         new = [o for o in self.objects if o.uid not in before]
+        some = self.__dict__.setdefault("_zoe_some", set())
+        for case, yes in (partial or {}).items():
+            (some.add if yes else some.discard)(case)
         cases = self.__dict__.setdefault("_zoe_case", {})
         days = self.__dict__.setdefault("_zoe_day", {})
         self.__dict__.setdefault("_zoe_colour", {}).update(colours or {})
@@ -10997,14 +11010,23 @@ class MainWindow(QMainWindow):
             plate, options = arrange
             old = [o for o in self.objects if o.uid in before and o.role != "cutter"]
             held = [(o, o.locked) for o in old]
+            here = [(o, o.state()) for o in self.objects]     # as opening the files left them, room made for the new ones
             for o, _ in held:
                 o.locked = True
             try:
-                if self._in_background(lambda: zoe.fits(old + [o for o in new if o.role != "cutter"], plate, options)):
-                    self._refresh_objects()
+                fit = self._in_background(lambda: zoe.fits(old + [o for o in new if o.role != "cutter"], plate, options))
             finally:
                 for o, was in held:
                     o.locked = was
+            if not fit:
+                for o, st in here:
+                    o.restore(st)
+            self._refresh_objects()
+        went = {}
+        if self.__dict__.get("_quiet_load") is None:          # (ZOE's request shares its cases over the plates itself)
+            went = self._spill_added(new)                     # no room here: on to the next plate, as any opened file
+            here_now = {o.uid for o in self.objects}
+            new = [o for o in new if o.uid in here_now]
         cfg = self.settings.config()
         off = out_of_bounds(new, cfg["bed_x"], cfg["bed_y"], cfg.get("max_z", 1e9), rect=plate_rect(cfg),
                             region=plate_region(cfg))
@@ -11015,7 +11037,10 @@ class MainWindow(QMainWindow):
             outside = sorted({cases[o.uid][0] for o in off if o.uid in cases})
             self.status.setText(tr("zoe_loaded_off").format(len(loaded), len(off), ", ".join(outside)))
         else:
-            self.status.setText(tr("zoe_loaded").format(len(loaded), len(new)))
+            self.status.setText(tr("zoe_loaded").format(len(loaded), len(new) + sum(map(len, went.values()))))
+        if went:
+            self.status.setText(self.status.text() + " · " + " · ".join(
+                tr("plates_moved").format(len(v), k + 1) for k, v in sorted(went.items())))
         self._fill_zoe_legend()
         self._objects_changed(refresh_list=False)
 
