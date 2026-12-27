@@ -20005,3 +20005,104 @@ def test_zoe_jobs_of_all_dates_are_searched_together(tmp_path):
     env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path), UNISLICER_ISOLATED_SETTINGS="1")
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def _window_pills_check() -> None:
+    """Benny 27.12: the print history and "Jobs from ZOE" become a floating button with their name when their models
+    went to the plate, instead of closing; a click opens them again as they were."""
+    import datetime as dt
+    import json
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+    from unislicer import zoe
+    from unislicer.gui.main_window import MainWindow
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow()
+    w.show()
+    home, day, case = os.path.expanduser("~"), dt.date.today(), "SOD260050564"
+    root, status = os.path.join(home, "Design Finish"), os.path.join(home, "_unislicer", "status")
+    _zoe_day(root, day)
+    for key, v in (("zoe_root", root), ("zoe_status", status), ("history_dir", os.path.join(home, "_unislicer", "history")),
+                   ("preslice", "false")):
+        w.store.setValue(key, v)
+    w.settings.select_printer("phrozen_sonic_ls_plus")
+    app.processEvents()
+    seen, errors = [], []
+
+    def during(open_it, act):
+        """Open a window (its exec blocks) and do ``act(window)`` in it."""
+        def go():
+            d = app.activeModalWidget()
+            seen.append(d)
+            try:
+                act(d)
+            except Exception as e:
+                errors.append(repr(e))
+                d.pills = None
+                d.reject()
+        QTimer.singleShot(50, go)
+        open_it()
+        app.processEvents()
+        assert not errors, errors
+    pills = w.window_pills
+
+    def take(d):                                         # one case onto the plate
+        d.search.setText(case)
+        d.load_btn.click()
+    during(w.zoe_dialog, take)
+    first = seen[0]
+    assert len(w.objects) == 3 and not first.isVisible() and list(pills.held) == ["zoe"] and pills.isVisible()
+    row = pills.held["zoe"][1]
+    assert row.pill.text().strip() == first.windowTitle()
+    # ZOE lists a new case meanwhile. The button opens the same window, its search kept, the new case there, unticked
+    path = os.path.join(zoe.day_folder(root, day), "manifest.json")
+    data = json.load(open(path, encoding="utf-8"))
+    extra = json.loads(json.dumps(data["jobs"][1]).replace("SOD260050975", "SOD260059999"))
+    data["jobs"].append(extra)
+    json.dump(data, open(path, "w", encoding="utf-8"))
+
+    def look(d):
+        assert d is first and d.search.text() == case and not pills.held and not pills.isVisible()
+        assert (d.sent(d.row_of(case)) or {}).get("status") == "loaded"
+        d.search.setText("")
+        new = d.row_of("SOD260059999")
+        assert new is not None and not new["checked"] and new in d.visible()
+        d.showMinimized()                                # its minimise button puts it aside too
+        for _ in range(20):
+            app.processEvents()
+    during(row.pill.click, look)
+    assert seen[1] is first and list(pills.held) == ["zoe"]
+    # the menu (Ctrl+J) opens that one as well; closed by its own button it is gone
+    during(w.zoe_dialog, lambda d: d.accept())
+    assert seen[2] is first and not pills.held
+    # the print history: "Print again" puts it aside
+    w._log_plate("network", "Phrozen Sonic LS+", "192.168.10.93", w.objects, file="a.prz")
+    asked = []
+    w.reprint_told = asked.append
+
+    def again(d):
+        d.search.setText(case)
+        d.table.selectRow(0)
+        d.again_btn.click()
+    during(w.history_dialog, again)
+    h = seen[3]
+    assert len(asked) == 1 and list(pills.held) == ["history"] and not h.isVisible()
+    during(w.history_dialog, lambda d: (d.search.text() == case or errors.append("search lost"), d.shrink()))
+    assert seen[4] is h and list(pills.held) == ["history"]
+    pills.held["history"][1].shut.click()                # the small x
+    app.processEvents()
+    assert not pills.held and not pills.isVisible()
+    during(w.zoe_dialog, lambda d: d.shrink())
+    assert seen[5] is not first
+    w.close()                                            # a window put aside does not keep the program open
+    assert not pills.held
+
+
+def test_windows_put_aside_become_a_floating_button(tmp_path):
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
+            "import test_slicer; test_slicer._window_pills_check(); print('ok', flush=True); test_slicer._end_now()")
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path), UNISLICER_ISOLATED_SETTINGS="1")
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]

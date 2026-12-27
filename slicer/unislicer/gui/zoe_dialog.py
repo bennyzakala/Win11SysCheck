@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
 from .. import part_pictures, zoe
 from . import theme
 from .i18n import tr
+from .window_pills import Shrinks
 
 DEFAULT_DEPARTMENTS = ("MODEL",)          # the lab's choice (2026-12-09): models first, the rest by a click
 KIND_KEYS = {"model": "zoe_k_model", "antag": "zoe_k_antag", "die": "zoe_k_die", "tissue": "zoe_k_tissue",
@@ -142,7 +143,7 @@ ALL_DAYS = "all"
 MOST_ROWS = 300                              # of all dates, the newest: more are found by the search
 
 
-class ZoeDialog(QDialog):
+class ZoeDialog(Shrinks, QDialog):
     def __init__(self, window, parent=None, today: _dt.date | None = None):
         super().__init__(parent or window)
         self.mw = window
@@ -166,7 +167,7 @@ class ZoeDialog(QDialog):
         self._ready = _Ready(self)
         self._ready.path.connect(self._picture_ready)
         self.pics = part_pictures.Maker(self._ready.path.emit)
-        today = today or _dt.date.today()
+        today = self.made_on = today or _dt.date.today()
         lay = QVBoxLayout(self)
 
         src = QHBoxLayout()
@@ -285,7 +286,7 @@ class ZoeDialog(QDialog):
         bot = QHBoxLayout()
         self.load_btn = QPushButton(theme.icon("download", None, 16), tr("zoe_load"))
         self.load_btn.setObjectName("Primary")
-        self.load_btn.clicked.connect(self.load)
+        self.load_btn.clicked.connect(lambda: self.load() and self.shrink())
         bot.addWidget(self.load_btn)
         self.plate_pick = QComboBox()
         self.plate_pick.setVisible(False)
@@ -420,6 +421,47 @@ class ZoeDialog(QDialog):
         self.source.setText(text)
         self._departments(got["departments"], every=True)
         self._kinds()
+        self._forget_plan()
+        self._fill()
+
+    def back(self):
+        """Shown again after it was put aside: cases ZOE listed meanwhile are added and the states read anew; the search,
+        the filters and what was ticked stay. The printer and resin are the main window's now."""
+        root, status_root = roots(self.store)
+        day = self.current_day() or self.made_on
+        try:
+            manifest = zoe.read_manifest(root, day)
+        except zoe.ZoeError:
+            manifest = None
+        if manifest is not None:
+            now, every = zoe.job_rows(manifest), self.tick_state() == "all"
+            known = {r.get("case") or r["sod"]: r for r in self.rows if self.day_of(r) == day}
+            for r in now:
+                old = known.get(r["sod"])
+                if old is None:
+                    if not every or self.current_day() is None:
+                        r["checked"] = False             # a choice was made: a new case does not join it by itself
+                    if self.current_day() is None:
+                        r["case"], r["day"] = r["sod"], day
+                        if r["sod"] in self.pristine:
+                            r["sod"] = f"{r['sod']} ({day:%d.%m.%Y})"
+                    self.rows.append(r)
+                    self.order[r["sod"]] = len(self.order)
+                    self.pristine[r["sod"]] = copy.deepcopy(r)
+                    continue
+                had = {p["path"] for p in self.pristine[old["sod"]]["parts"]}      # a file ZOE added to the case since
+                for p in r["parts"]:
+                    if p["path"] not in had:
+                        p["off"] = not old.get("checked")
+                        old["parts"].append(p)
+                        self.pristine[old["sod"]]["parts"].append(copy.deepcopy(p))
+            if self.current_day() is not None:
+                when = zoe.local_hhmm(manifest.get("written_at", ""))
+                self.source.setText(tr("zoe_source").format(day.strftime("%d.%m.%Y"), "⁦" + zoe.day_folder(root, day) + "⁩",
+                                                            when, sum(1 for r in self.rows if r["resin"])))
+            self._kinds()
+        self._read_status()
+        self._mirror_printers()
         self._forget_plan()
         self._fill()
 
@@ -783,7 +825,8 @@ class ZoeDialog(QDialog):
         if not parts or not self._ambiguous_choice([row]) or not row["parts"]:
             return
         self._keep_choice([row])
-        self.load_entries([(r["sod"], [p["path"] for p in row["parts"]] if row["partial"] else "all")], "")
+        if self.load_entries([(r["sod"], [p["path"] for p in row["parts"]] if row["partial"] else "all")], ""):
+            self.shrink()
 
     ALL_MARKS = {"all": "\u2611", "some": "\u229f", "none": "\u2610"}
 
@@ -1025,21 +1068,22 @@ class ZoeDialog(QDialog):
         QMessageBox.warning(self, tr("zoe_title"), tr("zoe_bad_files") + "\n\n" + "\n".join(lines[:20]))
 
     # ---- load -----------------------------------------------------------------------------------------
-    def load(self):
+    def load(self) -> bool:
+        """The ticked cases onto the plate; False when nothing went there."""
         rows = self.chosen()
         if not rows:
-            return
+            return False
         if self.plates and self.planned_for == tuple(r["sod"] for r in rows):
             i = max(0, self.plate_pick.currentIndex())
             entries = [(e[0], zoe.entry_key(e)) for e in self.plates[i].get("entries", [])]
             label = f"{i + 1}/{len(self.plates)}"
         else:
             if not self._ambiguous_choice(rows):
-                return
+                return False
             entries = [(r["sod"], [p["path"] for p in r["parts"]] if r["partial"] else "all") for r in rows if r["parts"]]
             label = ""
         self._keep_choice(rows)
-        self.load_entries(entries, label)
+        return self.load_entries(entries, label)
 
     def load_entries(self, entries: list, label: str) -> bool:
         """Load these cases ([(case, part)], part "all", a list of the case's files to load, or the older

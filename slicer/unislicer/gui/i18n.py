@@ -321,6 +321,8 @@ STRINGS = {
     "mv_tick_tip": ("מסומן: המודל יעלה לפלטה", "Ticked: the model goes to the plate"),
     "mv_load": ("טען לפלטה את המסומנים ({})", "Load the ticked ones onto the plate ({})"),
     "mv_load_tip": ("רק המודלים המסומנים של התיק הזה", "Only the ticked models of this case"),
+    "pill_open_tip": ("לחיצה פותחת את החלון שוב, כמו שהיה", "Click to open the window again, as it was left"),
+    "pill_close_tip": ("סגור את החלון", "Close the window"),
     "zoe_today": ("(היום)", "(today)"),
     "zoe_department": ("מחלקה:", "Department:"),
     "zoe_state": ("מצב:", "State:"),

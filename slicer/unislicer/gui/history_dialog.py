@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QStyle, QStyleOp
 from .. import history
 from . import theme
 from .i18n import tr
+from .window_pills import Shrinks
 
 KIND_NAMES = {"cb": "hist_k_cb", "model": "hist_k_model", "model_u": "hist_k_model_u", "die": "hist_k_die",
               "guide": "hist_k_guide", "gingiva": "hist_k_gingiva", "splint_h": "hist_k_splint",
@@ -155,14 +156,14 @@ def _icon(pic, more: int) -> QIcon:
     return icon
 
 
-class HistoryDialog(QDialog):
+class HistoryDialog(Shrinks, QDialog):
     def __init__(self, store, parent=None, jobs: list | None = None):
         super().__init__(parent)
         self.store = store
         self.setWindowTitle(tr("hist_title"))
         room = self.screen().availableSize()
         self.resize(min(1280, int(room.width() * 0.95)), min(800, int(room.height() * 0.9)))
-        self.setWindowFlag(Qt.WindowMaximizeButtonHint, True)
+        self.setWindowFlag(Qt.WindowMinMaxButtonsHint, True)
         self.pics = None
         lay = QVBoxLayout(self)
 
@@ -505,10 +506,19 @@ class HistoryDialog(QDialog):
         self._fill()
 
     def _again(self, jobs=None):
-        """The chosen cases on a plate in the main window, as they were sent; the window closes to show it."""
+        """The chosen cases on a plate in the main window; this window becomes a button there, to show it."""
         jobs = jobs or self.selected()
-        self.accept()
+        if self.pills is not None:
+            self.shrink()
+        else:
+            self.accept()
         self.parent().reprint_told(jobs)
+
+    def back(self):
+        """Shown again: the log is read anew, the search, filters and place in the list stay."""
+        at = self.table.verticalScrollBar().value()
+        self.reload()
+        self.table.verticalScrollBar().setValue(at)
 
     def _exactly(self):
         """The whole plate of the chosen row sent once more, the same print file; asked first."""

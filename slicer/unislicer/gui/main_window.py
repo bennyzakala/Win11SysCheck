@@ -208,6 +208,11 @@ class _ProjectEnd(list):
     """The undo step New project saves (the whole plate as it was): marks where the next project's steps begin."""
 
 
+def _dt_today():
+    import datetime
+    return datetime.date.today()
+
+
 class MainWindow(QMainWindow):
     languageSwitchRequested = Signal(str)
     themeChangeRequested = Signal(str, str)     # theme name, logo file
@@ -1262,6 +1267,9 @@ class MainWindow(QMainWindow):
         self.plate_badge = PlateBadge()
         bwl.addWidget(self.plate_badge, 0, Qt.AlignHCenter)
         grid.addWidget(bwrap, 0, 0, Qt.AlignBottom | Qt.AlignHCenter)
+        from .window_pills import WindowPills
+        self.window_pills = WindowPills()                 # windows put aside: a floating button with their name
+        grid.addWidget(self.window_pills, 0, 0, Qt.AlignBottom | Qt.AlignLeft)
         self.plate_numbers = PlateNumbers(below=30)       # over the hint line; the badge stands on them
         self.plate_numbers.goto.connect(self.switch_plate)
         grid.addWidget(self.plate_numbers, 0, 0, Qt.AlignBottom | Qt.AlignHCenter)
@@ -10939,9 +10947,14 @@ class MainWindow(QMainWindow):
                     w.raise_()
                     w.activateWindow()
             return
+        aside = self.window_pills.window_of("zoe")
+        if aside is not None and aside.made_on == _dt_today():
+            self.window_pills.open("zoe")
+            return
+        self.window_pills.close_window("zoe")            # put aside on another day: its "today" is over
         dlg = ZoeDialog(self)
         self._zoe_window = dlg
-        dlg.exec()
+        self.window_pills.run("zoe", dlg, "download")
 
     def _transform_enabled(self, on: bool):
         """The Transform card's fields work only with a model chosen - its fold button always works."""
@@ -10962,6 +10975,7 @@ class MainWindow(QMainWindow):
             board.activateWindow()
             return board
         if dlg is None:
+            self.window_pills.close_window("zoe")        # one window only
             dlg = ZoeDialog(self)
             self._zoe_window = dlg
             dlg.show()
@@ -11051,7 +11065,8 @@ class MainWindow(QMainWindow):
 
     def history_dialog(self):
         from .history_dialog import HistoryDialog
-        HistoryDialog(self.store, self).exec()
+        if not self.window_pills.open("history"):
+            self.window_pills.run("history", HistoryDialog(self.store, self), "clock")
 
     def results_dialog(self):
         """How did it come out? - the plates that ended and wait for a word (print log, stage 2)."""
@@ -11248,6 +11263,8 @@ class MainWindow(QMainWindow):
                 pass
         if getattr(self, "_stall_log", None) is not None:
             self._stall_log.stop()
+        if hasattr(self, "window_pills"):
+            self.window_pills.close_all()            # their picture threads end with them
         # everything running in the background stops now: a cancelled task stops waiting for the worker
         # processes, and the worker processes are ended (they went on for minutes after the window closed)
         self._stop_background()
