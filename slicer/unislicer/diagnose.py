@@ -23,6 +23,7 @@ from . import __version__, profiles
 
 LOG_NAME = "crashes.jsonl"
 FAULT_NAME = "last_crash_{}.txt"           # one per running copy (process id)
+SESSION_END = "windows session ending"     # in the crash file: Windows was restarting, shutting down or signing out
 
 # module (file name without .py) -> the part of the program as the user sees it
 AREAS = {
@@ -423,8 +424,11 @@ class CrashLog:
                 started = os.path.getmtime(path)
                 with open(path, "r", encoding="utf-8", errors="replace") as fh:
                     text = fh.read()
+                ended = text.startswith(SESSION_END)      # a restart of the computer is no fault
+                if ended:
+                    text = text[len(SESSION_END):]        # a crash after it still is
                 d = diagnose_hard_crash(text)
-                if d is None and not text.strip() and not _same_process_alive(path):
+                if d is None and not ended and not text.strip() and not _same_process_alive(path):
                     d = diagnose_silent_exit(started)     # closed with no clean exit and no error: say so
                 os.remove(path)
             except OSError:
@@ -438,6 +442,33 @@ class CrashLog:
         except (OSError, RuntimeError, ValueError):
             self._fault_file = None
         return found
+
+    def session_ending(self) -> None:
+        """Windows asked every program to end (restart, shut down, sign out) and ends this one without a clean
+        exit: noted in the crash file, so the next start does not call it a fault (Benny 27.12)."""
+        fh = self._fault_file
+        if fh is None:
+            return
+        try:
+            if os.fstat(fh.fileno()).st_size == 0:
+                self._started = os.path.getmtime(self.fault_path)
+                fh.write(SESSION_END + "\n")
+                fh.flush()
+        except (OSError, ValueError):
+            pass
+
+    def session_goes_on(self) -> None:
+        """The restart was cancelled: from here on a sudden end is a fault again."""
+        fh = self._fault_file
+        if fh is None:
+            return
+        try:
+            if os.fstat(fh.fileno()).st_size:
+                fh.seek(0)
+                fh.truncate()
+                os.utime(self.fault_path, (self._started, self._started))    # the file's time = the start of the run
+        except (OSError, ValueError, AttributeError):
+            pass
 
     def disarm(self) -> None:
         """Clean exit: the fault file stays empty, so nothing is reported next time."""

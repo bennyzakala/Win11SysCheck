@@ -15,6 +15,8 @@ from .. import diagnose
 from . import i18n, theme
 from .i18n import tr
 
+SESSION_END_MS = 5 * 60 * 1000
+
 
 class CrashDialog(QDialog):
     def __init__(self, d: diagnose.Diagnosis, parent=None):
@@ -97,7 +99,16 @@ class CrashReporter(QObject):
     def install(self) -> diagnose.Diagnosis | None:
         sys.excepthook = self._hook
         threading.excepthook = lambda a: self._hook(a.exc_type, a.exc_value, a.exc_traceback)
+        app = QGuiApplication.instance()
+        if isinstance(app, QGuiApplication):
+            app.commitDataRequest.connect(self._session_ending, Qt.DirectConnection)
         return self.log.arm()
+
+    def _session_ending(self, _manager=None):
+        """Windows is about to restart, shut down or sign out. Another program may still stop it: a UniSlicer
+        that is running five minutes later goes on as before."""
+        self.log.session_ending()
+        QTimer.singleShot(SESSION_END_MS, self.log.session_goes_on)
 
     def uninstall(self):
         sys.excepthook = self._prev_hook

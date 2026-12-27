@@ -19480,3 +19480,35 @@ def test_a_second_click_on_a_view_button_shows_the_opposite_side(tmp_path):
     env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path), UNISLICER_ISOLATED_SETTINGS="1", UNISLICER_NO_SEED="1")
     r = subprocess.run([sys.executable, "-c", code], cwd=root, env=env, capture_output=True, text=True, timeout=300)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-1500:] + r.stderr[-3000:]
+
+
+def test_a_restart_of_windows_is_no_fault(tmp_path):
+    """Benny 27.12: he restarted the computer with UniSlicer open, and the next start called it a fault."""
+    import os as _os, time as _time
+    from unislicer import diagnose
+
+    def run_ends(name, steps):
+        """A run that does ``steps`` and is then ended from outside; what the next start says about it."""
+        folder = tmp_path / name
+        log = diagnose.CrashLog(str(folder))
+        log.fault_path = str(folder / diagnose.FAULT_NAME.format(999999))
+        log.arm()
+        steps(log)
+        import faulthandler
+        faulthandler.disable()
+        log._fault_file.close()
+        old = _time.time() - 60
+        _os.utime(log.fault_path, (old, old))
+        after = diagnose.CrashLog(str(folder))
+        d = after.arm()
+        after.disarm()
+        assert not _os.path.exists(log.fault_path)
+        return d.kind if d is not None else None
+
+    def crash(log):
+        log._fault_file.write('Fatal Python error: Aborted\n  File "x/unislicer/scene.py", line 5 in go\n')
+    assert run_ends("none", lambda log: None) == "silent_exit"
+    assert run_ends("restart", lambda log: (log.session_ending(), log.session_ending())) is None
+    assert run_ends("cancelled", lambda log: (log.session_ending(), log.session_goes_on())) == "silent_exit"
+    assert run_ends("crash", lambda log: (log.session_ending(), crash(log))) == "hard_crash"
+    assert run_ends("crash_later", lambda log: (log.session_ending(), log.session_goes_on(), crash(log))) == "hard_crash"
