@@ -773,18 +773,28 @@ def _add_disks(layer, disks: list):
     return MultiPolygon(list(parts[~hit]) + merged)
 
 
+def _is_there(mesh: Mesh, pt, z: float, near: float = 0.6) -> bool:
+    """Does ``mesh`` have a surface at this place and height?"""
+    t = mesh.triangles
+    lo, hi = t.min(axis=1), t.max(axis=1)
+    at = np.array([pt.x, pt.y, z])
+    return bool(((lo <= at + near) & (hi >= at - near)).all(axis=1).any())
+
+
 def jaw_pillar_blocked(layers: list, planes: list, i: int, pt, zones) -> bool:
-    """No island pillar for an island high on a jaw model (``zones``: (outline, bottom z, zone mm) of each)
+    """No island pillar for an island high on a jaw model (``zones``: (outline, bottom z, zone mm, mesh) of each)
     whose pillar would come down outside the model to the raft - climbing its outer wall. One that lands on
     the model itself (a sliver of a gap, an island inside the model) is hidden and still gets its pillar."""
     z = planes[i] if i < len(planes) else 0.0
-    for hull, bottom, zone in zones:
+    for hull, bottom, zone, *mesh in zones:
         if not (z - bottom > zone and hull.contains(pt)):
             continue
         j = i - 1
         while j >= 0 and not layers[j].contains(pt):
             j -= 1
         if j < 0 or planes[j] <= bottom + 0.05:
+            if mesh and not _is_there(mesh[0], pt, z):
+                continue                    # another part's island, inside the curve of the jaw (a gingiva mask, a die)
             return True                     # down to the raft / plate: an outer overhang - left to the user
     return False
 
@@ -1824,7 +1834,7 @@ def prepare(meshes: list[Mesh], cfg: Config, progress: Callable[[str, float], No
             zone = float(cfgs[k].get("sla_support_zone", 0.0) or 0.0) if k < len(cfgs) else 0.0
             if zone > 0 and len(m.vertices):
                 step = max(1, len(m.vertices) // 4000)
-                zones.append((MultiPoint(m.vertices[::step, :2]).convex_hull, float(m.bounds[0][2]), zone))
+                zones.append((MultiPoint(m.vertices[::step, :2]).convex_hull, float(m.bounds[0][2]), zone, m))
 
         layers, pillars, left = island_pillars(
             layers, skip=(lambda i, pt, L=layers: jaw_pillar_blocked(L, planes, i, pt, zones)) if zones else None)

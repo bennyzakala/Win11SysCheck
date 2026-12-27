@@ -1888,7 +1888,10 @@ class MainWindow(QMainWindow):
                 if o.support_points is None:
                     o.set_world_support_points(sla_supports.drop_keepout(sla_supports.auto_support_points(world, o.config(cfg)),
                                                                          o.world_keepout(lift)), lift)
-                o.set_world_support_points(np.vstack([o.world_support_points(lift), contact[None, :]]), lift)
+                there = o.world_support_points(lift)
+                if sla_supports.has_point(there, contact):
+                    continue        # put there before and the island is still loose: its pillar holds it
+                o.set_world_support_points(np.vstack([there, contact[None, :]]), lift)
                 added += 1
                 break
         self._objects_changed(refresh_list=False)
@@ -7791,7 +7794,7 @@ class MainWindow(QMainWindow):
                     if "caster" not in geo:
                         geo["caster"] = sla_supports.caster_for(mesh.transform(matrix).translated([0, 0, lift]))
                     contact = sla_supports.island_contact(geo["caster"], p)
-                    if contact is None:
+                    if contact is None or sla_supports.has_point(kw["support_points"][mi], contact - [0, 0, lift]):
                         continue
                     new.setdefault(mi, (uid, []))[1].append(contact)
                     placed = True

@@ -178,6 +178,13 @@ def island_contact(caster: "_Caster", p: np.ndarray) -> np.ndarray | None:
     island at a steep edge: its point missed the part's underside by 0.1-0.3 mm, no support was placed, and on
     a jaw model the pillar is not allowed either - Fix left the island however often it was pressed.)"""
     p = np.asarray(p, dtype=np.float64)
+    # the underside the island starts at: the nearest one, not the highest just above it. A gingiva mask with a second
+    # skin 0.2 mm inside it had its support put to the inner one: the outer skin was in its way, it was never built, and
+    # Fix put it there again at every click (Benny 27.12, layer 208)
+    z, faces = caster.hits(p[0], p[1])
+    own = [float(zz) for zz, k in zip(z, faces) if caster.normals[k, 2] < -0.02 and abs(float(zz) - p[2]) <= 0.3]
+    if own:
+        return np.array([p[0], p[1], min(own, key=lambda zz: abs(zz - p[2]))])
     c = underside_contact(caster, p + [0, 0, 0.3])
     if c is not None and abs(float(c[2]) - float(p[2])) <= 1.0:
         return c
@@ -193,6 +200,13 @@ def island_contact(caster: "_Caster", p: np.ndarray) -> np.ndarray | None:
         if best is not None:
             return best[1]
     return None
+
+
+def has_point(points, p, near: float = 0.05) -> bool:
+    """Is there a support point at ``p`` already? (It did not hold the island: once more there does not either.)"""
+    if points is None or not len(points):
+        return False
+    return bool((np.linalg.norm(np.asarray(points, dtype=np.float64).reshape(-1, 3) - p, axis=1) < near).any())
 
 
 def effective_spacing(cfg: Config) -> float:
