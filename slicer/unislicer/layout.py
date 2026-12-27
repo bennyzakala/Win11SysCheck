@@ -374,6 +374,9 @@ def part_gap(o, spacing: float) -> float:
     return max(spacing, CROWN_GAP) if t == "cb" else spacing
 
 
+GAP_SLACK = 0.1          # mm: the raster outline errs outwards by more than this
+
+
 def _place_contour(objs, fixed, rect, opt: LayoutOptions, region=None) -> list[SceneObject]:
     """Placement of the parts' real outlines (each grown by half the gap) on a fine grid: for every turn about Z
     all free positions are found at once (FFT correlation of the plate's occupancy with the part's shape), and
@@ -412,12 +415,14 @@ def _place_contour(objs, fixed, rect, opt: LayoutOptions, region=None) -> list[S
               "front_right": (rx1, ry0), "back_right": (rx1, ry1)}.get(opt.anchor, ((rx0 + rx1) / 2, (ry0 + ry1) / 2))
     prints = {o.uid: footprint(o) for o in objs}
     failed = []
-    for o in _order(objs, opt.sort, prints):
+    down = [(o, footprint(o)) for o in fixed]
+
+    def put(o, extra) -> bool:                     # ``extra``: mm more round the part than half its gap
         base = prints[o.uid]
         c = tuple(np.asarray(base.centroid.coords[0]))
         occ_f = np.fft.rfft2((occ | edge(half(o))).astype(np.float32))
         best = None
-        grown = with_raft_tab(o, base, 0.0).buffer(half(o), quad_segs=4)   # grown once; a turn of it is the same
+        grown = with_raft_tab(o, base, 0.0).buffer(half(o) + extra, quad_segs=4)   # grown once; a turn of it is the same
         raft = None
         if real_raft:                    # a part with a raft type of its own: the whole margin round it
             own = (getattr(o, "settings", None) or {}).get("sla_raft_type")
@@ -451,15 +456,35 @@ def _place_contour(objs, fixed, rect, opt: LayoutOptions, region=None) -> list[S
             if best is None or score[k] < best[0] - 1e-6:
                 best = (float(score[k]), ang, (cx[k], cy[k]))
         if best is None:
-            failed.append(o)
-            continue
+            return False
         _, ang, (tx, ty) = best
         if ang:
             o.apply_world_rotation(_z_rotation(ang))
-        now = with_raft_tab(o, footprint(o)).buffer(half(o), quad_segs=4)   # move so the box centre lands on the chosen spot
+        now = with_raft_tab(o, footprint(o)).buffer(half(o) + extra, quad_segs=4)   # move so the box centre lands on the chosen spot
         nx, ny = (now.bounds[0] + now.bounds[2]) / 2, (now.bounds[1] + now.bounds[3]) / 2
         o.x += tx - nx
         o.y += ty - ny
+        return True
+
+    def clear(o) -> bool:
+        """The gap as it came out: the outline is a raster, and turned it can differ by a fraction of a mm from the
+        one the place was found for (0.86 mm between two real parts, lab 27.12)."""
+        a = footprint(o)
+        return all(a.distance(b) >= half(o) + half(other) - GAP_SLACK for other, b in down)
+
+    for o in _order(objs, opt.sort, prints):
+        before, placed = o.state(), False
+        for extra in (0.0, 0.2, 0.4):
+            if not put(o, extra):
+                break
+            if clear(o):
+                placed = True
+                break
+            o.restore(before)
+        if not placed:
+            failed.append(o)
+            continue
+        down.append((o, footprint(o)))
         occ |= _mask(with_raft_tab(o, footprint(o)).buffer(half(o), quad_segs=4), x0, y0, res, W, H)[:H, :W]
     return failed
 
@@ -567,6 +592,69 @@ def _auto_layout(objects: list[SceneObject], plate, opt: LayoutOptions,
     if failed:
         park_outside(failed, plate, opt.spacing)
     return failed
+
+
+ROOM_TRIES = 4           # layouts tried to make room for new parts
+ROOM_SECONDS = 25.0      # and no new try after this long
+
+
+def add_making_room(objects: list[SceneObject], new: list[SceneObject], plate, opt: LayoutOptions) -> list[SceneObject]:
+    """``new`` parts (among ``objects``) onto a plate with parts on it. First into the room left, nothing else moved;
+    when some find none, the parts on the plate move too, to make room - but never off it (Benny 27.12). A layout in
+    which one of them found no place is not used: it is tried again with fewer new parts. Locked parts, and parts already
+    waiting beside the plate, stay where they are. Returns the new parts that found no room (beside the plate)."""
+    import time
+    fresh = {id(o) for o in new}
+    old = [o for o in objects if id(o) not in fresh and o.role != "cutter"]
+    held = [(o, o.locked) for o in objects]
+    area, region = _split_plate(plate, opt.margin)
+    whole = region if region is not None else box(*area)
+    on = [o for o in old if not o.locked and whole.buffer(0.01).contains(footprint(o))]
+    free = {id(o) for o in on}
+    begin = time.monotonic()
+
+    def attempt(wanted, move):
+        go = {id(o) for o in wanted} | (free if move else set())
+        for o, was in held:
+            o.locked = was if id(o) in go else True
+        return auto_layout([o for o in objects if id(o) not in fresh or id(o) in go], plate, opt)
+
+    def states():
+        return [o.state() for o in objects]
+
+    def back(to):
+        for o, st in zip(objects, to):
+            o.restore(st)
+
+    start = states()
+    try:
+        failed = attempt(new, False)
+        best, left = states(), failed
+        if failed and on:
+            size = {id(o): float(footprint(o).area) for o in on + list(new)}
+            wanted = sorted(new, key=lambda o: size[id(o)])
+            for _ in range(ROOM_TRIES):
+                # more than nine tenths of the plate never fits: not tried
+                while wanted and sum(size[id(o)] for o in on + wanted) > 0.9 * float(whole.area):
+                    wanted.pop()
+                if len(new) - len(wanted) >= len(left) or time.monotonic() - begin > ROOM_SECONDS:
+                    break                              # no better than what is there already
+                back(start)
+                out = {id(o) for o in attempt(wanted, True)}
+                if out & free:
+                    wanted.pop()                       # the largest of the new ones goes on to the next plate
+                    continue
+                into = {id(o) for o in wanted} - out
+                if len(new) - len(into) < len(left):
+                    best, left = states(), [o for o in new if id(o) not in into]
+                break
+        back(best)
+    finally:
+        for o, was in held:
+            o.locked = was
+    if left:
+        park_outside(left, area, opt.spacing, after=[o for o in old if id(o) not in free])
+    return left
 
 
 def park_outside(parts: list[SceneObject], plate, spacing: float = 2.0, after=()) -> None:

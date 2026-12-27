@@ -2020,6 +2020,14 @@ class MainWindow(QMainWindow):
         finally:
             self._undo_held = held
             self._long(False)
+        self._spill_loaded()
+
+    def _spill_loaded(self):
+        """After files were opened: those with no room on the plate are on the next one, and the status line says so."""
+        new = self.__dict__.pop("_just_loaded", None) or []
+        said = self.status.text()
+        if new and self._spill_added(new):
+            self.status.setText(f"{said} · {self.status.text()}")
 
     def _one_undo_step(self) -> bool:
         """Save the plate once and hold further saves (opening many files is one Ctrl+Z, not one per part -
@@ -2082,6 +2090,7 @@ class MainWindow(QMainWindow):
             self._check_learned_repair(o)
         self._auto_close_holes(added)
         self.status.setText(tr("ap_loaded").format(len(added)))
+        self._just_loaded = added
 
     def load_files(self, paths):
         self._long(True)
@@ -2091,6 +2100,7 @@ class MainWindow(QMainWindow):
         finally:
             self._undo_held = held
             self._long(False)
+        self._spill_loaded()
 
     def _read_files(self, paths) -> list:
         """[(meshes or the error, source)] for each file, read on several threads in the background with
@@ -2187,6 +2197,7 @@ class MainWindow(QMainWindow):
         for o in loaded:                      # after arranging, so Ctrl+Z first undoes an automatic repair
             self._check_learned_repair(o)
         self._auto_close_holes(loaded)
+        self._just_loaded = loaded
 
     def _warm_outlines(self, objs):
         """The parts' outlines seen from above, which the layout needs, worked out on background threads
@@ -3538,10 +3549,10 @@ class MainWindow(QMainWindow):
         self.auto_layout(dialog=False)
 
     def _arrange_added(self, added):
-        """Files loaded onto a plate that already has models: those stay exactly where they are (Benny 24.12 -
-        everything was laid out again, a layout made by hand was lost and an old model could end up off the plate);
-        the new ones go into the room that is left, by the same gaps, and what finds none waits beside the
-        plate. An empty plate is laid out as with Arrange, which still packs everything anew."""
+        """Models added to a plate that already has some: into the room that is left, by the same gaps, and those there
+        stay where they are. When there is not enough of it they move too, to make room, but never off the plate (Benny
+        27.12; a locked one does not move). What finds no room waits beside the plate, for ``_spill_added``. An empty
+        plate is laid out as with Arrange."""
         from .. import layout
         new = {o.uid for o in added}
         if not any(o.uid not in new and o.role != "cutter" for o in self.objects):
@@ -3556,13 +3567,7 @@ class MainWindow(QMainWindow):
         fresh = [o.uid in new for o in self.objects]      # the layout runs on copies, in the same order
 
         def place(objs, _sel):
-            for o, is_new in zip(objs, fresh):
-                o.locked = o.locked or not is_new
-            failed = layout.auto_layout(objs, plate, options)
-            if failed:                                    # clear of the ones that already wait there
-                layout.park_outside(failed, layout._split_plate(plate, options.margin)[0], options.spacing,
-                                    after=[o for o, is_new in zip(objs, fresh) if not is_new and o.role != "cutter"])
-            return failed
+            return layout.add_making_room(objs, [o for o, is_new in zip(objs, fresh) if is_new], plate, options)
 
         self._push_undo()
         QApplication.setOverrideCursor(Qt.WaitCursor)
@@ -10487,10 +10492,12 @@ class MainWindow(QMainWindow):
         return out
 
     def reprint(self, jobs: list) -> dict:
-        """Failed cases (print log rows) on a plate once more, from the plates kept when they were sent: the same
-        models, supports, printer, resin and settings, laid out anew. Cases sent with the same settings share a plate;
-        the plate shown is used when it is empty, else a new one. Nothing is sent. {"cases": [...], "plates": [...],
-        "missing": [cases whose plate was not kept]}."""
+        """Cases of the print log on the plate once more, their models from the plates kept when they were sent - as
+        files opened now (Benny 27.12): no supports and no raft, all of them together on the plate shown, with its
+        printer and resin, beside what is on it already (which may move on the plate to make room, never off it); what
+        finds no room goes on to the next plate. Only models with
+        a cutter come on a plate of their own, where they stood (the cutter fits them only there). Nothing is sent.
+        {"cases": [...], "plates": [...], "missing": [cases whose plate was not kept]}."""
         import datetime as _dtm
         from .. import history, sent_plates
         from .history_dialog import folder_of
@@ -10503,7 +10510,7 @@ class MainWindow(QMainWindow):
             by_plate.setdefault(j.get("plate", ""), []).append(j)
 
         def read():
-            groups, done, missing = {}, [], []
+            whole, cuts, done, missing = [], [], [], []
             for plate, js in by_plate.items():
                 try:
                     path = sent_plates.find(sent_plates.root(folder), plate)
@@ -10513,21 +10520,25 @@ class MainWindow(QMainWindow):
                 if not got:
                     missing += js
                     continue
-                cut = any(o.role == "cutter" for o, _ in got)     # a cutter fits its models only where they stood
-                key = (json.dumps(state, sort_keys=True, default=str), plate if cut else "")
-                groups.setdefault(key, (state, [], cut))[1].extend(got)
+                if any(o.role == "cutter" for o, _ in got):       # a cutter fits its models only where they stood
+                    cuts.append((state, got))
+                else:
+                    whole += got
                 done += js
-            return list(groups.values()), done, missing
+            return ([(None, whole)] if whole else []) + cuts, done, missing
 
         groups, done, missing = self._in_background(read)
+        moved = {}
         shown, known, days = [], self.__dict__.setdefault("_zoe_case", {}), self.__dict__.setdefault("_zoe_day", {})
-        for state, got, cut in groups:
-            if self.objects:
-                self.add_plate(show=True, settings=state)
-            else:
-                self._push_undo()
-                self._load_plate_settings(state)
+        for state, got in groups:
+            if state is not None:
+                if self.objects:
+                    self.add_plate(show=True, settings=state)
+                else:
+                    self._push_undo()
+                    self._load_plate_settings(state)
             for o, p in got:
+                self._as_opened(o)
                 if p.get("path"):
                     self._model_path[o.uid] = p["path"]
                 if p.get("zoe"):
@@ -10536,12 +10547,14 @@ class MainWindow(QMainWindow):
                         days[o.uid] = _dtm.date.fromisoformat(p.get("day") or "")
                     except ValueError:
                         pass
-            self.objects = [o for o, _ in got]
-            self._refresh_objects(select=None)
-            if not cut:
-                self.arrange_objects()
-                self.outside_to_next_plate()               # more than one plate's worth: on to the next
+            new = [o for o, _ in got]
+            if state is not None:
+                self.objects = new
+                self._refresh_objects(select=None)
+            else:
+                moved = self._add_reprinted(new)
             shown.append(self.plate_index())
+            shown += [k for k in sorted(moved) if k not in shown]
         if done:
             history.again(folder, [j["id"] for j in done])
             now = _dtm.datetime.now().isoformat(timespec="seconds")
@@ -10550,10 +10563,55 @@ class MainWindow(QMainWindow):
         self._plates_changed(now=True)
         names = lambda js: ", ".join(j.get("case") or j.get("file", "") for j in js)       # noqa: E731
         text = [tr("again_done").format(len(done), names(done))] if done else []
+        text += [tr("plates_moved").format(len(v), k + 1) for k, v in sorted(moved.items())]
         if missing:
             text.append(tr("again_missing").format(names(missing)))
         self.status.setText(" · ".join(text))
         return {"cases": done, "plates": shown, "missing": missing}
+
+    def _as_opened(self, o) -> None:
+        """A part of a plate that was sent, as if its file was opened now: no supports, no raft and support settings of
+        its own. What was done to the model itself stays: turned, hollowed, drain holes, labels, shades."""
+        o.support_points, o.direct, o.locked = None, False, False
+        o.settings = {k: v for k, v in o.settings.items() if k.startswith(("hollow", "drain"))}
+        for k in ("marked_points", "learned_points", "raft_tab"):
+            o.__dict__.pop(k, None)
+        cfg, last = self.settings.config(), getattr(self, "_new_model_raft", "")
+        if cfg["technology"] == "sla" and last and cfg["sla_raft_type"] != last:
+            o.settings["sla_raft_type"] = last            # the raft picked last, as every model added now gets
+
+    def _add_reprinted(self, new: list) -> dict:
+        """``new`` parts onto the plate shown, in the room left on it; those that find none go on to the next plate with
+        the same printer and resin, or a new one. {plate index: [parts that went there]}."""
+        held = self._one_undo_step()
+        try:
+            self.objects = list(self.objects) + new
+            self._refresh_objects(select=None)
+            self._arrange_added(new)
+        finally:
+            self._undo_held = held
+        return self._spill_added(new)
+
+    def _spill_added(self, new: list) -> dict:
+        """``new`` parts that found no room on the plate shown: on to the next plate with its printer and resin, or a new
+        one. {plate index: [parts that went there]}. Nothing goes when the plate shown would be left empty (a part
+        bigger than the plate, loaded alone)."""
+        cfg = self.settings.config()
+        fresh = {o.uid for o in new}
+        off = [o for o in out_of_bounds(self.objects, cfg["bed_x"], cfg["bed_y"], cfg.get("max_z", 1e9),
+                                        rect=plate_rect(cfg), region=plate_region(cfg))
+               if o.uid in fresh and o.role != "cutter"]
+        if not off or len(off) >= len([o for o in self.objects if o.role != "cutter"]):
+            return {}
+        here, mine = self.plate_index(), self.settings.state()
+        same = lambda k: all(self.plate_settings(k).get(x) == mine.get(x) for x in ("printer", "material"))    # noqa: E731
+        k = next((k for k in range(here + 1, self.plate_count()) if same(k)), self.plate_count())
+        # Ctrl+Z still takes the load back on this plate; what went on to another plate is not brought back by it
+        gone, undo = {o.uid for o in off}, list(self._undo)
+        out = self.move_to_plate(off, k, spill=True)
+        if out:
+            self._undo = [[(o, st) for o, st in snap if o.uid not in gone] for snap in undo]
+        return out
 
     def _share_plate(self, via: str, printer: str, host: str, objs, file: str, time_s: float,
                      cfg=None) -> None:

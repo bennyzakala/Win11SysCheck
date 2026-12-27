@@ -9524,10 +9524,10 @@ def test_crowns_on_the_cs_plus_get_a_1_mm_raft_3_mm_height_and_straight_supports
     assert hand.copy().update({"sla_model_type": "cb", "sla_elevation": 2.5})["sla_elevation"] == 2.5
 
 
-def test_loading_more_files_leaves_the_models_on_the_plate_where_they_are(tmp_path):
-    """Benny 24.12: files loaded onto a plate with models laid out everything again - a layout made by hand was
-    lost, and an old model could end up off the plate. Now the old ones do not move at all; the new ones take
-    the free room by the iron rule, and only a new one waits beside the plate. Arrange still moves everything."""
+def test_loading_more_files_never_puts_a_model_of_the_plate_off_it(tmp_path):
+    """Benny 24.12 and 27.12: files loaded onto a plate with models take the free room by the iron rule, and the old
+    ones stay in place; without enough room the old ones move on the plate too, but never off it: only a new model goes
+    on to the next plate. A locked one does not move. Arrange still moves everything."""
     import subprocess, sys, textwrap
     from unislicer import primitives
     from unislicer.mesh import save_stl
@@ -9560,19 +9560,32 @@ def test_loading_more_files_leaves_the_models_on_the_plate_where_they_are(tmp_pa
         assert all(plate.buffer(-0.49).contains(s) for s in shapes)
         gaps = [s.distance(t) for i, s in enumerate(shapes) for t in shapes[:i]]
         assert min(gaps) >= 0.99, gaps
-        old = [place(o) for o in w.objects]
-        w.load_files(F("big", "big")); app.processEvents()    # the plate is 71 mm deep: no room for them
-        assert [place(o) for o in w.objects[:4]] == old
-        off = [layout.footprint(o) for o in w.objects[4:]]
-        assert all(s.disjoint(plate) for s in off) and off[0].distance(off[1]) >= 0.99
-        assert "big, big" in w.status.text(), w.status.text()      # the window names what stands off the plate
-        w.load_files(F("big")); app.processEvents()           # beside the ones that wait already
-        assert w.objects[6].world_bounds()[0][0] > max(s.bounds[2] for s in off)
-        assert [place(o) for o in w.objects[:4]] == old
-        n = len(w.objects); w.undo(); app.processEvents()
-        assert len(w.objects) == n - 1 and [place(o) for o in w.objects[:4]] == old, "one Ctrl+Z takes the load back"
+        old, first = [place(o) for o in w.objects], [o.uid for o in w.objects]
+
+        def right(k):                                         # all inside plate k, by the iron rule
+            s = [layout.footprint(o) for o in w.plate_objects(k)]
+            assert all(plate.buffer(-0.49).contains(x) for x in s), (k, [x.bounds for x in s])
+            assert all(x.distance(y) >= 0.99 for i, x in enumerate(s) for y in s[:i]), k
+        a.locked = True
+        w.load_files(F("big", "big")); app.processEvents()    # no room for both, whatever moves
+        assert place(a) == old[0] and a.locked, "a locked one does not move"
+        assert w.plate_count() >= 2 and w.plate_index() == 0
+        assert [o.uid for o in w.objects[:4]] == first, "an old one left the plate"
+        for k in range(w.plate_count()):
+            right(k)
+        there = sum(len(w.plate_objects(k)) for k in range(1, w.plate_count()))
+        assert there >= 1 and there + len(w.objects) == 6
+        w.undo(); app.processEvents()
+        assert [place(o) for o in w.objects] == old, "one Ctrl+Z takes the load back"
+        a.locked = False
+        w.load_files(F("big")); app.processEvents()           # room for it once the old ones move
+        assert [o.uid for o in w.objects[:4]] == first and len(w.objects) == 5, [o.name for o in w.objects]
+        assert [place(o) for o in w.objects[:4]] != old
+        right(0)
+        w.undo(); app.processEvents()
+        assert [place(o) for o in w.objects] == old
         w.arrange_objects(); app.processEvents()
-        assert [place(o) for o in w.objects[:4]] != old, "Arrange lays out everything anew"
+        assert [place(o) for o in w.objects] != old, "Arrange lays out everything anew"
         print("ok", flush=True)
     ''')
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -18604,7 +18617,8 @@ def _reprint_check(tmp: str) -> None:
     w._load_plate_settings(w.settings.state())
     bad = w.objects[1]
     bad.set_world_support_points(np.array([[bad.x, bad.y, 5.0], [bad.x + 3, bad.y, 5.0]]), 5.0)
-    points, state = bad.support_points.copy(), w.settings.state()
+    bad.settings = {"sla_raft_type": "solid", "hollow_enable": True}
+    bad.rotation[0] = 30.0
     kept = w._sent_copy(w.objects)
     w.objects[2].x += 40                                  # changed while the file went up: not in what is kept
     w._log_plate("network", "LS+", "1.1.1.1", list(w.objects), file="x.prz", kept=kept)
@@ -18615,24 +18629,45 @@ def _reprint_check(tmp: str) -> None:
     history.mark(log, [j["id"] for j in jobs if j["case"] == "SOD260099002"], "failed", "x")
     assert waiting(history.read_all(log)) == []           # all marked: nothing to ask, but one to print again
     w.settings.select_printer("phrozen_sonic_xl_4k_plus")
-    n = len(w.objects)
+    w._settings_now()
+    before, state = [(o.uid, o.x, o.y) for o in w.objects], w.settings.state()
     d = ResultsDialog(w.store, w)
     assert d.again_btn.isVisibleTo(d) and [j["case"] for j in d._failed()] == ["SOD260099002"]
     d.again_btn.click()
     app.processEvents()
-    assert w.plate_count() == 2 and w.plate_index() == 1 and len(w.plate_objects(0)) == n
-    assert [o.name for o in w.objects] == ["AAA-SOD260099002-M.stl"]
-    assert w.settings.state() == state                    # the printer, resin and settings it was sent with
-    assert np.allclose(w.objects[0].support_points, points) and w.objects[0] is not bad
+    # as a file opened now (Benny 27.12): on the plate shown, beside what is there, its printer as it was; without
+    # supports, raft or settings of its own; what was done to the model itself stays
+    assert w.plate_count() == 1 and w.settings.state() == state
+    assert [(o.uid, o.x, o.y) for o in w.objects[:3]] == before and len(w.objects) == 4
+    got = w.objects[3]
+    assert got.name == "AAA-SOD260099002-M.stl" and got is not bad
+    assert got.support_points is None and not got.direct and got.settings == {"hollow_enable": True}
+    assert np.allclose(got.matrix()[2], bad.matrix()[2])  # tilted as it was (Arrange may turn it on the plate)
+    from shapely.geometry import MultiPoint
+    seen = [MultiPoint(o.world_mesh().vertices[:, :2]).convex_hull for o in w.objects]
+    assert min(seen[3].distance(g) for g in seen[:3]) > 0.9            # clear of the others by the gap
     assert ResultsDialog(w.store, w).plates == []
     job = next(j for j in history.read_all(log) if j["case"] == "SOD260099002")
     assert job["again"] and job["result"] == "failed"
     out = w.reprint([dict(job, plate="P-260101-000000-X", id="z")])
-    assert out["missing"] and not out["plates"] and w.plate_count() == 2
+    assert out["missing"] and not out["plates"] and w.plate_count() == 1 and len(w.objects) == 4
+    # cases of different plates, sent on different printers, together; more than the plate holds goes on to the next
+    w._undo = []
+    w.objects = []
+    w._refresh_objects(select=None)
+    jobs = history.read_all(log)
+    out = w.reprint(jobs)
+    assert len(out["cases"]) == 3 and w.plate_count() == 1 and len(w.objects) == 3
+    x0, y0, x1, y1 = __import__("unislicer.scene", fromlist=["plate_rect"]).plate_rect(w.settings.config())
+    w.objects = []
+    big = w.add_mesh(primitives.box(x1 - x0 - 14, y1 - y0 - 14, 5, "big.stl"))
+    out = w.reprint(jobs)
+    assert w.objects == [big] and w.plate_count() == 2 and out["plates"] == [0, 1], out["plates"]
+    assert len(w.plate_objects(1)) == 3 and all(o.support_points is None for o in w.plate_objects(1))
 
 
 def test_only_the_failed_case_goes_on_a_plate_again(tmp_path):
-    """Print log stage 2, part 3: the failed case alone, with the supports and settings it was sent with."""
+    """Print log stage 2, part 3: the failed case alone, on the plate shown as a file opened now."""
     import subprocess, sys
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
@@ -19694,3 +19729,40 @@ def test_the_offer_to_remove_a_burr_shows_and_goes(tmp_path):
     r = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, 'tests'); import test_slicer; test_slicer._burr_offer_check()"],
                        cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))), env=env, capture_output=True, text=True, timeout=180)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def test_models_on_the_plate_make_room_for_new_ones_but_never_leave_it():
+    """Benny 27.12, models of the print history: what is on the plate may move on it, not off it."""
+    from shapely.geometry import box as rect
+    from unislicer import layout
+    plate, opt = (0.0, 0.0, 100.0, 60.0), layout.LayoutOptions(spacing=1.0, margin=0.5, rotation="none")
+
+    def part(w, d, x, y, name):
+        o = SceneObject.from_mesh(primitives.box(w, d, 5, name))
+        o.x, o.y = x, y
+        return o
+
+    def on(o):
+        return rect(*plate).contains(layout.footprint(o))
+
+    def clear(objs):
+        shapes = [layout.footprint(o) for o in objs]
+        return all(a.distance(b) > 0.99 for i, a in enumerate(shapes) for b in shapes[i + 1:])
+    # room beside it: the old one does not move
+    a, b = part(30, 50, 50, 30, "old"), part(20, 20, 0, 0, "new")
+    assert layout.add_making_room([a, b], [b], plate, opt) == [] and (a.x, a.y) == (50, 30) and on(b) and clear([a, b])
+    # in the middle it leaves no room for the new one: it moves aside
+    b = part(50, 50, 0, 0, "new")
+    assert layout.add_making_room([a, b], [b], plate, opt) == []
+    assert (a.x, a.y) != (50, 30) and on(a) and on(b) and clear([a, b]) and not a.locked
+    # locked by the user: it stays, and the new one waits beside the plate
+    a, b = part(30, 50, 50, 30, "old"), part(50, 50, 0, 0, "new")
+    a.locked = True
+    assert layout.add_making_room([a, b], [b], plate, opt) == [b] and (a.x, a.y) == (50, 30) and a.locked and not on(b)
+    # too much for the plate: the old ones all stay on it, some new ones wait; a part that waited there stays
+    old = [part(30, 28, x, y, f"o{x}{y}") for x in (16, 50) for y in (15, 45)]
+    out = part(20, 20, 160, 30, "waits")
+    new = [part(34, 40, 0, 0, "big"), part(28, 28, 0, 0, "small"), part(60, 50, 0, 0, "huge")]
+    left = layout.add_making_room(old + [out] + new, new, plate, opt)
+    assert all(on(o) for o in old) and (out.x, out.y) == (160, 30)
+    assert new[1] not in left and on(new[1]) and new[2] in left and clear(old + [out] + new)
