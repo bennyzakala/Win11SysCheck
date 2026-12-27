@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from .. import part_pictures, zoe
+from ..history import boxes_of, in_names
 from . import theme
 from .i18n import tr
 from .window_pills import Shrinks
@@ -90,7 +91,7 @@ class _Choice:
 class _PartCard(QFrame):
     """One model of an opened case: its tick, picture and the end of its file name."""
 
-    def __init__(self, part: dict, on: bool, ticked, look, parent=None):
+    def __init__(self, part: dict, on: bool, ticked, look, parent=None, label: str = ""):
         super().__init__(parent)
         self.part = part
         self.setObjectName("PartCard")
@@ -98,7 +99,7 @@ class _PartCard(QFrame):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(7, 6, 7, 6)
         lay.setSpacing(2)
-        self.tick = QCheckBox(tr(kind_key(part)))
+        self.tick = QCheckBox(label or tr(kind_key(part)))
         self.tick.setChecked(on)
         lay.addWidget(self.tick)
         self.pic = QLabel("…")
@@ -138,6 +139,7 @@ class _PartCard(QFrame):
 
 
 ARROW, PICTURE = 9, 10                       # the last columns of the table, shown right after the tick
+BOX = 12                                     # the box's number, when the file names have it
 DAY = 11                                     # which day's list a case is from, shown with "All dates" only
 ALL_DAYS = "all"
 MOST_ROWS = 300                              # of all dates, the newest: more are found by the search
@@ -216,18 +218,19 @@ class ZoeDialog(Shrinks, QDialog):
         lay.addLayout(top)
 
         cols = ["", tr("hist_c_case"), tr("zoe_c_department"), tr("hist_c_kind"), tr("zoe_c_teeth"),
-                tr("zoe_c_parts"), tr("zoe_c_state"), tr("zoe_c_hint"), tr("zoe_c_note"), "", tr("hist_c_pic"), tr("zoe_day").rstrip(":")]
+                tr("zoe_c_parts"), tr("zoe_c_state"), tr("zoe_c_hint"), tr("zoe_c_note"), "", tr("hist_c_pic"), tr("zoe_day").rstrip(":"), tr("zoe_c_box")]
         self.table = QTableWidget(0, len(cols))
         self.table.setHorizontalHeaderLabels(cols)
         self.table.verticalHeader().hide()
         self.table.setShowGrid(False)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        for c, w in enumerate((34, 150, 80, 110, 120, 330, 90, 110, 100, 74, 96, 90)):
+        for c, w in enumerate((34, 130, 80, 100, 110, 260, 90, 110, 100, 74, 96, 90, 64)):
             self.table.setColumnWidth(c, w)
         self.table.horizontalHeader().moveSection(ARROW, 1)
         self.table.horizontalHeader().moveSection(PICTURE, 2)
         self.table.horizontalHeader().moveSection(DAY, 4)
+        self.table.horizontalHeader().moveSection(BOX, 4)
         self.table.setIconSize(QSize(78, 54))
         self.table.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.table.setMouseTracking(True)
@@ -562,7 +565,8 @@ class ZoeDialog(Shrinks, QDialog):
             if ready_only and (r["status"] not in ("", "ready") or (self.sent(r) or {}).get("status") in zoe.DONE_STATUSES):
                 continue
             ticked = everything and r.get("checked")          # of all dates: chosen by one search, still there in the next
-            if text and not ticked and text not in r["sod"].lower() and text not in " ".join(map(str, r["teeth"])):
+            if text and not ticked and text not in r["sod"].lower() and text not in " ".join(map(str, r["teeth"])) \
+                    and text not in r.get("box", "").lower() and not in_names(text, self.names_of(r)):
                 continue
             if self.kind.currentData() and not self.shown_parts(r):
                 continue
@@ -572,6 +576,10 @@ class ZoeDialog(Shrinks, QDialog):
             out.append(r)
         self.more = more
         return out
+
+    def names_of(self, r: dict) -> list:
+        """The case's files in ZOE's list, also those on a plate already."""
+        return [p["path"] for p in r.get("all_parts") or r["parts"]]
 
     def shown_parts(self, r: dict) -> list:
         """The case's models in the list: all of them, or those of the type chosen above."""
@@ -617,7 +625,7 @@ class ZoeDialog(Shrinks, QDialog):
             if self._is_open(r) and self.shown_parts(r):
                 self.lines.append((r, True))
         self.table.setRowCount(len(self.lines))
-        hints = False
+        hints = boxes = False
         for i, (r, cards) in enumerate(self.lines):
             if cards:
                 self._put_cards(i, r)
@@ -647,7 +655,8 @@ class ZoeDialog(Shrinks, QDialog):
             cells = (r.get("case") or r["sod"], r["department"], tr(SIZE_KEYS.get(r["size_class"], "zoe_s_unknown")), teeth,
                      "", state, _ltr(hint), " · ".join(n for n in notes if n),
                      ("▾ " if self._is_open(r) else "▸ ") + tr("zoe_pick") if self.shown_parts(r) else "", "",
-                     f"{self.day_of(r):%d.%m.%Y}")
+                     f"{self.day_of(r):%d.%m.%Y}", r.get("box") or " ".join(boxes_of(self.names_of(r))))
+            boxes = boxes or bool(cells[BOX - 1])
             for c, text in enumerate(cells, 1):
                 it = QTableWidgetItem(text)
                 if c == 6 and (ended or failed):
@@ -664,6 +673,7 @@ class ZoeDialog(Shrinks, QDialog):
             self._put_picture(i, r)
             self._show_ticks(r, i)
         self.table.setColumnHidden(7, not hints)     # ZOE suggests no printer today: no empty column
+        self.table.setColumnHidden(BOX, not boxes)
         self.table.setColumnHidden(DAY, self.current_day() is not None)
         self.table.verticalScrollBar().setValue(at)
         self.table.blockSignals(False)

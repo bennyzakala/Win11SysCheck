@@ -10,9 +10,9 @@ import threading
 
 from PySide6.QtCore import QObject, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPalette, QPixmap, QTextOption
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QStyle, QStyleOptionViewItem, QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout,
-                               QHeaderView, QInputDialog, QMenu, QLabel, QLineEdit, QPushButton, QStyledItemDelegate, QTableWidget,
-                               QTableWidgetItem, QVBoxLayout)
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QStyle, QStyleOptionViewItem, QCheckBox, QComboBox, QDialog, QFileDialog, QFrame,
+                               QHBoxLayout, QHeaderView, QInputDialog, QMenu, QLabel, QLineEdit, QPushButton, QScrollArea, QStyledItemDelegate, QTableWidget,
+                               QTableWidgetItem, QVBoxLayout, QWidget)
 
 from .. import history
 from . import theme
@@ -38,6 +38,40 @@ def kind_text(job: dict) -> str:
     if job.get("teeth"):
         text = (text + " " if text else "") + job["teeth"]
     return text
+
+
+def model_kind(job: dict, i: int) -> str:
+    """What one model of a case is: from its file name, else from the case's own type when it has only one."""
+    parts, low = job.get("parts") or [], ""
+    if i < len(parts):
+        low = parts[i].lower()
+    for words, key in ((("antag",), "zoe_k_antag"), (("tissue", "gingiva"), "hist_k_gingiva"),
+                       (("_tooth", "_die"), "hist_k_die"), (("model", "upperjaw", "lowerjaw"), "hist_k_model")):
+        if any(x in low for x in words):
+            return tr(key)
+    kinds = {KIND_NAMES[k] for k in job.get("kinds") or [] if k in KIND_NAMES}
+    return tr(next(iter(kinds)) if len(kinds) == 1 else "zoe_k_other")
+
+
+class _Choice:
+    """The ticks of the 3D window (gui/model_window.py ``choose``) are the history window's own."""
+
+    def __init__(self, dlg, job: dict):
+        self.dlg, self.job = dlg, job
+
+    def label(self, i: int) -> str:
+        parts = self.job.get("parts") or []
+        name = os.path.splitext(parts[i])[0] if i < len(parts) else ""
+        return model_kind(self.job, i) + " \u00b7 " + _iso(name if len(name) <= 14 else "…" + name[-13:])
+
+    def on(self, i: int) -> bool:
+        return i in self.dlg.chosen_models(self.job)
+
+    def set(self, i: int, on: bool) -> None:
+        self.dlg.choose_model(self.job, i, on)
+
+    def load(self) -> None:
+        self.dlg._again([self.job])
 
 
 def tell_zoe(store, jobs, result: str, note: str = "") -> None:
@@ -228,6 +262,16 @@ class HistoryDialog(Shrinks, QDialog):
         self.detail.setObjectName("Card")
         self.detail.setMinimumHeight(64)
         lay.addWidget(self.detail)
+        # the models of the row chosen, each with its picture and a tick: only the ticked ones are printed again (Benny 27.12)
+        self.left_out: dict = {}              # job id -> its models that stay off the plate
+        self.cards, self._cards_of = [], None
+        self.strip = QScrollArea()
+        self.strip.setFrameShape(QFrame.NoFrame)
+        self.strip.setWidgetResizable(True)
+        self.strip.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.strip.setFixedHeight(188)
+        self.strip.hide()
+        lay.addWidget(self.strip)
 
         acts = QHBoxLayout()
         self.ok_btn = QPushButton("✓  " + tr("hist_mark_ok"))
@@ -307,7 +351,8 @@ class HistoryDialog(Shrinks, QDialog):
             since = (_dt.datetime.now() - _dt.timedelta(days=days)).isoformat()
         out = []
         for j in self.jobs:
-            if q and not any(q in str(j.get(k, "")).lower() for k in ("case", "short", "doctor", "file", "lot", "note", "plate")):
+            if q and not any(q in str(j.get(k, "")).lower() for k in ("case", "short", "doctor", "file", "lot", "note", "plate")) \
+                    and not history.in_names(q, j.get("parts") or []):
                 continue
             if (p and j.get("printer") != p) or (m and j.get("material") != m):
                 continue
@@ -331,7 +376,7 @@ class HistoryDialog(Shrinks, QDialog):
             others = (j.get("plate_cases") or 1) - 1
             plate = _short_plate(j.get("plate", "")) + (f"  (+{others})" if others > 0 else "")
             vals = {"pic": "", "case": j.get("case") or (j.get("file", "") + "  · " + tr("hist_no_code")),
-                    "doctor": j.get("doctor", ""), "kind": kind_text(j), "printer": j.get("printer", ""), "material": j.get("material", ""),
+                    "doctor": j.get("doctor", ""), "kind": self._kind_cell(j), "printer": j.get("printer", ""), "material": j.get("material", ""),
                     "lot": j.get("lot", ""), "at": when, "time": time, "plate": plate, "result": result_text(j)}
             for c, key in enumerate(self.cols):
                 it = QTableWidgetItem(vals[key])
@@ -372,6 +417,7 @@ class HistoryDialog(Shrinks, QDialog):
         for r, j in enumerate(self.shown):
             if j.get("plate") == plate:
                 self._put_picture(r)
+        self._show_cards()
 
     def _picture(self, row: int):
         """What is kept of a row's models ((path, parts, picture)), or None."""
@@ -386,6 +432,63 @@ class HistoryDialog(Shrinks, QDialog):
             it.setIcon(_icon(got[2], len(got[1]) - 1))
         it.setToolTip(tr("mv_tip" if got[0] else "mv_none"))
 
+    # ------------------------------------------------------------------ which models of a case
+    def chosen_models(self, job: dict) -> list:
+        """The case's models that are printed again: all of them, unless some were unticked."""
+        out = self.left_out.get(job.get("id"), ())
+        return [i for i in range(len(job.get("parts") or [])) if i not in out]
+
+    def choose_model(self, job: dict, i: int, on: bool) -> None:
+        out = self.left_out.setdefault(job.get("id"), set())
+        (out.discard if on else out.add)(i)
+        if not out:
+            del self.left_out[job.get("id")]
+        for r, j in enumerate(self.shown):
+            if j.get("id") == job.get("id"):
+                self.table.item(r, self.cols.index("kind")).setText(self._kind_cell(j))
+        if self._cards_of == job.get("id"):
+            for k, card in enumerate(self.cards):
+                card.show_on(k in self.chosen_models(job))
+        self.again_btn.setEnabled(any(self.chosen_models(j) or not j.get("parts") for j in self.selected()))
+
+    def _kind_cell(self, job: dict) -> str:
+        n, on = len(job.get("parts") or []), len(self.chosen_models(job))
+        return kind_text(job) + ("   " + tr("zoe_some").format(on, n) if on < n else "")
+
+    def _show_cards(self) -> None:
+        """The models of the one row chosen, when it has several and their pictures are kept."""
+        sel = self.selected()
+        job = sel[0] if len(sel) == 1 else {}
+        got = self.pics.of(job) if job and len(job.get("parts") or []) > 1 else None
+        if not got or not got[0] or len(got[1]) != len(job["parts"]):
+            self.strip.hide()
+            self.cards, self._cards_of = [], None
+            return
+        if self._cards_of == job.get("id"):
+            return
+        from .zoe_dialog import _PartCard
+        self._cards_of = job.get("id")
+        host = QWidget()
+        line = QHBoxLayout(host)
+        line.setContentsMargins(2, 2, 2, 2)
+        line.setSpacing(10)
+        pics, on = self.pics.plates[job["plate"]][2], self.chosen_models(job)
+        self.cards = []
+        for k, name in enumerate(job["parts"]):
+            card = _PartCard({"path": name}, k in on, lambda _p, v, k=k, job=job: self.choose_model(job, k, v),
+                             lambda _p, job=job: self._look(job), label=model_kind(job, k))
+            card.show_picture(pics[got[1][k]])
+            line.addWidget(card)
+            self.cards.append(card)
+        line.addStretch(1)
+        self.strip.setWidget(host)
+        self.strip.show()
+
+    def _look(self, job: dict) -> None:
+        row = next((r for r, j in enumerate(self.shown) if j.get("id") == job.get("id")), None)
+        if row is not None:
+            self.show_model(row)
+
     def show_model(self, row: int) -> None:
         """The row's models large and in 3D."""
         got = self._picture(row)
@@ -393,7 +496,7 @@ class HistoryDialog(Shrinks, QDialog):
             return
         from .. import plate_views
         from .model_window import ModelWindow
-        row_job, path, chosen = self.shown[row], got[0], []
+        row_job, path = self.shown[row], got[0]
         job = dict(row_job)
 
         def failed(which):
@@ -404,12 +507,10 @@ class HistoryDialog(Shrinks, QDialog):
             return ok
         d = ModelWindow(" · ".join(x for x in (job.get("case") or job.get("file", ""), kind_text(job)) if x),
                         lambda: plate_views.models(path, job), self,
-                        again=chosen.append if hasattr(self.parent(), "reprint_told") else None,
+                        choose=_Choice(self, row_job) if hasattr(self.parent(), "reprint_told") else None,
                         failed=failed, marks=lambda: (row_job.get("failed_models") or [], row_job.get("note", "")))
         d.exec()
         d.deleteLater()
-        if chosen:                                             # "Print again" there: this model only, or all of the case
-            self._again([job if chosen[0] is None else dict(job, only=[chosen[0]])])
 
     def selected(self) -> list:
         rows = sorted({i.row() for i in self.table.selectionModel().selectedIndexes()})
@@ -419,7 +520,8 @@ class HistoryDialog(Shrinks, QDialog):
         sel = self.selected()
         for b in (self.ok_btn, self.fail_btn, self.plate_ok_btn):
             b.setEnabled(bool(sel))
-        self.again_btn.setEnabled(bool(sel))
+        self.again_btn.setEnabled(any(self.chosen_models(j) or not j.get("parts") for j in sel))
+        self._show_cards()
         self.exact_btn.setEnabled(len({j.get("plate") for j in sel}) == 1 and sel[0].get("via") in ("network", "formlabs"))
         if len(sel) != 1:
             self.detail.setText(tr("hist_pick"))
@@ -507,7 +609,10 @@ class HistoryDialog(Shrinks, QDialog):
 
     def _again(self, jobs=None):
         """The chosen cases on a plate in the main window; this window becomes a button there, to show it."""
-        jobs = jobs or self.selected()
+        jobs = [j if len(on) == len(j.get("parts") or []) else dict(j, only=on)
+                for j in jobs or self.selected() for on in [self.chosen_models(j)] if on or not j.get("parts")]
+        if not jobs:
+            return
         if self.pills is not None:
             self.shrink()
         else:

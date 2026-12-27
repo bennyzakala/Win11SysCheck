@@ -19260,13 +19260,14 @@ def _picture_column_check(shared: str) -> None:
     d.again_btn.click()
     app.processEvents()
     assert [o.name for o in w.objects] == ["SOD260099001_b.stl"]
-    # from the 3D window: only the model shown there, or all of the case (Benny 25.12)
-    for which, names in ((1, ["SOD260099001_b.stl"]), (-1, ["SOD260099001_a.stl", "SOD260099001_b.stl"])):
+    # from the 3D window: only the models ticked there (Benny 25.12, 27.12)
+    for off, names in ((0, ["SOD260099001_b.stl"]), (None, ["SOD260099001_a.stl", "SOD260099001_b.stl"])):
         def choose(self):
             wait(lambda: self.models)
-            assert self.again_btn.isEnabled()
-            self.show_models(which)
-            self.again_btn.click()
+            assert [t.isChecked() for t in self.ticks] == [True, True] and not self.again_btn.isVisibleTo(self)
+            if off is not None:
+                self.ticks[off].click()
+            self.load_btn.click()
         model_window.ModelWindow.exec = choose
         w.objects = []
         h = HistoryDialog(w.store, w)
@@ -19940,7 +19941,8 @@ def _zoe_all_days_check() -> None:
     old = day - dt.timedelta(days=30)                    # further back than the days in the choice
     root, status = os.path.join(home, "Design Finish"), os.path.join(home, "_unislicer", "status")
     _zoe_day(root, day)
-    _zoe_day(root, old, [{"sod": "SOD260049999", "department": "MODEL", "teeth": [11], "status": "ready", "parts": []}])
+    _zoe_day(root, old, [{"sod": "SOD260049999", "department": "MODEL", "teeth": [11], "status": "ready", "parts": [],
+                          "box": "Q390"}])
     broken = day - dt.timedelta(days=3)
     os.makedirs(zoe.day_folder(root, broken))
     open(os.path.join(zoe.day_folder(root, broken), "manifest.json"), "w").write("{")
@@ -19969,6 +19971,17 @@ def _zoe_all_days_check() -> None:
     assert [dlg.table.item(i, 1).text() for i in (0, 1)] == [case, case]
     assert dlg.table.item(1, zoe_dialog.DAY).text() == old.strftime("%d.%m.%Y")
     assert dlg.sent(old_row)["status"] == "printed" and dlg.sent(new_row) is None
+    # by the number of the box, which is in the file names (Benny 27.12)
+    from unislicer.history import boxes_of, in_names
+    dlg.search.setText("b190")
+    assert {r["case"] for r in dlg.visible()} == {case} and len(dlg.visible()) == 2
+    assert dlg.table.item(0, zoe_dialog.BOX).text() == "B190" and not dlg.table.isColumnHidden(zoe_dialog.BOX)
+    dlg.search.setText("q390")                           # ZOE says the box: no file name has it
+    assert [r["case"] for r in dlg.visible()] == ["SOD260049999"] and dlg.table.item(0, zoe_dialog.BOX).text() == "Q390"
+    assert boxes_of(["XRZ-SOD260099001-044-P-15-15-1-00G259_2.stl", "a/XRZ-SOD260099001-0B056-E-26.stl", "SOD260099001-WW533.stl"]) \
+        == ["G259", "B056"]
+    assert in_names("ww533", ["SOD260099001-WW533.stl"]) and not in_names("26", ["XRZ-SOD260099001-0B056-E-26.stl"])
+    dlg.search.setText(case)
     # chosen by one search, still chosen in the next
     dlg._tick_part(old_row, next(p for p in old_row["parts"] if p["kind"] == "die"), True)
     dlg.search.setText("50975")
@@ -20103,6 +20116,66 @@ def test_windows_put_aside_become_a_floating_button(tmp_path):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
             "import test_slicer; test_slicer._window_pills_check(); print('ok', flush=True); test_slicer._end_now()")
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path), UNISLICER_ISOLATED_SETTINGS="1")
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def _history_choice_check() -> None:
+    """Benny 27.12: 2 models out of a case's 4 are printed again, chosen by their pictures in the print history."""
+    import time
+    from PySide6.QtWidgets import QApplication
+    from unislicer import primitives
+    from unislicer.gui.history_dialog import HistoryDialog
+    from unislicer.gui.main_window import MainWindow
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow()
+    names = ["SOD260099001_Tooth_15.stl", "SOD260099001_UnsectionedModel_UpperJaw.stl", "SOD260099001_Antag.stl",
+             "SOD260099001_Tissue_15.stl", "SOD260099002_x.stl"]
+    for n in names:
+        w.add_mesh(primitives.box(6, 6, 5, n))
+    w._log_plate("file", "", "", w.objects)
+    w._keep_thread.join(30)
+    h = HistoryDialog(w.store, w)
+    h.show()
+    end = time.time() + 60
+    while not h.pics.plates and time.time() < end:
+        app.processEvents()
+        time.sleep(0.01)
+    app.processEvents()
+    row = {j["case"]: i for i, j in enumerate(h.shown)}
+    assert not h.strip.isVisible()
+    h.table.selectRow(row["SOD260099002"])
+    assert not h.strip.isVisible()                       # one model: nothing to choose
+    h.table.selectRow(row["SOD260099001"])
+    assert h.strip.isVisible() and len(h.cards) == 4 and all(c.tick.isChecked() for c in h.cards)
+    assert len({c.tick.text() for c in h.cards}) == 4 and all(not c.pic.pixmap().isNull() for c in h.cards)
+    for i in range(4):
+        h.cards[i].tick.click()
+    assert not h.again_btn.isEnabled()                   # none of them
+    h.cards[1].tick.click()
+    h.cards[3].tick.click()
+    kind = h.table.item(row["SOD260099001"], h.cols.index("kind")).text()
+    assert h.again_btn.isEnabled() and "2" in kind and "4" in kind
+    # the choice stays when another row is chosen or the list is filtered, and holds with several rows chosen
+    h.table.selectRow(row["SOD260099002"])
+    h.search.setText("260099001")
+    h.table.selectRow(0)
+    assert [c.tick.isChecked() for c in h.cards] == [False, True, False, True]
+    h.search.setText("")
+    h.table.selectAll()
+    assert not h.strip.isVisible()
+    w.objects = []
+    h.again_btn.click()
+    app.processEvents()
+    assert sorted(o.name for o in w.objects) == sorted([names[1], names[3], names[4]])
+
+
+def test_some_models_of_a_case_are_chosen_in_the_print_history(tmp_path):
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
+            "import test_slicer; test_slicer._history_choice_check(); print('ok', flush=True); test_slicer._end_now()")
     env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path), UNISLICER_ISOLATED_SETTINGS="1")
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]

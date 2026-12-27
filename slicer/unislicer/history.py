@@ -102,6 +102,24 @@ def doctor_of(path: str) -> str:
     return ""
 
 
+def boxes_of(names) -> list:
+    """The numbers of the lab's boxes (a letter and three digits: G259) in these file names; often not written there."""
+    out = []
+    for name in names:
+        stem = os.path.splitext((name or "").replace("\\", "/").rsplit("/", 1)[-1])[0]
+        out += re.findall(r"(?<![A-Za-z])([A-Z]\d{3})(?!\d)", stem)
+    return list(dict.fromkeys(out))
+
+
+def in_names(text: str, names) -> bool:
+    """Is ``text`` (lower case) a box number, or the start of one, in the file names? A letter and digits as they are in any
+    name are found too (a box typed in another way: WW533)."""
+    if any(text in b.lower() for b in boxes_of(names)):
+        return True
+    return bool(re.fullmatch(r"[a-z]+\d{2,}", text)) and any(
+        text in (n or "").replace("\\", "/").rsplit("/", 1)[-1].lower() for n in names)
+
+
 def cases(parts) -> list:
     """Group a plate's parts into one row per case: ``parts`` = [(file name, model type)]. Parts of the same
     SOD (a model and its antagonist) share one row with all their names; a part without a code gets a row

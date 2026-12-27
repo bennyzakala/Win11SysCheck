@@ -135,6 +135,7 @@ def job_rows(manifest: dict) -> list[dict]:
                      "teeth": teeth, "size_class": size, "status": str(job.get("status") or ""),
                      "parts": to_print, "skipped": skipped, "warnings": list(dict.fromkeys(warnings)),
                      "printer_hint": str(job.get("printer_hint") or ""),
+                     "box": str(job.get("box") or "").strip(),      # the lab's box (A390); the file names often lack it
                      "all_parts": [p for p in parts if _printable(p)]})
     return _unique_cases(rows)
 

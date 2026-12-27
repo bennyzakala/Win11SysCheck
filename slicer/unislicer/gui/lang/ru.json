@@ -1743,7 +1743,7 @@
  "Department:": "Отдел:",
  "State:": "Состояние:",
  "Ready to print": "Готово к печати",
- "Search by case code or tooth": "Поиск по коду заказа или зубу",
+ "Search by case code, box number or tooth": "Поиск по коду работы, номеру коробки или зубу",
  "Department": "Отдел",
  "Teeth": "Зубы",
  "Parts to print": "Детали для печати",
