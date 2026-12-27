@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 
+import numpy as np
 from PySide6.QtCore import QObject, QPointF, QRectF, QSettings, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen
 from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel, QMenu,
@@ -149,6 +150,31 @@ class Reader(QObject):
                 print("marker:", exc, file=sys.stderr)
 
 
+def _middle(pic) -> tuple[float, float]:
+    """Where a model's label goes, as parts of its box: on the model itself, as near the middle of the box as it gets.
+    The middle of an arched bridge is empty, or another case's crown stands there (seen on a real plate, 27.12)."""
+    h, w = pic.shape[:2]
+    c = max(1, min(h, w) // 24)
+    full = pic[:h // c * c, :w // c * c, 3].reshape(h // c, c, w // c, c).min(axis=(1, 3)) > 200
+    y, x = np.nonzero(full)
+    if not len(x):
+        return 0.5, 0.5
+    x, y = (x + 0.5) * c, (y + 0.5) * c
+    k = int(np.argmin((x - w / 2) ** 2 + (y - h / 2) ** 2))
+    if (x[k] - w / 2) ** 2 + (y[k] - h / 2) ** 2 < (2 * c) ** 2:
+        return 0.5, 0.5
+    # further in, to the middle of the model's own width there
+    dx, dy = x[k] - w / 2, y[k] - h / 2
+    n = max(abs(dx), abs(dy))
+    steps = 0
+    while True:
+        px, py = x[k] + dx / n * (steps + 1), y[k] + dy / n * (steps + 1)
+        if not (0 <= px < w and 0 <= py < h) or pic[int(py), int(px), 3] < 200:
+            break
+        steps += 1
+    return float((x[k] + dx / n * steps / 2) / w), float((y[k] + dy / n * steps / 2) / h)
+
+
 class PlateView(QWidget):
     """A plate from above. ``labels``: the case and model written on each, and a click on one is said."""
     clicked = Signal(int)
@@ -238,7 +264,16 @@ class PlateView(QWidget):
         p.setFont(f)
         w = max(p.fontMetrics().horizontalAdvance(x) for x in lines) + 18
         h = 42 if large else 20
-        at = QRectF(box.center().x() - w / 2, box.center().y() - h / 2 if large or m["pic"] is None else box.bottom() + 3, w, h)
+        if large and m["pic"] is not None:
+            if "middle" not in m:
+                m["middle"] = _middle(m["pic"])
+            fx, fy = m["middle"]
+            if self.turned:
+                fx, fy = 1 - fx, 1 - fy
+            mid = QPointF(box.x() + fx * box.width(), box.y() + fy * box.height())
+        else:
+            mid = box.center()
+        at = QRectF(mid.x() - w / 2, mid.y() - h / 2 if large or m["pic"] is None else box.bottom() + 3, w, h)
         at.moveLeft(max(plate.left() + 3, min(at.left(), plate.right() - w - 3)))
         for k in (0, 1, -1, 2, -2, 3, -3):               # never on another label
             to = at.translated(0, k * (h + 2))

@@ -19347,7 +19347,7 @@ def _marker_window_check(tmp: str) -> None:
     names = ["SOD260099001_UpperJaw.stl", "SOD260099001_LowerJaw.stl", "SOD260099002_Tooth_26.stl"]
     objs = []
     for n, x in zip(names, (10, 80, 150)):
-        o = SceneObject(primitives.box(40, 30, 10).translated([x, 20, 0]))
+        o = SceneObject(primitives.box(40, 30, 10), x=x + 20.0, y=35.0)      # placed as on a real plate
         o.name = n
         objs.append(o)
     row = history.record_plate(log, [(n, "model") for n in names], {
@@ -19374,13 +19374,19 @@ def _marker_window_check(tmp: str) -> None:
     until(lambda: w.plates and w.plates[0].id in w.reader.models, "the plate and its models")
     w.open_plate(w.plates[0])
     v = w.view
-    assert len(v.models) == 3 and v.models[0]["pic"] is not None and v.size_mm[0] > 150
+    assert len(v.models) == 3 and v.models[0]["pic"] is not None
+    assert v.size_mm == (199.68, 124.8), v.size_mm                  # the printer's own plate, not the models' size
     assert np.allclose(v.models[1]["lo"], [80, 20], atol=0.01), v.models[1]["lo"]
 
     def press(i):
         at = v.rect_of(i).center()
         app.sendEvent(v, QMouseEvent(QEvent.MouseButtonPress, at, v.mapToGlobal(at), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
         return w.popup.findChildren(QPushButton)
+    arch = np.zeros((100, 200, 4), np.uint8)                       # a bridge: its label is on it, not in the empty middle
+    arch[:30], arch[:, :30], arch[:, -30:] = 255, 255, 255
+    x, y = marker_window._middle(arch)
+    assert abs(x - 0.5) < 0.05 and 0.1 < y < 0.2, (x, y)
+    assert marker_window._middle(np.full((80, 90, 4), 255, np.uint8)) == (0.5, 0.5)
     left = v.rect_of(0).x()
     w._turn()
     assert v.rect_of(0).x() > left and v.model_at(v.rect_of(2).center()) == 2
@@ -19512,3 +19518,52 @@ def test_a_restart_of_windows_is_no_fault(tmp_path):
     assert run_ends("cancelled", lambda log: (log.session_ending(), log.session_goes_on())) == "silent_exit"
     assert run_ends("crash", lambda log: (log.session_ending(), crash(log))) == "hard_crash"
     assert run_ends("crash_later", lambda log: (log.session_ending(), log.session_goes_on(), crash(log))) == "hard_crash"
+
+
+def test_the_marker_shows_each_model_where_it_stood_on_the_plate(tmp_path):
+    """Benny 27.12: the Marker drew every model of a real plate in one corner; the view file kept them without their place.
+    Plates sent before get it from the whole plate kept beside the view file."""
+    import datetime as dt, json
+    from unislicer import history, marker, plate_views, primitives, sent_plates
+    from unislicer.scene import SceneObject
+    where, plate = str(tmp_path / "sent"), history.new_plate_id(dt.datetime(2026, 12, 27, 10, 0, 0))
+    a, b, cut = (SceneObject(primitives.box(*s, "x")) for s in ((10, 20, 5), (4, 4, 30), (9, 9, 9)))
+    (a.x, a.y), (b.x, b.y, b.z) = (30.0, 40.0), (100.0, 70.0, 2.0)
+    b.rotation[:] = [90, 0, 25]
+    cut.role = "cutter"
+    objects = [cut, a, b]
+    parts = [{"name": "cut", "case": ""}, {"name": "SOD260099001_a.stl", "case": "SOD260099001"},
+             {"name": "SOD260099002_b.stl", "case": "SOD260099002"}]
+    sent_plates.keep(where, plate, objects, {}, parts, today=dt.date(2026, 12, 27))
+    p = marker.Plate(plate, [{"id": "1", "plate": plate, "case": "SOD260099001"},
+                             {"id": "2", "plate": plate, "case": "SOD260099002"}], marker.ENDED)
+    view = plate_views.find(where, plate)
+
+    def as_they_stood():
+        got = marker.read_plate(where, p)
+        assert [m["job"]["id"] for m in got] == ["1", "2"] and all(m["pic"] is not None for m in got)
+        for m, o in zip(got, (a, b)):
+            box = o.world_bounds()
+            assert np.allclose([m["lo"], m["hi"]], box[:, :2], atol=0.01), (m["lo"], m["hi"], box)
+        for case, o in (("SOD260099001", a), ("SOD260099002", b)):
+            assert np.allclose(plate_views.models(view, {"case": case})[0].bounds, o.world_bounds(), atol=0.01)
+    as_they_stood()
+
+    with np.load(view) as z:                                      # the file as 775-785 wrote it
+        data = {k: z[k] for k in z.files}
+    index = json.loads(data["index"].tobytes().decode())
+    for i, e in enumerate(index):
+        del e["placed"]
+        lo, hi = data[f"b{i}"]
+        data[f"b{i}"] = np.array([lo, hi]) - (lo + hi) / 2
+    data["index"] = np.frombuffer(json.dumps(index).encode(), np.uint8)
+    with open(view, "wb") as fh:
+        np.savez_compressed(fh, **data)
+    assert plate_views.standing(view)
+    as_they_stood()
+    os.remove(view[:-len(".view")] + ".unislicer")                # the place is nowhere: boxes side by side, never a pile
+    assert not plate_views.standing(view)
+    got = marker.read_plate(where, p)
+    assert len(got) == 2 and all(m["pic"] is None for m in got)
+    assert got[0]["hi"][0] <= got[1]["lo"][0] or got[0]["lo"][1] >= got[1]["hi"][1]
+    assert len(plate_views.models(view, {"case": "SOD260099001"})) == 1          # the 3D window still shows it

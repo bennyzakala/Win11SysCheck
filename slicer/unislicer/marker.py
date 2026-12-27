@@ -128,7 +128,7 @@ def printer_of(job: dict) -> tuple[str, dict]:
 
 def bed(job: dict, boxes: list) -> tuple[float, float]:
     """The plate's width and depth; of a printer not known here, as much as the models take."""
-    p = printer_of(job)[1]
+    p = printer_of(job)[1].get("values") or {}
     x, y = float(p.get("bed_x") or 0), float(p.get("bed_y") or 0)
     if x > 0 and y > 0:
         return x, y
@@ -198,7 +198,7 @@ def read_plate(where: str, plate: Plate) -> list:
     from . import plate_views
     path = plate_views.find(where, plate.id)
     out = []
-    if path:
+    if path and plate_views.standing(path):
         for j in plate.jobs:
             for k, m in enumerate(plate_views.models(path, j)):
                 lo, hi = m.bounds

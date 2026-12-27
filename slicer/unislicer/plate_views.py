@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import zipfile
 
 import numpy as np
 
@@ -63,6 +64,23 @@ def picture(mesh: Mesh, size: tuple = PICTURE, yaw: float = -62.0, pitch: float 
     return (np.concatenate([rgb, alpha / 4], axis=2) * 255).round().astype(np.uint8)
 
 
+def _to_plate(lo, hi, x: float, y: float, z: float) -> np.ndarray:
+    """What moves a turned model to its place on the plate (as SceneObject.world_matrix)."""
+    return np.array([x - (lo[0] + hi[0]) / 2, y - (lo[1] + hi[1]) / 2, z - lo[2]])
+
+
+def _places(path: str, index: list) -> list | None:
+    """Up to 785 a view file held each model without its place on the plate (the Marker drew them all in one corner,
+    Benny 27.12). The place [x, y, z] of each part, from the whole plate kept beside it; None when it is not there."""
+    try:
+        with zipfile.ZipFile(path[:-len(".view")] + ".unislicer") as zf:
+            entries = json.loads(zf.read("project.json"))["objects"]
+        got = [[float(e.get(k, 0.0) or 0.0) for k in "xyz"] for e in entries if e.get("role") != "cutter"]
+    except (OSError, KeyError, ValueError, zipfile.BadZipFile):
+        return None
+    return got if len(got) == len(index) else None
+
+
 def write(path: str, objects: list, parts: list) -> None:
     """The pictures and light copies of a plate's models; ``parts`` = what is said of each object ({"name", "case"})."""
     index, data = [], {}
@@ -71,12 +89,15 @@ def write(path: str, objects: list, parts: list) -> None:
             continue
         placed = Mesh(o.mesh.vertices, o.mesh.faces).decimated(FACES).transform(o.matrix())   # nothing kept on o.mesh
         lo, hi = placed.bounds
+        move = _to_plate(lo, hi, o.x, o.y, o.z)
+        placed = Mesh(placed.vertices + move, placed.faces)
+        lo, hi = lo + move, hi + move
         i = len(index)
         data[f"p{i}"] = picture(placed)
         data[f"b{i}"] = np.array([lo, hi])
         data[f"v{i}"] = np.round((placed.vertices - lo) / np.maximum(hi - lo, 1e-9) * 65535).astype(np.uint16)
         data[f"f{i}"] = placed.faces.astype(np.uint32)
-        index.append({"name": about.get("name") or o.name or "", "case": about.get("case") or ""})
+        index.append({"name": about.get("name") or o.name or "", "case": about.get("case") or "", "placed": True})
     tmp = f"{path}.{os.getpid()}.tmp"
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(tmp, "wb") as fh:
@@ -126,12 +147,24 @@ def pictures(path: str) -> tuple[list, list]:
 
 
 def models(path: str, job: dict) -> list:
-    """The light copies of a print log row's models, as they stood on the plate."""
+    """The light copies of a print log row's models, as they stood on the plate (``standing`` says if that is known)."""
     out = []
     with np.load(path, allow_pickle=False) as z:
         index = _index(z)
-        for i in of_job(index, job):
+        mine = of_job(index, job)
+        places = _places(path, index) if any(not index[i].get("placed") for i in mine) else None
+        for i in mine:
             lo, hi = z[f"b{i}"]
+            if places is not None and not index[i].get("placed"):
+                move = _to_plate(lo, hi, *places[i])
+                lo, hi = lo + move, hi + move
             out.append(Mesh(lo + z[f"v{i}"] / 65535.0 * (hi - lo), z[f"f{i}"].astype(np.int64),
                             os.path.basename(index[i]["name"])))
     return out
+
+
+def standing(path: str) -> bool:
+    """Is it known where on the plate each model of a view file stood?"""
+    with np.load(path, allow_pickle=False) as z:
+        index = _index(z)
+    return all(p.get("placed") for p in index) or _places(path, index) is not None
