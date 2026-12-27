@@ -1684,3 +1684,61 @@ def watertight_job(vertices, faces, name: str = ""):
     """Process-pool entry point: (vertices, faces, watertight) of the closed mesh."""
     m, _rep, ok = make_watertight(Mesh(vertices, faces, name), WATERTIGHT_BUDGET)
     return m.vertices, m.faces, ok
+
+
+BURR_MIN = 0.05        # mm: a flat side this near the plate rests on it (as the contact colour from below)
+BURR_MAX = 0.6         # a taller piece under the flat side is a part of the model, not a burr
+BURR_FLAT = 0.6        # the flat side fills at least this much of the outline the model stands on
+BURR_AREA = 0.05       # and all that sticks out under it covers no more than this much of the flat side
+
+
+def bottom_burr(mesh: Mesh) -> float | None:
+    """``mesh`` as it stands (its lowest point is where the plate is): the height of its flat underside over that
+    point when only a small burr holds it up, else None. (Benny 27.12: a gingiva mask put on its flat side stood on a
+    1.5 x 0.6 mm burr 0.13 mm high, and the first three layers were nearly empty.)"""
+    if not len(mesh.faces):
+        return None
+    tri = mesh.triangles
+    z = tri[:, :, 2]
+    low = float(z.min())
+    near = z.min(axis=1) < low + BURR_MAX + 0.1
+    tri, z = tri[near], z[near] - low
+    cross = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    size = np.linalg.norm(cross, axis=1)
+    down = -cross[:, 2] / 2                                     # the area each covers on the plate
+    flat = (down > 0) & (cross[:, 2] < -0.995 * size)
+    if not flat.any():
+        return None
+    mid = z.mean(axis=1)
+    order = np.argsort(mid[flat])
+    h, w = mid[flat][order], np.cumsum(down[flat][order])
+    end = np.searchsorted(h, h + 0.03, side="right") - 1        # the 0.03 mm band holding the most of it
+    band = w[end] - np.concatenate([[0.0], w[:-1]])
+    k = int(band.argmax())
+    side = slice(k, int(end[k]) + 1)
+    height = float(np.average(h[side], weights=np.maximum(down[flat][order][side], 1e-12)))
+    if not BURR_MIN < height <= BURR_MAX:
+        return None
+    area = float(band[k])
+    under = down[(down > 0) & (z.min(axis=1) < height - 0.02) & (mid < height - 0.005)].sum()
+    if under > BURR_AREA * area:
+        return None
+    # the outline it stands on: everything facing down up to 1 mm over the flat side. A flat spot on a round
+    # model, or one of a jaw's many small ledges, is not a side to stand on
+    around = down[(down > 0) & (mid < height + 1.0)].sum()
+    if area < 10.0 or area < BURR_FLAT * float(around):
+        return None
+    return height
+
+
+def flatten_bottom(mesh: Mesh, matrix, height: float) -> Mesh:
+    """``mesh`` (in its own coordinates; ``matrix`` is how it stands) with everything lower than ``height`` over its
+    lowest point pressed up to that height. No face is added or taken away, so shades and parts stay with it."""
+    m = np.asarray(matrix, dtype=np.float64)
+    v = mesh.vertices @ m[:3, :3].T + m[:3, 3]
+    plane = float(v[:, 2].min()) + height
+    low = v[:, 2] < plane
+    v[low, 2] = plane
+    out = mesh.vertices.copy()
+    out[low] = (v[low] - m[:3, 3]) @ np.linalg.inv(m[:3, :3]).T
+    return Mesh(out, mesh.faces, mesh.name)

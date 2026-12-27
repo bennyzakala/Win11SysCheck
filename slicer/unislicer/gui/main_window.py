@@ -246,6 +246,7 @@ class MainWindow(QMainWindow):
         self._orient_gain: dict = {}          # uid -> (orientation key, gain)
         self._model_source: dict = {}         # uid -> "extension|exporting program" (for learned repairs)
         self._model_path: dict = {}           # uid -> the file it came from (print log: the order file's doctor)
+        self._burrs: dict = {}                # uid -> (mesh, turn, height): a small burr holds its flat side up
         self._repair_offers: dict = {}        # uid -> repair the user ran on models like this one
         self._orient_task: Task | None = None
         self._dismissed_session: set = set()
@@ -1461,6 +1462,38 @@ class MainWindow(QMainWindow):
         self.collision_wrap.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Maximum)
         grid.addWidget(self.collision_wrap, 0, 0, Qt.AlignTop | Qt.AlignHCenter)
         self.collision_wrap.hide()
+
+        # a flat side held up by a small burr: the offer to press it flat
+        self.burr_wrap = QWidget()
+        self.burr_wrap.setObjectName("Overlay")
+        bwl = QHBoxLayout(self.burr_wrap)
+        bwl.setContentsMargins(0, 74, 0, 0)               # under the chosen model's tools and the touching warning
+        card = QFrame()
+        card.setStyleSheet(f"QFrame {{ background: {theme.WARNING}; border-radius: 8px; }}"
+                           " QLabel { color: black; font-weight: 600; font-size: 12px; }")
+        cl = QHBoxLayout(card)
+        cl.setContentsMargins(10, 3, 3, 3)
+        cl.setSpacing(8)
+        self.burr_label = QLabel("")
+        cl.addWidget(self.burr_label)
+        self.burr_btn = QPushButton(tr("burr_fix"))
+        self.burr_btn.setToolTip(tr("burr_fix_tip"))
+        self.burr_btn.setStyleSheet("QPushButton { background: white; color: black; border: none; border-radius: 6px;"
+                                    " padding: 3px 10px; font-weight: 600; font-size: 12px; }")
+        self.burr_btn.setCursor(Qt.PointingHandCursor)
+        self.burr_btn.clicked.connect(self.flatten_burrs)
+        cl.addWidget(self.burr_btn)
+        leave = QPushButton("\u2715")
+        leave.setToolTip(tr("burr_leave"))
+        leave.setStyleSheet("QPushButton { background: transparent; color: black; border: none; padding: 3px 8px; font-size: 12px; }")
+        leave.setCursor(Qt.PointingHandCursor)
+        leave.clicked.connect(lambda: (self._burrs.clear(), self._show_burrs()))
+        cl.addWidget(leave)
+        bwl.addWidget(card)
+        card.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Maximum)
+        self.burr_wrap.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Maximum)
+        grid.addWidget(self.burr_wrap, 0, 0, Qt.AlignTop | Qt.AlignHCenter)
+        self.burr_wrap.hide()
 
         # view cube (top right): click a face, edge or corner to look from there
         from .viewcube import ViewCube
@@ -3724,7 +3757,57 @@ class MainWindow(QMainWindow):
             for obj in group:
                 obj.lay_flat()
                 self._drop_supports(obj)
+            self._check_burrs(group)
             self._objects_changed()
+
+    def _check_burrs(self, objs):
+        """Parts just put on a flat side, or set to print straight on the plate: does a small burr hold one up? Then
+        its flat side hangs in the air and the first layers are nearly empty (Benny 27.12). Offered, never done alone."""
+        from .. import mesh_tools
+        for o in objs:
+            self._burrs.pop(o.uid, None)
+            if o.role == "cutter" or o.z > 1e-6:
+                continue
+            try:
+                height = mesh_tools.bottom_burr(o.mesh.transform(o.matrix()))
+            except Exception:
+                continue
+            if height:
+                self._burrs[o.uid] = (o.mesh, o.matrix()[:3, :3].copy(), height)
+
+    def _show_burrs(self):
+        """The offer over the plate - gone once the part is turned over, changed or taken away."""
+        here = {o.uid: o for o in self.objects}
+        for uid, (mesh, turn, _h) in list(self._burrs.items()):
+            o = here.get(uid)
+            # a turn about the vertical keeps the side it stands on
+            if o is None or o.mesh is not mesh or not np.allclose(o.matrix()[2, :3], turn[2], atol=1e-6):
+                self._burrs.pop(uid)
+        if not self._burrs or self.viewer.mode != self.viewer.MODE_PREPARE:
+            self.burr_wrap.hide()
+            return
+        most = max(h for _m, _t, h in self._burrs.values())
+        self.burr_label.setText(tr("burr_one").format(most) if len(self._burrs) == 1
+                                else tr("burr_many").format(len(self._burrs), most))
+        self.burr_wrap.setToolTip("\n".join(here[u].name for u in self._burrs))
+        self.burr_wrap.adjustSize()
+        self.burr_wrap.show()
+        self.burr_wrap.raise_()
+
+    def flatten_burrs(self):
+        """The button of the offer: the burrs are pressed up to the flat side, which then rests on the plate."""
+        from .. import mesh_tools
+        self._show_burrs()                                # only those that still stand so
+        todo = [(o, self._burrs[o.uid]) for o in self.objects if o.uid in self._burrs]
+        if not todo:
+            return
+        self._push_undo()
+        for o, (_mesh, _turn, height) in todo:
+            o.mesh = mesh_tools.flatten_bottom(o.mesh, o.matrix(), height)
+            self._drop_supports(o)
+        self._burrs.clear()
+        self._objects_changed()
+        self.status.setText(tr("burr_done").format(len(todo)))
 
     def center_selected(self):
         """Move the selection (as one group) to the middle of the plate."""
@@ -3953,6 +4036,7 @@ class MainWindow(QMainWindow):
         self._push_undo()
         obj.apply_world_rotation(rotation_between(np.asarray(normal, dtype=float), np.array([0.0, 0.0, -1.0])))
         self._drop_supports(obj)
+        self._check_burrs([obj])
         self._objects_changed()
         self.status.setText(tr("face_done"))
 
@@ -5130,6 +5214,7 @@ class MainWindow(QMainWindow):
         self._transform_enabled(sel is not None)
         self._plates_later()
         self._sync_transform()
+        self._show_burrs()
         self._invalidate()
         self._schedule_suggestions()
         if not self._dragging:
@@ -5657,6 +5742,8 @@ class MainWindow(QMainWindow):
                 o.direct = on
                 if on:
                     o.support_points = None
+            if on:
+                self._check_burrs(group)
             self._refresh_objects(select=[o.uid for o in group])
 
     def hide_selected(self):
@@ -8341,6 +8428,7 @@ class MainWindow(QMainWindow):
         self.layer_wrap.setVisible(preview)
         self.legend_wrap.setVisible(preview and not is_sla)
         self.mask_wrap.setVisible(is_sla)
+        self._show_burrs()
 
     def _step_layer(self, delta):
         if self.viewer.mode == "preview":

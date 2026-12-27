@@ -10338,13 +10338,16 @@ def test_the_progress_bar_fills_to_the_end_of_a_resin_slice(tmp_path):
         late = [v for st, f, v in seen if (st == "slice" and f >= 0.85) or (st == "@slice" and f >= 0.78)]
         assert late and min(late) >= 780, seen
         assert max(v for st, f, v in seen if st != "@preview") >= 880, seen    # no jump from 70% to the end
-        end = time.time() + 0.6                                      # the fill to the end, seen
-        while time.time() < end:
-            app.processEvents(); time.sleep(0.01)
-        assert w.progress.value() == w.progress.maximum(), w.progress.value()
-        assert w.progress.isVisible()                                # the full bar stays a moment
-        end = time.time() + 2.0
-        while time.time() < end:
+        # the fill to the end, seen: full while it still shows (looked at after a fixed 0.6 s, a busy computer
+        # was late and the bar had gone already)
+        end, full = time.time() + 20, False
+        while time.time() < end and not full:
+            app.processEvents(); time.sleep(0.005)
+            full = w.progress.value() == w.progress.maximum() and w.progress.isVisible()
+            if not w.progress.isVisible(): break
+        assert full, (w.progress.value(), w.progress.isVisible())
+        end = time.time() + 20
+        while time.time() < end and w.progress.isVisible():
             app.processEvents(); time.sleep(0.01)
         assert not w.progress.isVisible()
         print("ok", flush=True)
@@ -19614,3 +19617,80 @@ def test_fix_reaches_an_island_of_a_gingiva_mask_beside_a_jaw():
     assert not sla.jaw_pillar_blocked(layers, planes, 207, Point(spot[:2]), [(hull, bottom, 3.0, jaw)])
     # the jaw's own overhang, high on its wall: still left to the user (the lab's rule)
     assert sla.jaw_pillar_blocked(layers, planes, 207, Point(-15.9, 0.0), [(hull, bottom, 3.0, jaw)])
+
+
+def _slab_with_burr(burr=0.13):
+    from unislicer.mesh import Mesh
+    slab = primitives.box(20, 16, 3)
+    lo = slab.bounds[0]
+    drop = primitives.box(1.5, 0.6, burr + 0.5)
+    drop = drop.translated(lo + [1, 1, -burr] - drop.bounds[0])
+    return Mesh.merge([slab, drop])
+
+
+def test_a_burr_under_a_flat_side_is_found_and_pressed_level():
+    """Benny 27.12: a gingiva mask put on its flat side stood on a burr of 1.5 x 0.6 mm, 0.13 mm high: the first three
+    layers were nearly empty and nothing said so."""
+    from unislicer import mesh_tools
+    from unislicer.mesh import Mesh, euler_matrix
+    part = _slab_with_burr()
+    h = mesh_tools.bottom_burr(part)
+    assert h == pytest.approx(0.13, abs=1e-6)
+    z0 = part.bounds[0][2]
+    assert slice_mesh(part, [z0 + 0.075])[0].area < 1.0
+    turn = np.eye(4)
+    turn[:3, :3] = euler_matrix(25, -40, 70)
+    lying = part.transform(np.linalg.inv(turn))                    # the file's own frame: tilted
+    fixed = mesh_tools.flatten_bottom(lying, turn, h)
+    stands = fixed.transform(turn)
+    z = stands.bounds[0][2]
+    assert z == pytest.approx(z0 + 0.13, abs=1e-6) and len(fixed.faces) == len(lying.faces)
+    assert slice_mesh(stands, [z + 0.025])[0].area == pytest.approx(320, abs=1)
+    assert np.allclose(stands.bounds[1], part.bounds[1])
+    assert mesh_tools.bottom_burr(stands) is None
+    # nothing to offer: flat already, a burr the first layer takes up, a round model, feet it is meant to stand on
+    assert mesh_tools.bottom_burr(primitives.box(20, 16, 3)) is None
+    assert mesh_tools.bottom_burr(_slab_with_burr(0.03)) is None
+    assert mesh_tools.bottom_burr(primitives.sphere(10, 48, 96)) is None
+    feet = [primitives.box(5, 16, 1).translated([x, 0, -0.4]) for x in (-7, 7)]
+    assert mesh_tools.bottom_burr(Mesh.merge([primitives.box(20, 16, 3)] + feet)) is None
+
+
+def _burr_offer_check() -> None:
+    from PySide6.QtWidgets import QApplication
+    from unislicer.gui.main_window import MainWindow
+    app = QApplication([])
+    w = MainWindow()
+    w.show()
+    o = w.add_mesh(_slab_with_burr())
+    app.processEvents()
+    assert w.burr_wrap.isHidden()                                  # only once it is put on that side
+    down = np.array([0.0, 0.0, -1.0])
+    w._on_face_picked(o.uid, down)
+    assert not w.burr_wrap.isHidden() and "0.13" in w.burr_label.text()
+    kept = o.mesh
+    w._rotate_group([o], 2, 30)
+    w._objects_changed()
+    assert not w.burr_wrap.isHidden()                              # turned about the vertical: still on that side
+    w.burr_btn.click()
+    assert w.burr_wrap.isHidden() and o.mesh is not kept
+    assert o.world_bounds()[1, 2] == pytest.approx(3.0, abs=1e-6)
+    w.undo()
+    o = w.objects[0]
+    assert o.mesh is kept and w.burr_wrap.isHidden()
+    w._on_face_picked(o.uid, down)
+    assert not w.burr_wrap.isHidden()
+    w._rotate_group([o], 0, 90)                                    # stood on another side: the offer goes
+    w._objects_changed()
+    assert w.burr_wrap.isHidden() and not w._burrs
+    print("ok", flush=True)
+    _end_now()
+
+
+def test_the_offer_to_remove_a_burr_shows_and_goes(tmp_path):
+    import subprocess, sys
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen", HOME=str(tmp_path), USERPROFILE=str(tmp_path),
+               UNISLICER_ISOLATED_SETTINGS="1")
+    r = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, 'tests'); import test_slicer; test_slicer._burr_offer_check()"],
+                       cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))), env=env, capture_output=True, text=True, timeout=180)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
