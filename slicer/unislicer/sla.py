@@ -101,7 +101,10 @@ def layer_motion_time(i: int, cfg: Config) -> float:
 
 
 def print_time(n: int, cfg: Config, exposures: list[float] | None = None) -> float:
-    return sum((exposures[i] if exposures else layer_exposure(i, cfg)) + layer_motion_time(i, cfg) for i in range(n))
+    """Seconds for ``n`` layers. A printer whose real prints were measured has its own extra time, per print and per layer
+    (XL 4K Plus, 9 prints of 27.12: 14-16% longer than its settings add up to; with it within a minute)."""
+    extra = float(cfg.values.get("time_start_extra", 0.0) or 0.0) if n else 0.0
+    return extra + n * float(cfg.values.get("time_layer_extra", 0.0) or 0.0) + sum((exposures[i] if exposures else layer_exposure(i, cfg)) + layer_motion_time(i, cfg) for i in range(n))
 
 
 UNIFORM_FORMAT_NOTE = "This output format stores one layer height and exposure; use CTB, GOO or PRZ for varying layers."

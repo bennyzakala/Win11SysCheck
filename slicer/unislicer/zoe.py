@@ -460,21 +460,58 @@ def write_results(status_root: str, results: list[dict], now: _dt.datetime | Non
 
 
 def write_plan(status_root: str, day: _dt.date, plates: list, printer: str = "", printer_name: str = "",
-               material: str = "", now: _dt.datetime | None = None) -> bool:
-    """Write this computer's plan of the day for ZOE (atomically, like the status). Never raises."""
+               material: str = "", now: _dt.datetime | None = None, doc: dict | None = None) -> bool:
+    """Write this computer's plan of the day for ZOE (atomically, like the status). Never raises. ``doc``: the plan
+    already made (``plan_for_zoe``)."""
     try:
+        doc = plan_for_zoe(plates, day, printer, printer_name, material, now) if doc is None else doc
         path = plan_file(status_root, day)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump(plan_for_zoe(plates, day, printer, printer_name, material, now), fh, ensure_ascii=False,
-                      indent=1)
+            json.dump(doc, fh, ensure_ascii=False, indent=1)
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp, path)
         return True
     except Exception:
         return False
+
+
+_LATER_LOCK = threading.Lock()
+_LATER: dict = {}               # what waits to be written: the last one of each kind
+_LATER_THREAD: list = [None]
+
+
+def write_later(key: str, work) -> None:
+    """Run ``work()`` (a write to the server) on a thread, in order; of several waiting with one ``key`` only the last.
+    The window stood still up to 8 s while the server was slow (27.12). Not a daemon: closing never cuts it short."""
+    def run():
+        while True:
+            with _LATER_LOCK:
+                if not _LATER:
+                    _LATER_THREAD[0] = None
+                    return
+                k = next(iter(_LATER))
+                fn = _LATER.pop(k)
+            try:
+                fn()
+            except Exception:
+                pass
+    with _LATER_LOCK:
+        _LATER.pop(key, None)
+        _LATER[key] = work
+        if _LATER_THREAD[0] is None:
+            _LATER_THREAD[0] = threading.Thread(target=run, name="zoe-plan")
+            _LATER_THREAD[0].start()
+
+
+def wait_written(timeout: float = 60.0) -> bool:
+    """Wait until what ``write_later`` got is written (tests)."""
+    t = _LATER_THREAD[0]
+    if t is not None:
+        t.join(timeout)
+    return _LATER_THREAD[0] is None
 
 
 def read_status(status_root: str, day: _dt.date) -> dict:

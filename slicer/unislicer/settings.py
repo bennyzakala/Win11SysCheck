@@ -270,6 +270,10 @@ SCHEMA: list[Setting] = [
              "it adds one. 0 = the whole height"),
     S("sla_crown_height", "float", 0.0, "internal", "sla", "גובה תמיכות לכתר / גשר (0 = כמו הפלטה)",
       "Support height for crowns / bridges (0 = the plate's)", "mm", 0.0, 50.0, 0.5),       # a printer's own
+    S("time_layer_extra", "float", 0.0, "internal", "sla", "זמן נוסף לשכבה (מדוד)",
+      "Extra time per layer (measured)", "s", 0.0, 60.0, 0.01),       # what the printer takes beyond its own settings
+    S("time_start_extra", "float", 0.0, "internal", "sla", "זמן נוסף להדפסה (מדוד)",
+      "Extra time per print (measured)", "s", 0.0, 3600.0, 1.0),
     S("sla_support_zone", "float", 0.0, "internal", "sla", "אזור תמיכות אוטומטיות", "Automatic support zone", "mm", 0.0, 50.0, 0.5),
     S("sla_head_style", "enum", "upright", "support", "sla", "סגנון ראש התמיכה", "Support head style",
       options=(("adaptive", "מותאמת (נוטה לפני השטח)", "Adaptive (leans to the surface)"),

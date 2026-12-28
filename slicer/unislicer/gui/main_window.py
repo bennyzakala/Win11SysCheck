@@ -2980,7 +2980,7 @@ class MainWindow(QMainWindow):
     def _running_tasks(self) -> list:
         """The slice, pre-slice, support builds and checks running now."""
         out = []
-        for name in ("task", "_pre_task", "_sup_task", "_auto_island_task", "_thin_task", "_colmap_task"):
+        for name in ("task", "_pre_task", "_sup_task", "_auto_island_task", "_thin_task", "_colmap_task", "_close_task"):
             t = self.__dict__.get(name)
             try:
                 if t is not None and t not in out and t.isRunning():
@@ -3099,6 +3099,7 @@ class MainWindow(QMainWindow):
         if self.preview_btn.isChecked():
             self.set_mode("prepare")
         self._stash_plate()
+        self._drop_sent_slices(leaving=self._plate_i)
         st = book[k]
         for o in self.objects:
             self.viewer.remove_object(o.uid)
@@ -3123,7 +3124,21 @@ class MainWindow(QMainWindow):
         self._show_plate_slice()
         self._update_export()
         self._plates_changed(now=True)
+        if self.result is None and st.get("slice_sent"):
+            self.status.setText(tr("plates_sent_slice"))
         return True
+
+    def _drop_sent_slices(self, leaving: int | None = None):
+        """A plate that was sent and is not shown: its slice goes (about 0.33 GB on an XL; the program passed 6 GB on
+        28.12 with four sent plates; Benny OKd). Its models and supports stay; Slice makes it again."""
+        for k, st in enumerate(self._book()):
+            if k == self._plate_i and k != leaving:
+                continue
+            for key in ("result", "last"):
+                r = st.get(key)
+                if r is not None and r[0] == "sla" and r[1].__dict__.get("_sent"):
+                    st["slice_sent"] = st.get("slice_sent") or key == "result"
+                    st[key] = None
 
     VIEW_CACHES = ("_pick_cache", "_pick_queued", "_tris", "_normals")   # areas kept (small; read on every show)
 
@@ -3204,7 +3219,7 @@ class MainWindow(QMainWindow):
         self._plates_changed(now=True)
         self.status.setText(tr("plates_deleted").format(k + 1))
         if self.__dict__.get("_zoe_case"):
-            self.write_zoe_plans()
+            self.write_zoe_plans(later=True)
         return True
 
     def _plate_fit(self, k: int | None = None):
@@ -3300,19 +3315,21 @@ class MainWindow(QMainWindow):
             st = book[kk]
             st["objects"] = list(st.get("objects") or []) + out[kk]
             st["result"], st["undo"], st["redo"], st["last"] = None, [], [], None
+            st.pop("slice_sent", None)
         self._refresh_objects(select=None)
         self._plates_changed(now=True)
         known = self.__dict__.get("_zoe_case") or {}
         if any(o.uid in known for v in out.values() for o in v):
-            self.write_zoe_plans()                       # ZOE sees the case on its new plate
+            self.write_zoe_plans(later=True)                       # ZOE sees the case on its new plate
         self.status.setText(" · ".join(tr("plates_moved").format(len(v), kk + 1) for kk, v in sorted(out.items())))
         return out
 
-    def write_zoe_plans(self) -> list:
+    def write_zoe_plans(self, later: bool = False) -> list:
         """The main window's plates as the day's plan for ZOE (``plans\\<COMPUTER>.json``, as the day's board
         writes it): for each Design Finish day of the cases on them, every plate holding one of that day's cases,
         named by its plate here ("2/3"), with the case whole or which of its files. A plate whose cases were all
-        sent or exported is "sent". The days written."""
+        sent or exported is "sent". The days written. ``later``: the server is read and written on a thread, the
+        window does not wait for it (up to 8 s on a slow moment, 27.12), and the answer is []."""
         import datetime as _dtm
         import types
         from .. import profiles, zoe
@@ -3334,9 +3351,8 @@ class MainWindow(QMainWindow):
         material = (profiles.load("materials").get(self.settings.material_id or "", {}) or {}).get("name", "")
         first = self.__dict__.setdefault("_zoe_planned_at", {})       # when a case first came onto a plate here
         now = _dtm.datetime.now().strftime("%H:%M")
-        written = []
+        days_out = []
         for day, plates in sorted(by_day.items(), key=lambda kv: str(kv[0])):
-            status = zoe.read_status(root, day)
             everywhere = {}                                   # case -> how many of its parts are on any plate
             for k in plates:
                 for case, objs in plates[k].items():
@@ -3348,16 +3364,27 @@ class MainWindow(QMainWindow):
                     whole = everywhere[case] == len(objs) and case not in self.__dict__.get("_zoe_some", ())
                     items = [(types.SimpleNamespace(zoe_path=self._model_path.get(o.uid, "")), "") for o in objs]
                     entries.append((case, "all" if whole else "some", items))
-                done = all((status.get(c) or {}).get("status") in zoe.DONE_STATUSES for c in plates[k])
                 at = min(first.setdefault(c, now) for c in plates[k])
                 own = self.plate_settings(k)                  # each plate its own printer (Benny 15.12)
                 pid = str(own.get("printer") or "")
-                out.append({"label": f"{k + 1}/{n}", "entries": entries, "loaded": at, "locked": done,
+                out.append({"label": f"{k + 1}/{n}", "entries": entries, "loaded": at, "cases": list(plates[k]),
                             "printer": pid, "printer_name": (printers.get(pid, {}) or {}).get("name", ""),
                             "material": (materials.get(own.get("material") or "", {}) or {}).get("name", "")})
-            if zoe.write_plan(root, day, out, printer, name, material):
-                written.append(day)
-        return written
+            days_out.append((day, out))
+
+        def write():
+            written = []
+            for day, out in days_out:
+                status = zoe.read_status(root, day)
+                for p in out:
+                    p["locked"] = all((status.get(c) or {}).get("status") in zoe.DONE_STATUSES for c in p["cases"])
+                if zoe.write_plan(root, day, out, printer, name, material):
+                    written.append(day)
+            return written
+        if later:
+            zoe.write_later("plan", write)
+            return []
+        return write()
 
     def _plates_later(self):
         t = self.__dict__.get("_plates_timer")
@@ -6736,12 +6763,14 @@ class MainWindow(QMainWindow):
         import time as _time
         end = _time.monotonic() + timeout
         while (getattr(self, "_sup_task", None) is not None or self._sup_pending
-               or getattr(self, "_colmap_task", None) is not None) and _time.monotonic() < end:
+               or getattr(self, "_colmap_task", None) is not None or self.__dict__.get("_close_task") is not None) and _time.monotonic() < end:
             QApplication.processEvents(QEventLoop.AllEvents, 50)
             _time.sleep(0.005)
         if self._collision_timer.isActive():
             self._collision_timer.stop()
             self._check_collisions()
+            if self.__dict__.get("_close_task") is not None:       # its close look, and the check after it
+                self.wait_supports(max(0.0, end - _time.monotonic()))
 
     def _support_preview(self, o: SceneObject, cfg) -> Mesh | None:
         """Support structure in the object's own coordinates (cached; moving the object keeps it valid)."""
@@ -8157,7 +8186,7 @@ class MainWindow(QMainWindow):
 
     def _stop_preslice(self):
         self._sup_pending.clear()
-        for t in (getattr(self, "_sup_task", None), getattr(self, "_colmap_task", None)):
+        for t in (getattr(self, "_sup_task", None), getattr(self, "_colmap_task", None), self.__dict__.get("_close_task")):
             if t is not None and t.isRunning():
                 t.wait(10000)
         timer = getattr(self, "_preslice_timer", None)
@@ -9149,8 +9178,9 @@ class MainWindow(QMainWindow):
         d = disp[:3, 3] - hit[2]
         return hit[1].shifted(d[0], d[1], d[2])
 
-    def _close_look(self, a, b, spots) -> bool:
-        """Do two parts really touch, where the coarse maps say they may? Remembered while neither moves by itself."""
+    def _close_look(self, a, b, spots, ask: list | None = None) -> bool:
+        """Do two parts really touch, where the coarse maps say they may? Remembered while neither moves by itself.
+        ``ask``: what is not known yet is put there instead of being worked out now (``_look_closer``)."""
         from .. import collision
         by_uid = {o.uid: o for o in self.objects}
         oa, ob = by_uid[a], by_uid[b]
@@ -9161,8 +9191,46 @@ class MainWindow(QMainWindow):
         if key not in known:
             if len(known) > 500:
                 known.clear()
+            if ask is not None:
+                ask.append((key, oa.mesh, ma, ob.mesh, mb, spots))
+                return False
             known[key] = collision.close_look(oa.mesh.transform(ma), ob.mesh.transform(mb), spots, 0.5)
         return known[key]
+
+    @staticmethod
+    def _looked(asked, cancelled=None) -> dict:
+        from .. import collision
+        from .worker import yield_to_view
+        out = {}
+        for key, mesh_a, ma, mesh_b, mb, spots in asked:
+            if cancelled is not None and cancelled():
+                break                                    # closing: a pair can take a second
+            yield_to_view()                              # not while the view is being turned
+            out[key] = collision.close_look(mesh_a.transform(ma), mesh_b.transform(mb), spots, 0.5)
+        return out
+
+    def _look_closer(self, asked: list):
+        """The close look on a thread, then the check again: it held the window over a second on 15 of the 35 long
+        stalls of 27-28.12. Until then those pairs stay as they were."""
+        if self.__dict__.get("_close_task") is not None:
+            return                                       # one at a time; the check after it asks for the rest
+
+        def finish():
+            t, self._close_task = self._close_task, None
+            if t is not None:
+                t.wait()
+                t.deleteLater()
+
+        def done(res):
+            self.__dict__.setdefault("_touch_known", {}).update(res)
+            finish()
+            self._collision_timer.start()
+
+        from .worker import Task
+        task = self._close_task = Task(lambda progress, cancelled: self._looked(asked, cancelled), self)
+        task.succeeded.connect(done)
+        task.failed.connect(lambda _m: finish())
+        task.start()
 
     def _collisions_now(self):
         """The collision check as the parts stand at this moment, for Slice. The usual check leaves its answer to a
@@ -9179,6 +9247,11 @@ class MainWindow(QMainWindow):
                 cache = self.__dict__.setdefault("_column_maps", {})
                 for uid, key, cmap, at in made:
                     cache[uid] = (key, cmap, at)
+            asked: list = []
+            collision.colliding_pairs({o.uid: self._column_map(o) for o in parts}, 0.5,
+                                      lambda a, b, spots: self._close_look(a, b, spots, asked))
+            if asked:
+                self.__dict__.setdefault("_touch_known", {}).update(self._in_background(lambda: self._looked(asked)))
         self._check_collisions()
 
     def _check_collisions(self):
@@ -9192,7 +9265,12 @@ class MainWindow(QMainWindow):
                 self._build_column_maps(missing)          # the check runs again when they are ready
                 return
             maps = {o.uid: self._column_map(o) for o in parts}
-            pairs = collision.colliding_pairs(maps, 0.5, self._close_look)
+            asked = [] if self.async_supports else None
+            pairs = collision.colliding_pairs(maps, 0.5, lambda a, b, spots: self._close_look(a, b, spots, asked))
+            if asked:
+                before, open_ = getattr(self, "_collision_pairs", []), {(x[0][0], x[0][2]) for x in asked}
+                pairs += [p for p in before if p in open_ and p not in pairs]
+                self._look_closer(asked)
         colliding = {u for p in pairs for u in p}
         changed = colliding != getattr(self, "_colliding", set())
         self._colliding = colliding
@@ -10359,6 +10437,9 @@ class MainWindow(QMainWindow):
             if rows and via != "file":            # watched until its end is seen: the real print time (stage 2)
                 from .. import print_watch
                 print_watch.remember(zoe_plates_dir(), rows[0]["plate"], info["printer"], ip, file, float(t or 0))
+            if job is not None and via == "network":
+                job.__dict__["_sent"] = True
+                self._drop_sent_slices()             # another plate is shown by now: this one's slice can go
             kept = kept or self._sent_copy(objs, job)
             if rows and kept:
                 self._keep_sent(rows[0]["plate"], *kept, printed)
@@ -10891,7 +10972,7 @@ class MainWindow(QMainWindow):
             dlg.deleteLater()
         zoe.write_done(folder, rid, loaded, skipped, missing_files=missing)
         if placed:
-            self.write_zoe_plans()
+            self.write_zoe_plans(later=True)
         text = tr("plates_zoe_loaded").format(len(loaded), ", ".join(str(k + 1) for k in sorted(placed)) or "-")
         bad = self.__dict__.get("_zoe_bad_files") or []
         if bad:
@@ -11281,7 +11362,8 @@ class MainWindow(QMainWindow):
             if t is not None and t.isRunning():
                 t.wait(60000)
         for t in [self.task, getattr(self, "_sup_task", None), getattr(self, "_pre_task", None),
-                  getattr(self, "_auto_island_task", None), getattr(self, "_grabcad_task", None)] \
+                  getattr(self, "_auto_island_task", None), getattr(self, "_grabcad_task", None),
+                  self.__dict__.get("_close_task")] \
                 + list(getattr(self, "_close_tasks", []) or []):
             if t is not None and hasattr(t, "cancel") and t.isRunning():
                 try:
@@ -11315,7 +11397,7 @@ class MainWindow(QMainWindow):
         self._stop_preslice()
         self._sup_pending.clear()                    # no new support builds; let a running one finish
         for t in (getattr(self, "_autosave_task", None), getattr(self, "_orient_task", None),
-                  getattr(self, "_sup_task", None), getattr(self, "_colmap_task", None),
+                  getattr(self, "_sup_task", None), getattr(self, "_colmap_task", None), self.__dict__.get("_close_task"),
                   getattr(self, "_auto_island_task", None),
                   getattr(self, "_results_task", None), getattr(self, "_ends_task", None),
                   getattr(self, "_joints_task", None), getattr(self, "_thin_task", None),

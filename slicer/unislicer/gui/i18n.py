@@ -368,6 +368,8 @@ STRINGS = {
     "plates_deleted": ("פלטה {} נמחקה", "Plate {} deleted"),
     "plates_goto": ("מעבר לפלטה {}", "Go to plate {}"),
     "plates_n": ("פלטה {} / {}", "plate {} / {}"),
+    "plates_sent_slice": ("הפלטה כבר נשלחה והחיתוך שלה שוחרר מהזיכרון. לחיצה על 'פרוס' תיצור אותו שוב.",
+                          "This plate was sent and its slice was let go from memory. Slice makes it again."),
     "plates_busy": ("הפריסה רצה - אפשר לעבור פלטה כשתסתיים", "Slicing - the plate can change when it is done"),
     "plates_new_project": ("פרויקט חדש מסיר את כל {} הפלטות. להמשיך?",
                            "A new project removes all {} plates. Go on?"),

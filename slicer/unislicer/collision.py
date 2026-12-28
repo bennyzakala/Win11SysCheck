@@ -140,6 +140,31 @@ def _grown(b: ColumnMap, r: int):
     return hit[2], hit[3]
 
 
+def _inner(m: ColumnMap):
+    """For every cell the heights the part fills all over it and over the cells round it (none at its edge)."""
+    hit = m.__dict__.get("_core")
+    if hit is None or hit[0] is not m.lo:
+        lo, hi = np.pad(m.lo, 1, constant_values=np.inf), np.pad(m.hi, 1, constant_values=-np.inf)
+        for axis in (0, 1):
+            lo = np.maximum(np.maximum(lo, np.roll(lo, 1, axis)), np.roll(lo, -1, axis))
+            hi = np.minimum(np.minimum(hi, np.roll(hi, 1, axis)), np.roll(hi, -1, axis))
+        hit = m.__dict__["_core"] = (m.lo, lo[1:-1, 1:-1], hi[1:-1, 1:-1])
+    return hit[1], hit[2]
+
+
+def surely(a: ColumnMap, b: ColumnMap, depth: float = 0.3) -> bool:
+    """One part well inside the other: seen in the coarse maps already, no close look needed (20 parts lying on one
+    another are 190 pairs of ~0.5 s each)."""
+    off = np.round((b.origin - a.origin) / a.cell).astype(int)
+    x0, y0 = max(0, off[0]), max(0, off[1])
+    x1, y1 = min(a.shape[0], off[0] + b.shape[0]), min(a.shape[1], off[1] + b.shape[1])
+    if x1 <= x0 or y1 <= y0:
+        return False
+    (alo, ahi), (blo, bhi) = _inner(a), _inner(b)
+    mine, its = np.s_[x0:x1, y0:y1], np.s_[x0 - off[0]:x1 - off[0], y0 - off[1]:y1 - off[1]]
+    return bool(np.any(np.maximum(alo[mine], blo[its]) + depth <= np.minimum(ahi[mine], bhi[its])))
+
+
 def _meet(alo, ahi, blo, bhi, clearance) -> bool:
     both = np.isfinite(alo) & np.isfinite(blo)
     if not both.any():
@@ -194,6 +219,7 @@ def colliding_pairs(maps: dict, clearance: float = 0.5, close=None) -> list[tupl
             b_hi = b.origin + np.array(b.shape) * b.cell
             if np.any(a.origin > b_hi + clearance) or np.any(b.origin > a_hi + clearance):
                 continue
-            if touching(a, b, clearance) and (close is None or close(keys[i], keys[j], touching(a, b, clearance, True))):
+            if touching(a, b, clearance) and (close is None or surely(a, b)
+                                                or close(keys[i], keys[j], touching(a, b, clearance, True))):
                 out.append((keys[i], keys[j]))
     return out

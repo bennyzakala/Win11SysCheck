@@ -2024,5 +2024,8 @@
  "Click to open the window again, as it was left": "Щёлкните, чтобы снова открыть окно таким, каким оно было",
  "Close the window": "Закрыть окно",
  "Show": "Показать",
- "Shows the model on the plate, chosen and ready to move": "Показывает модель на платформе, выбранную и готовую к перемещению"
+ "Shows the model on the plate, chosen and ready to move": "Показывает модель на платформе, выбранную и готовую к перемещению",
+ "This plate was sent and its slice was let go from memory. Slice makes it again.": "Эта платформа отправлена, её нарезка освобождена из памяти. «Нарезать» создаст её снова.",
+ "Extra time per layer (measured)": "Дополнительное время на слой (измерено)",
+ "Extra time per print (measured)": "Дополнительное время на печать (измерено)"
 }

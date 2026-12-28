@@ -6320,6 +6320,187 @@ def test_the_profile_library_opens_after_the_gear_click_unwinds():
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
 
 
+def test_the_xls_print_time_is_the_measured_one():
+    """Nine prints of 27.12 took 14-16% longer than the XL's settings add up to: 200 s a print, 1.91 s a layer."""
+    cfg = profiles.build_config("phrozen_sonic_xl_4k_plus", "phrozen_ds_phrozen_dental_washable_dental_model", "sla_normal")
+    for layers, real in ((256, 86.4), (314, 104.3), (374, 122.8), (421, 137.4)):
+        assert abs(sla.print_time(layers, cfg) / 60 - real) < 1.0
+    other = profiles.build_config("phrozen_sonic_cs_plus", None, "sla_normal")
+    assert not other["time_layer_extra"] and not other["time_start_extra"] and sla.print_time(0, cfg) == 0
+
+
+def test_a_phone_alert_that_failed_is_sent_again(monkeypatch):
+    """27.12: the site answered "500" twice, and those alerts never reached the phone."""
+    from unislicer import fleet, remote, remote_status
+    down, posted = ["HTTP 500: x"], []
+
+    def post(url, body):
+        if down:
+            raise remote.RemoteError(down[0])
+        posted.append([e["type"] for e in body["events"]])
+
+    class Base:
+        uid, _expires, broken = "u", 9e9, False
+
+        def token(self):
+            return "t"
+
+        def put(self, *a):
+            if self.broken:
+                raise remote.RemoteError("offline: x")
+        patch = put
+    pub = remote_status.Publisher({}, page_url="https://go.example", post=post)
+    base = Base()
+    monkeypatch.setattr(pub, "_firebase", lambda: base)
+    pub.last_owner_check = 9e9
+
+    def look(now, kind, **kw):
+        return pub.publish([fleet.Card(key="1", name="XL", vendor="Phrozen", where="1", printer_id="p", kind=kind, **kw)], now)
+    look(1000, fleet.PRINTING_K, file="m", percent=50.0, remaining_s=3600)
+    base.broken = True                                   # a look that failed on the way: its alert is not lost
+    with pytest.raises(remote.RemoteError):
+        look(1030, fleet.PRINTING_K, file="m", percent=90.0, remaining_s=500)
+    base.broken = False
+    assert [e["type"] for e in look(1060, fleet.PRINTING_K, file="m", percent=91.0, remaining_s=470)] == ["soon"]
+    assert not posted and len(pub.waiting) == 1 and pub.error
+    look(1070, fleet.PRINTING_K, file="m", percent=91.0, remaining_s=460)
+    assert pub.tries == 1                                # not before its time
+    look(1500, fleet.DONE, file="m", state="complete")
+    assert [e["type"] for _, e in pub.waiting] == ["done"]                # "ends soon" says nothing any more
+    down[0] = "denied: 401"
+    look(1700, fleet.DONE, file="m", state="complete")
+    assert base._expires == 0                            # a new sign-in for the next try
+    down.clear()
+    look(2100, fleet.DONE, file="m", state="complete")
+    look(2200, fleet.DONE, file="m", state="complete")
+    assert posted == [["done"]] and not pub.waiting and not pub.error     # once
+    down.append("offline: x")
+    look(2300, fleet.PRINTING_K, file="n", percent=1.0, remaining_s=9000)
+    down.clear()
+    look(2300 + 3 * 3600, fleet.PRINTING_K, file="n", percent=60.0, remaining_s=4000)
+    assert posted == [["done"]] and not pub.waiting      # hours old: let go
+
+
+def test_the_plan_for_zoe_is_written_without_holding_the_window():
+    """A slow server held the window up to 8 s (27.12): written on a thread, of several waiting only the last."""
+    import threading
+    import time
+    from unislicer import zoe
+    go, did = threading.Event(), []
+    zoe.write_later("a", lambda: (go.wait(20), did.append(1)))
+    end = time.time() + 10
+    while zoe._LATER and time.time() < end:
+        time.sleep(0.01)
+    t = time.time()
+    zoe.write_later("plan", lambda: did.append(2))
+    zoe.write_later("plan", lambda: 1 / 0)
+    zoe.write_later("plan", lambda: did.append(3))
+    assert time.time() - t < 1.0 and did == []
+    go.set()
+    assert zoe.wait_written(20) and did == [1, 3]
+    zoe.write_later("plan", lambda: did.append(4))
+    assert zoe.wait_written(20) and did == [1, 3, 4]
+
+
+def test_a_part_well_inside_another_needs_no_close_look():
+    """20 parts lying on one another are 190 pairs of half a second each. What the coarse maps are sure of, the close
+    look says too; parts side by side or nested into each other are never "sure"."""
+    from unislicer import collision
+    parts = [primitives.box(20, 12, 6), primitives.cylinder(7, 9), primitives.frustum(9, 2, 14), primitives.box(4, 30, 3)]
+    rng, sure = np.random.default_rng(5), 0
+    for k in range(60):
+        a, b = parts[k % 4], parts[(k // 4) % 4]
+        ang = rng.uniform(0, 3.14)
+        m = np.eye(4)
+        m[:2, :2] = [[np.cos(ang), -np.sin(ang)], [np.sin(ang), np.cos(ang)]]
+        m[:2, 3] = rng.uniform(-14, 14, 2)
+        m[2, 3] = rng.uniform(-6, 6)
+        b = b.transform(m)
+        ma, mb = collision.ColumnMap(a), collision.ColumnMap(b)
+        if collision.surely(ma, mb):
+            sure += 1
+            assert collision.close_look(a, b, collision.touching(ma, mb, 0.5, True)), k
+    assert sure > 10
+    cone, cap = primitives.frustum(9, 2, 14), np.eye(4)
+    for gap, expect in ((3.0, False), (-3.0, True)):         # the same cone's top over the cone: 3 mm of air, or in it
+        cap[2, 3] = 14 + gap
+        assert collision.surely(collision.ColumnMap(cone), collision.ColumnMap(cone.transform(cap))) is expect
+
+
+def _sent_slice_and_close_look_check():
+    import threading
+    import time
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    from PySide6.QtWidgets import QApplication
+    app = QApplication([])
+    from unislicer import collision
+    from unislicer.gui import main_window as mw
+    from unislicer.gui.i18n import tr
+    from unislicer.scene import plate_rect
+    w = mw.MainWindow()
+    app.processEvents()
+
+    def wait(what, seconds=60):
+        end = time.time() + seconds
+        while time.time() < end and not what():
+            app.processEvents()
+            time.sleep(0.01)
+        assert what()
+    where, real = [], collision.close_look
+    collision.close_look = lambda *a: (where.append(threading.current_thread() is threading.main_thread()), real(*a))[1]
+    a, b = w.add_mesh(primitives.cylinder(5, 5)), w.add_mesh(primitives.cylinder(5, 5))      # round: add_mesh turns parts
+    x0, y0, x1, y1 = plate_rect(w.settings.config())
+    width = a.world_size()[0]
+
+    def gap(mm):
+        a.x, a.y, b.x, b.y = (x0 + x1) / 2, (y0 + y1) / 2, (x0 + x1) / 2 + width + mm, (y0 + y1) / 2
+        w._objects_changed()
+    w.async_supports = True
+    gap(0.2)
+    wait(lambda: getattr(w, "_colliding", None) == {a.uid, b.uid})
+    assert where and not any(where)                      # worked out on a thread
+    gap(-1.0)
+    w._collision_timer.stop()
+    w._collisions_now()                                  # Slice: the answer for this very moment
+    assert w._collision_pairs and not any(where)
+    gap(20.0)
+    w._collisions_now()
+    assert not w._collision_pairs
+    # a plate that was sent: its slice stays while it is shown and goes once another plate is
+    job = sla.prepare([a.world_mesh()], w.settings.config())
+    other = sla.prepare([b.world_mesh()], w.settings.config())
+    w.result = ("sla", job, w.settings.config())
+    w._log_plate("file", "", "", w.objects, job=job)     # saved as a file: not sent
+    w.move_to_plate([b], w.plate_count())
+    w.result = w.__dict__["_last_result"] = ("sla", job, w.settings.config())
+    first = w.plate_index()
+    w.switch_plate(1 - first)
+    assert w._book()[first]["result"][1] is job          # not sent: kept
+    w._log_plate("network", "LS+", "", [a], job=job)     # the upload ended after the plate was left
+    assert w._book()[first]["result"] is None and w._book()[first]["last"] is None
+    w.result = ("sla", other, w.settings.config())
+    w._log_plate("network", "LS+", "", [b], job=other)
+    assert w.result[1] is other                          # shown: stays
+    w.switch_plate(first)
+    assert w.result is None and w.status.text() == tr("plates_sent_slice") and w.objects == [a]
+    assert w._book()[1 - first]["result"] is None and not w.export_btn.isEnabled()
+    if getattr(w, "_keep_thread", None):
+        w._keep_thread.join(30)
+    print("ok", flush=True)
+    _end_now()
+
+
+def test_a_sent_plates_slice_goes_and_touching_parts_are_looked_at_on_a_thread(tmp_path):
+    """Benny 28.12: the program passed 6 GB with four sent plates, and the exact look at touching parts held the
+    window over a second."""
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = "import sys; sys.path[:0] = ['.', 'tests']; import test_slicer; test_slicer._sent_slice_and_close_look_check()"
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path), UNISLICER_ISOLATED_SETTINGS="1")
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
 def test_whose_raft_goes_past_the_plate():
     """What is outside belongs to the model nearest to it: two at opposite sides are both found and the one
     between them is not (one box round all of it named every model)."""
@@ -16428,6 +16609,7 @@ def _zoe_board_check() -> None:
     assert [c for c, _, _ in on_plate] == [case]
     assert board.plates[-1].get("loaded") and "loaded" not in board.plates[0]
     # the plan on the server for ZOE: each plate, its cases and files, planned / loaded
+    zoe.wait_written()
     with open(zoe.plan_file(status, day), encoding="utf-8") as fh:
         plan = json.load(fh)
     assert plan["printer"] == "phrozen_sonic_ls_plus" and plan["day"] == zoe.day_name(day)
@@ -16458,6 +16640,7 @@ def _zoe_board_check() -> None:
     dlg.lock_sent(again.plates)
     assert again.plates[-1].get("locked") and not again.move(len(again.plates) - 1, 0, 0)
     again.save()
+    zoe.wait_written()
     with open(zoe.plan_file(status, day), encoding="utf-8") as fh:
         assert json.load(fh)["plates"][-1]["state"] == "sent"
     again.close()
@@ -17434,6 +17617,7 @@ def test_plates_from_zoe_in_the_main_window_are_written_as_the_days_plan(tmp_pat
         w.__dict__["_zoe_day"] = {a.uid: day, b.uid: day, c.uid: day}
         w._model_path.update({a.uid: "X:/SOD1_a.stl", b.uid: "X:/SOD1_b.stl", c.uid: "X:/SOD2.stl"})
         w.move_to_plate([b, c], w.plate_count())            # writes the plan: SOD1 split, SOD2 whole
+        assert zoe.wait_written()
         plan = json.load(open(zoe.plan_file(status, day), encoding="utf-8"))
         got = [(p["plate"], [(x["sod"], x["whole"], x["files"]) for x in p["cases"]]) for p in plan["plates"]]
         assert got == [("1/2", [("SOD1", False, ["X:/SOD1_a.stl"])]),

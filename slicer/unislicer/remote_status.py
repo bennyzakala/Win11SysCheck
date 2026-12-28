@@ -30,6 +30,9 @@ HEARTBEAT_EVERY = 60.0             # "UniSlicer is running": the site warns when
 SOON_S = 600                       # "ends in 10 minutes"
 OWNER_CHECK_EVERY = 300.0
 NOTIFY_PATH = "/.netlify/functions/notify"
+RETRY_S = (20.0, 60.0, 120.0, 300.0)          # a notification that did not go out: tried again after these waits
+KEEP_S = {"soon": 300.0}                      # ... until it says nothing new any more ("ends in 10 minutes")
+KEEP_OTHER_S = 2 * 3600.0
 EVENT_TYPES = ("done", "attention", "soon", "started")
 
 _KEY_BAD = re.compile(r"[.$#\[\]/\s]+")
@@ -181,6 +184,31 @@ class Publisher:
         self.plates_folder = ""                        # the lab's shared plates folder (fleet\\plates)
         self.plates_sent: dict = {}                    # card key -> the plate time put in the cloud
         self.error = ""
+        self.waiting: list[tuple[float, dict]] = []    # (since when, notification) not handed over yet
+        self.tries, self.next_try = 0, 0.0
+
+    def _notify(self, fb, evs: list[dict], now: float) -> None:
+        """Hand the new notifications to the site, with those that failed before. The site answered "500" twice on
+        27.12 and "401" once, and those alerts never reached the phone."""
+        self.waiting += [(now, e) for e in evs]
+        over = {(e["key"], "soon") for _, e in self.waiting if e["type"] == "done" and "key" in e}   # it ended meanwhile
+        self.waiting = [(t, e) for t, e in self.waiting if now - t <= KEEP_S.get(e["type"], KEEP_OTHER_S)
+                        and (e.get("key"), e["type"]) not in over][-50:]
+        if not self.waiting or not (evs or now >= self.next_try):
+            return
+        batch = self.waiting[:20]                      # the site takes 20 at a time
+        try:
+            self.post(self.page_url + NOTIFY_PATH, {"idToken": fb.token(), "events": [e for _, e in batch]})
+        except remote.RemoteError as e:                # the phone page still shows it; never stops publishing
+            self.error = str(e)
+            self.next_try = now + RETRY_S[min(self.tries, len(RETRY_S) - 1)]
+            self.tries += 1
+            if str(e).startswith("denied"):
+                fb._expires = 0.0                      # its sign-in was not taken: a new one for the next try
+            return
+        self.waiting = self.waiting[len(batch):]
+        self.sent = (self.sent + [e for _, e in batch])[-50:]
+        self.error, self.tries, self.next_try = "", 0, 0.0
 
     def _firebase(self) -> remote.Firebase:
         st = remote.load_state(self.folder)
@@ -212,7 +240,8 @@ class Publisher:
                 raise remote.RemoteError("not_linked")
         plates = card_plates(cards, self.plates_folder, now)
         cur = rows(cards, now, plates)
-        evs = events(self.last, cur, self.soon_sent)
+        soon = set(self.soon_sent)
+        evs = events(self.last, cur, soon)
         if cur != self.last:
             fb.put(f"agents/{fb.uid}/printers", cur or None)
         for k, rec in plates.items():                  # a plate's picture goes up once, when it is new
@@ -227,14 +256,9 @@ class Publisher:
                                                "seen": remote.SERVER_TIME, "app": "UniSlicer", "view_only": True,
                                                "offline_sent": None})
             self.last_beat = now
-        self.last = cur
-        if evs and self.page_url:
-            try:
-                self.post(self.page_url + NOTIFY_PATH, {"idToken": fb.token(), "events": evs})
-                self.sent = (self.sent + evs)[-50:]
-                self.error = ""
-            except remote.RemoteError as e:            # the phone page still shows it; never stops publishing
-                self.error = str(e)
+        self.last, self.soon_sent = cur, soon          # only now: a look that failed on the way is made again
+        if self.page_url:
+            self._notify(fb, evs, now)
         return evs
 
     def goodbye(self) -> None:

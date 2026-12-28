@@ -1166,6 +1166,8 @@
    "resolution_y": 2400,
    "sla_format": "prz",
    "sla_layer_height": 0.05,
+   "time_layer_extra": 1.91,
+   "time_start_extra": 200.0,
    "bottom_layers": 6,
    "material_name": "Dental resin",
    "sla_support_spacing": 8.0,

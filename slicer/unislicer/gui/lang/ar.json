@@ -2024,5 +2024,8 @@
  "Click to open the window again, as it was left": "انقر لفتح النافذة مجددًا كما كانت",
  "Close the window": "إغلاق النافذة",
  "Show": "عرض",
- "Shows the model on the plate, chosen and ready to move": "يعرض النموذج على اللوحة، محدداً وجاهزاً للتحريك"
+ "Shows the model on the plate, chosen and ready to move": "يعرض النموذج على اللوحة، محدداً وجاهزاً للتحريك",
+ "This plate was sent and its slice was let go from memory. Slice makes it again.": "أُرسلت هذه اللوحة وحُرّر تقطيعها من الذاكرة. زر التقطيع ينشئه من جديد.",
+ "Extra time per layer (measured)": "وقت إضافي لكل طبقة (مقاس)",
+ "Extra time per print (measured)": "وقت إضافي لكل طباعة (مقاس)"
 }
