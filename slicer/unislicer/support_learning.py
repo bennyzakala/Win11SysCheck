@@ -61,8 +61,9 @@ class Context:
     """One part (as placed, in the same coordinates as its support points) seen from below: which zone a spot is
     in, and where more supports could stand."""
 
-    def __init__(self, mesh: Mesh):
+    def __init__(self, mesh: Mesh, steep: float | None = None):
         self.mesh = mesh
+        self.steep = sla_supports.CROWN_STEEP if steep is None else steep      # no spot on a wall steeper than this
         g = _grid_for(mesh)
         z, nz, origin, g = sla_supports._underside_map(mesh, g)
         self.g, self.origin = g, np.asarray(origin, dtype=np.float64)
@@ -104,7 +105,7 @@ class Context:
 
     def candidates(self, zone: str, top: float | None = None):
         """(N, 3) spots of ``zone`` a support could stand on (the underside, no wall), lowest surface per cell."""
-        stand = self.fp & np.isfinite(self.z) & (self.nz < sla_supports.CROWN_STEEP)
+        stand = self.fp & np.isfinite(self.z) & (self.nz < self.steep)
         cells = np.argwhere(stand)
         if not len(cells):
             return np.zeros((0, 3))
@@ -233,7 +234,7 @@ def apply(mesh: Mesh, cfg, pts: np.ndarray, rules: dict, need: int = 0, ctx: Con
     pts = np.asarray(pts, dtype=np.float64).reshape(-1, 3)
     if not rules or not len(pts):
         return pts, 0, 0
-    ctx = ctx or Context(mesh)
+    ctx = ctx or Context(mesh, sla_supports.crown_steep(cfg))
     zone_of = np.array(ctx.zones(pts), dtype=object)
     keep = np.ones(len(pts), dtype=bool)
     removed = 0

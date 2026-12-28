@@ -9795,6 +9795,40 @@ def test_crowns_on_the_cs_plus_get_a_1_mm_raft_3_mm_height_and_straight_supports
     assert hand.copy().update({"sla_model_type": "cb", "sla_elevation": 2.5})["sla_elevation"] == 2.5
 
 
+def test_crowns_on_the_cs_plus_are_held_from_below_by_stronger_tips():
+    """The lab 28.12: teeth let go of their supports, most of which stood on the front of the teeth. On the CS+ crowns and
+    bridges get none on a wall steeper than 50 degrees; 0.5 mm tips 0.3 mm deep, 1.6 mm apart, under them. Every other
+    printer and type stays; values set by hand win, the plate's own spacing does not (as before)."""
+    import math
+    from unislicer import primitives, profiles, sla_supports as ss
+    from unislicer.settings import MODEL_TYPE_PRESETS
+    keys = ("sla_tip_diameter", "sla_contact_depth", "sla_support_spacing")
+    get = lambda c: tuple(c[k] for k in keys)
+    preset = lambda typ: tuple(MODEL_TYPE_PRESETS[typ][k] for k in keys)
+    for pid in profiles.load("printers"):
+        cfg = profiles.build_config(pid, None, None, {})
+        if cfg["technology"] != "sla" or cfg["sla_process"] == "polyjet":
+            continue
+        cb = cfg.copy().update({"sla_model_type": "cb"})
+        if pid == "phrozen_sonic_cs_plus":
+            assert get(cb) == (0.5, 0.3, 1.6) and ss.crown_steep(cb) == pytest.approx(-math.cos(math.radians(50)))
+            for other in ("die", "gingiva", "splint_h"):
+                assert get(cb.copy().update({"sla_model_type": other})) == preset(other)
+                assert ss.crown_steep(cb.copy().update({"sla_model_type": other})) == ss.CROWN_STEEP
+        else:
+            assert get(cb) == preset("cb") and ss.crown_steep(cb) == ss.CROWN_STEEP, pid
+    hand = profiles.build_config("phrozen_sonic_cs_plus", None, None, {"sla_tip_diameter": 0.4, "sla_support_spacing": 8.0})
+    assert get(hand.copy().update({"sla_model_type": "cb"})) == (0.4, 0.3, 1.6)
+    assert get(hand.copy().update({"sla_model_type": "cb", "sla_support_spacing": 2.5})) == (0.4, 0.3, 2.5)
+    # a part that widens upwards at 60 degrees from the flat (a tooth's front), flat 6 mm wide below
+    cfg = profiles.build_config("phrozen_sonic_cs_plus", None, None, {}).update({"sla_model_type": "cb"})
+    part = ss.frustum(3.0, 7.0, 4.0 * math.tan(math.radians(60)), 48, 4.0, (0.0, 0.0))
+    new = ss.auto_support_points(part, cfg)
+    old = ss.auto_support_points(part, cfg.copy().update({"sla_crown_steep": 0.0}))
+    out = lambda p: int((np.hypot(p[:, 0], p[:, 1]) > 3.3).sum())
+    assert out(old) >= 5 and out(new) == 0 and len(new) >= 5
+
+
 def test_loading_more_files_never_puts_a_model_of_the_plate_off_it(tmp_path):
     """Benny 24.12 and 27.12: files loaded onto a plate with models take the free room by the iron rule, and the old
     ones stay in place; without enough room the old ones move on the plate too, but never off it: only a new model goes
@@ -11444,7 +11478,8 @@ def test_models_get_their_supports_5_5_mm_apart():
         assert plate["sla_support_spacing"] == 8.0 and plate["sla_internal_spacing"] == 8.0, pr
         assert spacing("model", pr) == 7.0 and spacing("model_u", pr) == 7.0, pr
         assert spacing("die", pr) == 5.5, pr                 # the lab: dies stay as they were
-        assert spacing("cb", pr) == 2.0 and spacing("guide", pr) == 2.5, pr
+        # crowns on the CS+: 1.6 (Benny 28.12, with stronger tips under the teeth only)
+        assert spacing("cb", pr) == (1.6 if pr == "phrozen_sonic_cs_plus" else 2.0) and spacing("guide", pr) == 2.5, pr
         # a spacing the user sets wins
         assert profiles.build_config(pr, None, None, {"sla_model_type": "model", "sla_support_spacing": 4.0})[
             "sla_support_spacing"] == 4.0

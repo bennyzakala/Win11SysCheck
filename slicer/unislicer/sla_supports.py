@@ -243,6 +243,8 @@ CROWN_RING = (1.0, 2.0)    # mm in from the tooth's edge: the ring
 CROWN_RING_STEP = 0.7      # x the support spacing: points along the ring (2.0 mm spacing: 1.4 mm)
 CROWN_INNER_STEP = 1.3     # x the support spacing: points inside the ring (2.6 mm)
 CROWN_STEEP = -0.25        # a surface steeper than this (normal z) is a wall, not something to stand on
+CROWN_STEEP_NEAR = 0.5     # mm: CROWN_MINIMA_NEAR where the walls get none (sla_crown_steep): no wall support helps out
+CROWN_CROWD = 0.9          # mm: a point of the pattern this close to such a spot's own point is not needed
 CROWN_PERSIST = 0.4        # mm: a tooth is a bulge of the outline at least this much wider than its neck
 CROWN_LOW_BAND = 0.3     # mm over a tooth's lowest point: where it starts, held as closely as its ring
 CROWN_MINIMA_NEAR = 1.0  # mm: a cusp tip starting in mid-air further than this from the pattern gets its own point
@@ -251,6 +253,12 @@ CROWN_MINIMA_NEAR = 1.0  # mm: a cusp tip starting in mid-air further than this 
 def _is_crown(cfg: Config) -> bool:
     return cfg.get("sla_model_type") == "cb" and bool(cfg.get("sla_support_overhangs", True)) \
         and not (0.0 < float(cfg.get("sla_support_base", 0.0) or 0.0) < 100.0)
+
+
+def crown_steep(cfg: Config | None) -> float:
+    """The steepest surface (normal z) a crown's / bridge's support stands on: the printer's own limit, or CROWN_STEEP."""
+    limit = float(cfg.get("sla_crown_steep") or 0.0) if cfg is not None and _is_crown(cfg) else 0.0
+    return -math.cos(math.radians(limit)) if limit > 0 else CROWN_STEEP
 
 
 def _underside_map(mesh: Mesh, g: float):
@@ -394,12 +402,15 @@ def _crown_points(mesh: Mesh, cfg: Config, spacing: float, report: dict | None =
     teeth, count = _teeth(fp, g)
     ring_step, inner_step = CROWN_RING_STEP * spacing, CROWN_INNER_STEP * spacing
     avoid_fit = bool(cfg["sla_avoid_fit"])
+    steep = crown_steep(cfg)
     fit_cache: dict = {}
     out = []
     for t in range(count):
         m = teeth == t
         dist = _edge_distance(m, g)
-        stand = m & np.isfinite(z) & (nz < CROWN_STEEP)
+        stand = m & np.isfinite(z) & (nz < steep)
+        if not stand.any():                       # a tooth with walls only: it still has to stand on something
+            stand = m & np.isfinite(z) & (nz < CROWN_STEEP)
         if not stand.any():
             continue
         inset = min(CROWN_RING[0], 0.4 * float(dist[stand].max()))   # a 1 mm incisal strip keeps its points
@@ -509,12 +520,16 @@ def _crown_finish(mesh: Mesh, cfg: Config, pts: np.ndarray, report: dict | None,
     """The crown pattern's points plus every spot where the part starts in mid-air (a cusp tip the pattern
     passed by), and - with a support zone - the points above it handed back to be marked, as for any part."""
     if cfg["sla_support_minima"]:
-        extra = _island_minima(mesh, caster_for(mesh), cfg, pts, near=CROWN_MINIMA_NEAR)
+        extra = _island_minima(mesh, caster_for(mesh), cfg, pts,
+                               near=CROWN_STEEP_NEAR if crown_steep(cfg) < CROWN_STEEP else CROWN_MINIMA_NEAR)
         if len(extra) and cfg["sla_avoid_fit"]:
             extra = extra[~fitting_surface(mesh, extra)]
         if report is not None:
             report["minima_added"] = int(len(extra))
         if len(extra):
+            if crown_steep(cfg) < CROWN_STEEP:   # the pattern's points right beside them give way: no bunch of tips
+                away = np.hypot(pts[:, None, 0] - extra[None, :, 0], pts[:, None, 1] - extra[None, :, 1]).min(axis=1)
+                pts = pts[away > CROWN_CROWD]
             pts = np.vstack([pts, extra])
     marked = np.zeros((0, 3))
     zone = float(cfg.get("sla_support_zone", 0.0) or 0.0)

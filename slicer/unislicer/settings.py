@@ -270,6 +270,8 @@ SCHEMA: list[Setting] = [
              "it adds one. 0 = the whole height"),
     S("sla_crown_height", "float", 0.0, "internal", "sla", "גובה תמיכות לכתר / גשר (0 = כמו הפלטה)",
       "Support height for crowns / bridges (0 = the plate's)", "mm", 0.0, 50.0, 0.5),       # a printer's own
+    S("sla_crown_steep", "float", 0.0, "internal", "sla", "כתר / גשר: בלי תמיכות על דופן תלולה מ- (0 = עד 75°)",
+      "Crowns / bridges: no supports on a wall steeper than (0 = up to 75°)", "°", 0.0, 80.0, 1.0),   # a printer's own
     S("time_layer_extra", "float", 0.0, "internal", "sla", "זמן נוסף לשכבה (מדוד)",
       "Extra time per layer (measured)", "s", 0.0, 60.0, 0.01),       # what the printer takes beyond its own settings
     S("time_start_extra", "float", 0.0, "internal", "sla", "זמן נוסף להדפסה (מדוד)",
@@ -571,6 +573,20 @@ TYPE_RAFT = {"model": "solid_lite", "model_u": "solid_lite", "die": "solid_lite"
 TYPE_RAFT_THICKNESS = {"model": 2.0, "model_u": 2.0, "die": 2.0}
 
 
+# A crown / bridge on a printer that keeps supports off its walls (sla_crown_steep). The lab, CS+ 28.12: teeth let go of
+# 0.35 mm tips 0.15 mm deep, most of them on the front of the teeth. Fewer spots are left under a tooth, so each holds
+# more (Benny chose 0.5 / 0.3 mm, 1.6 mm apart).
+CROWN_GRIP = {"sla_tip_diameter": 0.5, "sla_contact_depth": 0.3, "sla_support_spacing": 1.6}
+
+
+def type_preset(values: dict) -> dict | None:
+    """The supports the model type in ``values`` brings on that printer (None: no type)."""
+    typed = MODEL_TYPE_PRESETS.get(values.get("sla_model_type"))
+    if typed and values.get("sla_model_type") == "cb" and float(values.get("sla_crown_steep") or 0.0) > 0:
+        return {**typed, **CROWN_GRIP}
+    return typed
+
+
 def type_stand(values: dict) -> dict:
     """How a crown / bridge stands on a printer with a crown support height of its own (sla_crown_height; the lab
     23.12: 3 mm on the CS+): that height, a 1 mm raft, straight pillars. Other printers and types: nothing."""
@@ -708,7 +724,7 @@ class Config:
             for k, v in preset.items():
                 if k not in overrides:
                     self.values[k] = v
-        typed = MODEL_TYPE_PRESETS.get(self.values.get("sla_model_type"))
+        typed = type_preset(self.values)
         if typed and "sla_model_type" in overrides:       # a model type brings its supports (after the preset)
             # what the user set by hand on the plate wins over the type, key by key - and the type keeps all
             # its other values. (A hand edit used to switch the whole plate to "As the support settings":
