@@ -14762,6 +14762,7 @@ class _FakeSdcpV2:
         self.status = {"CurrentStatus": 0, "PreviousStatus": 3}
         self.got, self.cmds, self.done = b"", [], False
         self.links, self.port_mem = 0, None     # the links it keeps, and the port it remembers
+        self.refuse: dict = {}                  # command -> the code it is refused with
         threading.Thread(target=self.run, daemon=True).start()
 
     def hello(self):
@@ -14838,7 +14839,9 @@ class _FakeSdcpV2:
                 d = req["Data"]
                 self.cmds.append(d["Cmd"])
                 pub(f"/sdcp/response/{self.BOARD}", {"Data": {"RequestID": d["RequestID"], "Cmd": d["Cmd"],
-                                                              "Data": {"Ack": 0}}})
+                                                              "Data": {"Ack": self.refuse.get(d["Cmd"], 0)}}})
+                if d["Cmd"] in self.refuse:
+                    continue
                 if d["Cmd"] == 256:
                     if getattr(self, "stale", False):              # an earlier transfer's "failed", at once
                         pub(f"/sdcp/status/{self.BOARD}", {"Data": {"Status": {"CurrentStatus": 0,
@@ -14872,6 +14875,38 @@ class _FakeSdcpV2:
 
     def close(self):
         self.udp.close()
+
+
+def test_a_phrozen_xl_with_a_full_memory_says_so(tmp_path, monkeypatch):
+    """28.12: the XL 4K Plus answered "code 3" to every send until old files were deleted on its screen: the
+    message says that. The same code to another command, and other codes, are not taken for it."""
+    import pytest
+    from unislicer import network
+    fake = _FakeSdcpV2()
+    try:
+        for k, v in (("SDCP_UDP_PORT", fake.port), ("_MQTT_HOSTS", set()), ("_V2_LOOKS", {}), ("V2_PORT", 0),
+                     ("V2_JOBS_ENABLED", True), ("_keep_raw", lambda name, data: None), ("_UDP_HOSTS", set()),
+                     ("_remember", lambda p, folder=None: None)):
+            monkeypatch.setattr(network, k, v)
+        monkeypatch.setattr(network._V2Session, "ALL", {})
+        p = network.NetPrinter("XL", "sdcp", "127.0.0.1", port=1)
+        f = tmp_path / "plate.prz"
+        f.write_bytes(b"x" * 1000)
+
+        def refused(answers):
+            fake.refuse = answers
+            with pytest.raises(network.NetworkError) as e:
+                network.send(p, str(f), start=True)
+            return network.explain(e.value, "en"), network.explain(e.value, "he")
+
+        en, he = refused({256: 3})
+        assert en.startswith("printer refused: code 3") and "memory is full. Delete old files" in en
+        assert he.startswith("printer refused: code 3") and "זיכרון המדפסת מלא. יש למחוק קבצים" in he
+        assert 128 not in fake.cmds and fake.cmds[-1] == 64          # nothing started, and the link let go
+        for other in ({256: 1}, {128: 3}):
+            assert not any("memory" in t or "זיכרון" in t for t in refused(other)), other
+    finally:
+        fake.close()
 
 
 def test_phrozen_xl_sdcp_v2_is_driven_over_mqtt(tmp_path, monkeypatch):

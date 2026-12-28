@@ -1231,6 +1231,9 @@ V2_LAST_CHECK: dict = {}              # after the last job: the printer's kept-l
 _V2_LOOKS: dict = {}                  # host -> (time, state or error) of the last look
 
 
+V2_MEMORY_FULL = "printer refused: code 3 (its memory is full)"      # its answer to the request to take a file
+
+
 class _SdcpMqtt:
     """SDCP V1/V2 printers (the lab's Phrozen Sonic XL 4K Plus, firmware V1.1.4, protocol V2.0.0): no open
     port; they connect back to UniSlicer over MQTT (after "M66666 <port>" on UDP 3000) and fetch files over
@@ -1399,8 +1402,13 @@ class _SdcpMqtt:
         transfer - no file name, size 0 (2026-12-06: the XL reported that at once, before it ever asked) - is not
         this file's answer."""
         seq = s.seq
-        s.command(256, {"Check": 0, "CleanCache": 1, "Compress": 0, "FileSize": size, "Filename": name,
-                        "MD5": md5, "URL": url})
+        try:
+            s.command(256, {"Check": 0, "CleanCache": 1, "Compress": 0, "FileSize": size, "Filename": name,
+                            "MD5": md5, "URL": url})
+        except NetworkError as e:
+            if str(e) == "printer refused: code 3":       # the lab's XL 4K Plus on 14.12 and 28.12: no room left
+                raise NetworkError(V2_MEMORY_FULL) from e
+            raise
         busy = False
         seen_mine = False
         t0 = time.time()
@@ -2247,6 +2255,10 @@ def explain(err: Exception, lang: str = "he") -> str:
                 "שלח את הקובץ ב-USB." if he else
                 "Sending to and controlling this printer over the network is turned off for safety: on 3.12 the "
                 "XL printers froze mid-print. Send the file on USB.")
+    if msg == V2_MEMORY_FULL:
+        return "printer refused: code 3\n\n" + (
+            "זיכרון המדפסת מלא. יש למחוק קבצים ישנים במסך של המדפסת ולשלוח שוב." if he else
+            "The printer's memory is full. Delete old files on the printer's own screen and send again.")
     if msg.startswith("folder not found"):
         return ("התיקייה לא נמצאה. בדוק שהכונן המשותף או ה-USB מחוברים." if he else
                 "Folder not found. Check that the shared drive or USB stick is connected.") + f"\n({msg})"
