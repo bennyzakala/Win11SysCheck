@@ -98,6 +98,12 @@ class SceneObject:
                     from .settings import MODEL_TYPE_PRESETS
                     base = MODEL_TYPE_PRESETS.get("die", {}).get("sla_support_base", 35.0)
                     own = {**own, "sla_support_base": base}
+            # a front bridge leaning back as it stands now has supports of its own (settings.CROWN_LEAN_GRIP)
+            typ = own.get("sla_model_type", mt)
+            if typ == "cb" and self.role == "model":
+                from . import front_lean
+                if front_lean.wanted(cfg, self.name) and front_lean.leaning(self.mesh, self.matrix()):
+                    own = {**own, "sla_model_type": typ, "sla_crown_leaning": True}
             # a jaw model: automatic supports only in its bottom few mm - a higher overhang is marked, not held
             # (supports climbing the model's walls were the lab's complaint)
             if "sla_support_zone" not in own and self.role == "model":

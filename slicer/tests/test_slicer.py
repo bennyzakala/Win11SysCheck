@@ -9829,6 +9829,102 @@ def test_crowns_on_the_cs_plus_are_held_from_below_by_stronger_tips():
     assert out(old) >= 5 and out(new) == 0 and len(new) >= 5
 
 
+def _leaning_bridge(units=4, name="XYZ-SOD260000001-044-P-12-22-4-00-_0"):
+    """A bridge of crowns in an arch as the CAD exports it (opening down); its front (-y) leans out towards the margin."""
+    from unislicer import primitives
+    from unislicer.mesh import Mesh
+    parts = []
+    for k in range(units):
+        a = np.radians(-40 + 80 * k / max(1, units - 1)) if units > 1 else 0.0
+        c = primitives.crown_cap()
+        v = np.asarray(c.vertices) + [18 * np.sin(a), -18 * np.cos(a), 0.0]
+        v[:, 1] -= 0.45 * (8.0 - v[:, 2])
+        parts.append(Mesh(v, c.faces, "c"))
+    m = Mesh.merge(parts)
+    return Mesh(m.vertices, m.faces, name)
+
+
+def test_front_bridges_lean_back_on_the_cs_plus():
+    """Benny 28.12 (so he turns them by hand, it helps the print): on the CS+ a bridge of front teeth leans back until its
+    front no longer hangs over the plate, on fewer and stronger supports (0.7 mm tips, 2.5 mm apart); also one with
+    premolars (12-14) and a long one round the arch (44-35). Single crowns, back teeth and other printers stay straight."""
+    from unislicer import front_lean, profiles
+    from unislicer.scene import SceneObject
+    for name, front in (("A-SOD260000001-044-P-13-23-6-A3-_5", True), ("A-SOD260000001-044-P-W168-32-43-5-A2-_4", True),
+                        ("SOD260000001_11-23_2", True), ("A-SOD260000001-044-P-21-21-1-A35-", False),
+                        ("A-SOD260000001-044-P-12-14-3-00-", True), ("A-SOD260000001-044-P-13-14-2-A35_0", True),
+                        ("A-SOD260000001-044-P-44-35-9-00-_0", True), ("A-SOD260000001-044-P-16-26-12-A2-", False),
+                        ("A-SOD260000001-044-P-14-16-3-A2-", False), ("A-SOD260000001-044-P-11-16-6-A1-_5", False),
+                        ("A-SOD260000001-044-P-12--P-24-P-27-", False), ("A-SOD260000001-044-P-26-27---A3_0", False),
+                        ("2026-12-23_-ABC-SOD260000001-044-P-35-34-33-32-31-41-42-43-44-45-bridge", True), ("tooth", False)):
+        assert front_lean.front_teeth(name) == front, name
+    for pid in profiles.load("printers"):
+        cfg = profiles.build_config(pid, None, None, {})
+        assert bool(cfg.get("sla_crown_lean")) == (pid == "phrozen_sonic_cs_plus"), pid
+    cfg = profiles.build_config("phrozen_sonic_cs_plus", None, None, {})
+    bridge = _leaning_bridge()
+    a = front_lean.degrees(bridge, 35.0)
+    assert 15 <= a <= 35, a
+    assert front_lean.degrees(_leaning_bridge(1), 35.0) == 0      # no arch: which side is the front is not known
+    up = np.diag([1.0, -1.0, -1.0])
+    get = lambda o: (o.config(cfg)["sla_tip_diameter"], o.config(cfg)["sla_support_spacing"])
+    o = SceneObject(bridge, bridge.name)
+    o.apply_world_rotation(up)
+    assert get(o) == (0.5, 1.6)                          # straight: a crown's supports
+    o.apply_world_rotation(front_lean.lean(bridge, o.matrix(), 35.0))
+    m = o.matrix()[:3, :3]
+    opening, front = m @ [0, 0, -1], m @ [0, -1, 0]
+    assert opening[2] == pytest.approx(np.cos(np.radians(a)), abs=1e-6)
+    assert front[2] == pytest.approx(np.sin(np.radians(a)), abs=0.02)       # the front comes up, not down
+    assert front_lean.leaning(bridge, m) and get(o) == (0.7, 2.5)
+    turn = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    o.apply_world_rotation(turn)
+    assert get(o) == (0.7, 2.5)                          # turned on the plate: the same
+    o.settings["sla_support_spacing"] = 2.0
+    assert get(o) == (0.7, 2.0)                          # set on the bridge by hand: it wins
+    other = profiles.build_config("phrozen_sonic_xl_4k_plus", None, None, {})
+    assert SceneObject(bridge, bridge.name, rotation=o.rotation.copy()).config(other)["sla_tip_diameter"] == 0.35
+
+
+def test_front_bridges_lean_back_when_loaded_and_by_auto_orient():
+    """The same in the window: after loading and by Auto orient on the CS+, not on another printer, not a single crown."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os, sys
+        import numpy as np
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        sys.path.insert(0, "tests")
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from test_slicer import _leaning_bridge, _end_now
+        from unislicer.gui.main_window import MainWindow
+        w = MainWindow(); app.processEvents()
+        w.store.setValue("preslice", "false")
+        up = lambda o: float((o.matrix()[:3, :3] @ [0, 0, -1])[2])
+        for printer, leans in (("phrozen_sonic_cs_plus", True), ("phrozen_sonic_xl_4k_plus", False)):
+            w.settings.select_printer(printer); w._settings_now(); app.processEvents()
+            b = w.add_mesh(_leaning_bridge(), rearrange=False)
+            c = w.add_mesh(_leaning_bridge(1, "XYZ-SOD260000001-044-P-21-21-1-00-_1"), rearrange=False)
+            assert w._open_up([b, c]) == 2
+            assert (0.8 < up(b) < 0.97) == leans and up(c) > 0.999, (printer, up(b), up(c))
+            assert w._open_up([b, c]) == 0                    # nothing more to do
+            if leans:
+                assert b.config(w.settings.config())["sla_tip_diameter"] == 0.7
+                first = up(b)
+                b.apply_world_rotation(np.array([[1.0, 0, 0], [0, 0, -1.0], [0, 1.0, 0]]))
+                w._select_uid(b.uid); w.auto_orient_selected()
+                assert abs(up(b) - first) < 0.01, (first, up(b))
+        w._stop_preslice()
+        print("ok", flush=True)
+        _end_now()
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _home = str(__import__("tempfile").mkdtemp())
+    env = dict(os.environ, HOME=_home, USERPROFILE=_home)
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=240, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
 def test_loading_more_files_never_puts_a_model_of_the_plate_off_it(tmp_path):
     """Benny 24.12 and 27.12: files loaded onto a plate with models take the free room by the iron rule, and the old
     ones stay in place; without enough room the old ones move on the plate too, but never off it: only a new model goes

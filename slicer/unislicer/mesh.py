@@ -246,7 +246,7 @@ class Mesh:
     # results kept on a mesh (dental_cad's part type, a crown's opening, a mask's flat side, the arch test,
     # the repair fingerprint) that moving it does not change: a moved copy keeps them (loading centres every
     # model, and the crowns' openings were worked out a second time - 1.7 s for 14 crowns)
-    MOVE_SAFE = ("_opening", "_flat_side", "_horseshoe", "_kind", "_repair_fp")
+    MOVE_SAFE = ("_opening", "_front_lean", "_flat_side", "_horseshoe", "_kind", "_repair_fp")
 
     def translated(self, offset) -> "Mesh":
         out = Mesh(self.vertices + np.asarray(offset, dtype=np.float64), self.faces, self.name)

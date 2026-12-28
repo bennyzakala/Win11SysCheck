@@ -2245,8 +2245,9 @@ class MainWindow(QMainWindow):
         tissue_on = self.store.value("tissue_flat_up", "true") == "true"
         if not (crowns_on or tissue_on):
             return 0
-        from .. import dental_cad
+        from .. import dental_cad, front_lean
         from ..mesh import rotation_between
+        cfg = self.settings.config()
         crowns, tissues = [], []
         for o in objs:
             if o.role == "cutter":
@@ -2262,21 +2263,38 @@ class MainWindow(QMainWindow):
                 tissues.append(o)
         if not crowns and not tissues:
             return 0
-        found = self._in_background(lambda: dental_cad.opening_directions([o.mesh for o in crowns])
-                                    + [dental_cad.flat_side(o.mesh) for o in tissues])
+        # front bridges lean back on a printer that asks for it, the others stand straight
+        most = float(cfg.get("sla_crown_lean") or 0.0) if cfg["technology"] == "sla" else 0.0
+        leans = {o.uid for o in crowns if most > 0 and front_lean.wanted(cfg, o.name)}
+
+        def look():
+            out = (dental_cad.opening_directions([o.mesh for o in crowns])
+                   + [dental_cad.flat_side(o.mesh) for o in tissues])
+            for o in crowns:
+                if o.uid in leans:
+                    front_lean.degrees(o.mesh, most)      # kept on the mesh for the turn below
+            return out
+        found = self._in_background(look)
         turned = 0
         for o, d in zip(crowns + tissues, found):
             if d is None:
                 continue
             dw = o.matrix()[:3, :3] @ d
             dw /= np.linalg.norm(dw) or 1.0
+            back = front_lean.degrees(o.mesh, most) if o.uid in leans else 0.0
+            if back and front_lean.leaning(o.mesh, o.matrix()):
+                continue                              # leaning back already
             if dw[2] > 0.98:
-                continue                              # already that side up
-            if dw[2] < -0.98:                         # upside down: turn over about its long side
+                if not back:
+                    continue                          # already that side up
+                rot = np.eye(3)
+            elif dw[2] < -0.98:                         # upside down: turn over about its long side
                 size = o.world_size()
                 rot = np.diag([1.0, -1.0, -1.0]) if size[0] >= size[1] else np.diag([-1.0, 1.0, -1.0])
             else:
                 rot = rotation_between(dw, np.array([0.0, 0.0, 1.0]))
+            if back:
+                rot = front_lean.lean(o.mesh, rot @ o.matrix()[:3, :3], most) @ rot
             o.apply_world_rotation(rot)
             self._drop_supports(o)
             turned += 1
@@ -2505,7 +2523,7 @@ class MainWindow(QMainWindow):
             # moved to another plate meanwhile: closed there all the same (quietly - no undo step, not drawn)
             if any(o in (st.get("objects") or []) for st in self._book()) and (ok or len(f) != len(original.faces)):
                 o.mesh = Mesh(v, f, original.name)
-                for memo in ("_horseshoe", "_kind"):
+                for memo in ("_horseshoe", "_kind", "_opening", "_front_lean"):
                     hit = original.__dict__.get(memo)
                     if hit is not None and hit[0] is original.vertices:
                         o.mesh.__dict__[memo] = (o.mesh.vertices, hit[1])
@@ -2522,7 +2540,7 @@ class MainWindow(QMainWindow):
         o.mesh = Mesh(v, f, original.name)
         # what was found about the open file holds for the closed one (closing holes leaves its outline from
         # above and its type as they were): worked out again it took ~0.4 s an arch, on the window's thread
-        for memo in ("_horseshoe", "_kind"):
+        for memo in ("_horseshoe", "_kind", "_opening", "_front_lean"):
             hit = original.__dict__.get(memo)
             if hit is not None and hit[0] is original.vertices:
                 o.mesh.__dict__[memo] = (o.mesh.vertices, hit[1])
@@ -3915,6 +3933,9 @@ class MainWindow(QMainWindow):
             # bridge's opening on the plate, supports inside the fitting surface
             # - known as _open_up knows it (see _is_crown)
             crowns = [self._is_crown(o, cfg, t) for t, o in zip(types, targets)]
+            from .. import front_lean
+            most = [float(cfg["sla_crown_lean"]) if c and front_lean.wanted(cfg, o.name) else 0.0
+                    for c, o in zip(crowns, targets)]
             jobs = [(Mesh(o.mesh.vertices, o.mesh.faces, o.mesh.name), o.matrix().copy(), tech, cfg["support_angle"],
                      weights) for o in targets]
             meshes = [o.mesh for o in targets]
@@ -3924,12 +3945,17 @@ class MainWindow(QMainWindow):
                 # the window waits without input meanwhile, as for supports. Not in the worker pool: numpy
                 # already spreads each part over the cores, the pool was slower (6.3 s against 5.0 s)
                 out = []
-                for j, die, crown, m in zip(jobs, dies, crowns, meshes):
+                for j, die, crown, m, back in zip(jobs, dies, crowns, meshes, most):
                     if die:
                         out.append(orient.upright_rotation(j[0], j[1]))
                     elif crown:
                         # an implant (screw-retained / Ti-base) crown or bridge, a full arch too, goes
                         # straight, teeth on the plate: tilted, its screw channels seal in the print
+                        if back and front_lean.degrees(m, back):     # front teeth: straight up, then leaned back
+                            up = orient.crown_rotation_job(j[0], j[1], dental_cad.opening_direction(m), *j[2:],
+                                                           straight=True)
+                            out.append(front_lean.lean(m, up[:3, :3] @ j[1][:3, :3], back) @ up[:3, :3])
+                            continue
                         out.append(orient.crown_rotation_job(j[0], j[1], dental_cad.opening_direction(m), *j[2:],
                                                              straight=dental_cad.implant_arch(m)
                                                              or dental_cad.screw_retained(m)))
