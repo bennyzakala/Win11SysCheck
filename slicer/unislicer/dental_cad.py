@@ -72,8 +72,10 @@ def detect_indication(path: str, order_text: str = "") -> str:
         # a name that says "model" or "wax-up" anywhere (exocad "...-16-15-14-modelbase", a scan's
         # "digitalwaxupmodel"): a model - not read as a bridge by its tooth numbers below, which turned the
         # base over, opening up
-        if _MODEL_WORD.search(w) or "model" in squashed or "waxup" in squashed:
+        if _MODEL_WORD.search(w) or "model" in squashed:
             return "model"
+        if "waxup" in squashed:     # exocad: "...-waxup_cad", "...-waxup_slm_cad" is the crown or bridge drawn from it
+            return "crown" if _WAXUP_CAD.search(source.lower()) else "model"
     # a lab order name with a tooth range and a unit count and nothing else said ("...-044-P-14-24-8-A3-",
     # teeth 14 to 24, 8 units): the restoration itself - a crown or bridge, however long the bridge.
     # the unit field may carry a letter code for a provisional / temporary unit ("...-44-44-S1-A35-", an
@@ -92,6 +94,15 @@ _TOOTH_RANGE = re.compile(rf"-{_FDI}-{_FDI}-[A-Za-z]{{0,2}}\d{{1,2}}(?=[-_.]|$)"
 # teeth from - to with any separator before them ("..._11-23_2"); only with the shape's say (model_type_of)
 _LOOSE_TEETH = re.compile(rf"(?:^|[-_ ]){_FDI}-{_FDI}(?=[-_. ]|$)")
 _RESTORATION_TEETH = re.compile(rf"-[PM]-{_FDI}(?=[-_.]|$)")
+_WAXUP_CAD = re.compile(r"wax-?up_(?:[a-z0-9]+_)*cad(?![a-z])")
+# names written another way, always with the shape's say (_points_to_crown): the lab's code of a printed or pressed
+# restoration ("...-12-P", "...-044-P--46-1-00-_1", "...-E14-1-A3-"), or one tooth number and nothing else
+# ("..._41_1"). The day some names begin with ("2026-12-22_-...") is no tooth
+_RESTORATION_CODE = re.compile(rf"[-_ ][PE](?=[-_ ]|$|{_FDI}(?!\d))")
+_ONE_TOOTH = re.compile(rf"(?:^|[-_ ]){_FDI}(?=[-_. ]|$)")
+_DATE = re.compile(r"(?<!\d)20\d\d-\d\d-\d\d(?!\d)")
+CROWN_SOLID = 0.8           # a part with the lab's code is a die only when more solid than this (crowns of 28.12 up to
+#                             0.78, dies 0.84-0.88)
 
 
 def order_text_for(path: str) -> str:
@@ -184,6 +195,25 @@ def indication_from_shape(mesh) -> str:
     if size[0] < 20.0 and _solid_fraction(mesh) > 0.6:
         return "die"
     return "crown"
+
+
+def _shape_kind(mesh) -> str:
+    return _memo(mesh, "_kind", lambda: indication_from_shape(mesh))
+
+
+def _points_to_crown(name: str, mesh) -> bool:
+    """A name that does not say it outright but points to a crown or bridge, and a shape that agrees (Benny 28.12: a
+    crown named "...-12-P" stood on 4 of the plate's thin supports instead of 6 strong ones)."""
+    if mesh is None:
+        return False
+    base = _DATE.sub("", stem(name))
+    size = float((mesh.bounds[1] - mesh.bounds[0]).max())
+    if _RESTORATION_CODE.search(base):
+        kind = _shape_kind(mesh)
+        return kind == "crown" or (kind == "die" and _memo(mesh, "_solid", lambda: _solid_fraction(mesh)) <= CROWN_SOLID)
+    if _LOOSE_TEETH.search(base) or (size < 20.0 and _ONE_TOOTH.search(base)):
+        return _shape_kind(mesh) == "crown"
+    return False
 
 
 def _solid_fraction(mesh) -> float:
@@ -531,8 +561,7 @@ def model_type_of(name: str, mesh) -> str:
     any other part keeps the support settings as they are."""
     from .settings import KIND_MODEL_TYPE
     kind = detect_indication(name or "")       # the name only: a part that says nothing keeps the plate's supports
-    if (kind == "unknown" and mesh is not None and _LOOSE_TEETH.search(os.path.basename(name or ""))
-            and _memo(mesh, "_kind", lambda: indication_from_shape(mesh)) == "crown"):
+    if kind == "unknown" and _points_to_crown(name or "", mesh):
         # teeth written with underscores ("SOD260052354_11-23_2", teeth 11 to 23): the name points to a
         # restoration but a date or number ("_12-11") could read the same, so the shape decides - tooth-sized
         # with thin walls over a hollow fitting side
@@ -561,4 +590,4 @@ def kind_of(name: str, mesh) -> str:
     kind = detect_indication(name or "")
     if kind != "unknown":
         return kind
-    return _memo(mesh, "_kind", lambda: indication_from_shape(mesh))
+    return "crown" if _points_to_crown(name or "", mesh) else _shape_kind(mesh)

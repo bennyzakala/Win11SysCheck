@@ -13439,7 +13439,7 @@ def test_slice_once_after_auto_generate_and_fix_closes_every_island(tmp_path):
         # closed as the user closes it: the work it started ends first (shutting the pool down under a job
         # still running left a thread at the end, and the process crashed as it ended - 0xC0000409, 15.12)
         w.close(); app.processEvents()
-        print("ok", flush=True)
+        print("ok", flush=True); import sys; sys.path.insert(0, 'tests'); import test_slicer; test_slicer._end_now()
     ''')
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     _home = str(tmp_path / "home")
@@ -15810,6 +15810,30 @@ def test_teeth_written_with_underscores_give_crown_bridge_supports_when_the_shap
     assert dental_cad.model_type_of("SOD260052354_11-23_2", primitives.box(60, 45, 15)) == ""
     assert dental_cad.model_type_of("SOD260052354_11-23_2", None) == ""
     assert dental_cad.model_type_of("plate_2026_12-11", primitives.cylinder(4, 15)) == ""   # a date, a die shape
+
+
+def test_a_crown_is_known_by_the_labs_code_or_one_tooth_when_the_shape_agrees():
+    # Benny 28.12: "...-12-P" stood on 4 thin supports of the plate instead of the strong ones of a crown
+    from unislicer import dental_cad as dc
+
+    def tooth(solid):                       # 9 mm wide, 10 mm high, solid through that share of its height
+        a, b = primitives.box(9, 9, 10), primitives.box(7, 7, 1 + 11 * (1 - solid)).translated([0, 0, -1])
+        return Mesh(np.vstack([a.vertices, b.vertices]), np.vstack([a.faces, b.faces[:, ::-1] + len(a.vertices)]))
+    thin, full, die = tooth(0.3), tooth(0.7), tooth(0.9)
+    for name in ("ABC-SOD260000001-12-P", "ABC-SOD260000001-044-P--46-1-00-_1.stl", "SOD260000001-46-E-_0.stl",
+                 "ABC-SOD260000001-044-E14-1-A3-_4.stl"):
+        assert dc.model_type_of(name, thin) == dc.model_type_of(name, full) == "cb", name
+        assert dc.kind_of(name, full) == "crown" and dc.model_type_of(name, die) == "", name
+        assert dc.model_type_of(name, primitives.box(60, 45, 15)) == "" == dc.model_type_of(name, None), name
+    # a tooth number alone says less: only the thin shape
+    assert dc.model_type_of("SOD260000001_41_1.stl", thin) == "cb" and dc.model_type_of("SOD260000001_41_1.stl", full) == ""
+    # nothing about teeth, a counter, a date: left to the plate's settings
+    for name in ("SOD260000001-W136_0.stl", "TEETH-SOD260000001.012.stl", "2026-12-22_part.stl", "bracket.stl", "PART-7.stl"):
+        assert dc.model_type_of(name, thin) == "", name
+    # exocad's own name of the crown or bridge itself, and of a printed model of the wax-up
+    assert dc.detect_indication("2026-12-22_-ABC-SOD260000001-044-P-12-23-5-A3--12-11-21-22-23-waxup_cad.stl") == "crown"
+    assert dc.detect_indication("SOD260000001-P-21-22-waxup_slm_cad_fixed.stl") == "crown"
+    assert dc.detect_indication("SOD260000001-002-11-digitalwaxupmodel_fixed.stl") == "model"
 
 
 def test_3delta_gingiva_max2_matches_composer():

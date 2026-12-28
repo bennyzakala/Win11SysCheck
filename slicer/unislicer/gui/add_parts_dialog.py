@@ -35,7 +35,7 @@ def classify(path: str, mesh=None, hollow_models: bool = False) -> str:
     """The part type of a file: from its name (and a CAD order file beside it), else from its shape."""
     kind = dental_cad.detect_indication(path, dental_cad.order_text_for(path))
     if kind == "unknown":
-        kind = dental_cad.indication_from_shape(mesh) if mesh is not None else "asis"
+        kind = dental_cad.kind_of(os.path.basename(path), mesh) if mesh is not None else "asis"
     if kind == "model" and hollow_models:
         return "model_hollow"
     return kind if kind in KINDS else "asis"

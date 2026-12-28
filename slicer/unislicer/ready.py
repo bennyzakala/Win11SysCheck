@@ -8,7 +8,7 @@ import numpy as np
 
 from .mesh import Mesh
 
-MEMOS = ("_horseshoe", "_kind")
+MEMOS = ("_horseshoe", "_kind", "_solid")
 
 
 def outline_job(mesh, matrix, name: str) -> tuple:

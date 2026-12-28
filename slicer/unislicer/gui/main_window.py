@@ -2532,7 +2532,7 @@ class MainWindow(QMainWindow):
             # moved to another plate meanwhile: closed there all the same (quietly - no undo step, not drawn)
             if any(o in (st.get("objects") or []) for st in self._book()) and (ok or len(f) != len(original.faces)):
                 o.mesh = Mesh(v, f, original.name)
-                for memo in ("_horseshoe", "_kind", "_opening", "_front_lean"):
+                for memo in ("_horseshoe", "_kind", "_solid", "_opening", "_front_lean"):
                     hit = original.__dict__.get(memo)
                     if hit is not None and hit[0] is original.vertices:
                         o.mesh.__dict__[memo] = (o.mesh.vertices, hit[1])
@@ -2549,7 +2549,7 @@ class MainWindow(QMainWindow):
         o.mesh = Mesh(v, f, original.name)
         # what was found about the open file holds for the closed one (closing holes leaves its outline from
         # above and its type as they were): worked out again it took ~0.4 s an arch, on the window's thread
-        for memo in ("_horseshoe", "_kind", "_opening", "_front_lean"):
+        for memo in ("_horseshoe", "_kind", "_solid", "_opening", "_front_lean"):
             hit = original.__dict__.get(memo)
             if hit is not None and hit[0] is original.vertices:
                 o.mesh.__dict__[memo] = (o.mesh.vertices, hit[1])
@@ -6266,7 +6266,7 @@ class MainWindow(QMainWindow):
             self.load_files([p])
             kind = dental_cad.detect_indication(p, dental_cad.order_text_for(p))
             for o in self.objects[n0:]:
-                kinds[o.uid] = kind if kind != "unknown" else dental_cad.indication_from_shape(o.mesh)
+                kinds[o.uid] = kind if kind != "unknown" else dental_cad.kind_of(os.path.basename(p), o.mesh)
         new = [o for o in self.objects if o.uid not in before]
         if not new:
             return
