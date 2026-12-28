@@ -815,8 +815,10 @@ class Viewer(QOpenGLWidget):
         self._joints_dirty = True
         self.update()
 
-    def set_extra_meshes(self, items):
+    def set_extra_meshes(self, items, uids=()):
+        """The sliced copies, (mesh, colour) each; ``uids``: the models the first ones are of."""
         self.extra = list(items)
+        self._extra_uids = list(uids)
         self._extra_dirty = True
         self.update()
 
@@ -1035,9 +1037,11 @@ class Viewer(QOpenGLWidget):
             self._joints_buffer = _Buffer(mesh_vertices(self.joints), [3, 3]) if self.joints is not None else None
             self._joints_dirty = False
         if self._extra_dirty:
-            for b, _ in self._extra_buffers:
+            for b, *_ in self._extra_buffers:
                 b.delete()
-            self._extra_buffers = [(_Buffer(mesh_vertices(m), [3, 3]), col) for m, col in self.extra if len(m.faces)]
+            uids = getattr(self, "_extra_uids", [])
+            self._extra_buffers = [(_Buffer(mesh_vertices(m), [3, 3]), col, uids[k] if k < len(uids) else None)
+                                   for k, (m, col) in enumerate(self.extra) if len(m.faces)]
             self._extra_dirty = False
         if self._paths_dirty:
             if self._paths_buffer:
@@ -1168,8 +1172,8 @@ class Viewer(QOpenGLWidget):
                     regions = self._region_buffers(obj) if state not in ("collision", "outside") else None
                     if regions and not (self.interacting and len(obj["mesh"].faces) > self.LOD_FACES):
                         for buf, rgb in regions:      # e.g. a denture: gingiva and every tooth in its shade
-                            c = color if rgb is None else self._flash_lit(uid, self._hover_lit(lit, (
-                                tuple(0.75 * a + 0.25 * b for a, b in zip(rgb, theme.MODEL_SELECTED)) if sel else rgb)))
+                            c = color if rgb is None else self._alert_lit(uid, self._flash_lit(uid, self._hover_lit(lit, (
+                                tuple(0.75 * a + 0.25 * b for a, b in zip(rgb, theme.MODEL_SELECTED)) if sel else rgb))))
                             GL.glUniform3f(self._u(p, "uColor"), *c)
                             buf.draw(GL.GL_TRIANGLES)
                     else:
@@ -1186,7 +1190,7 @@ class Viewer(QOpenGLWidget):
                 # so the raft does not hide the model and the body's shape still reads. Otherwise body first.
                 if not xray:
                     draw_body()
-                GL.glUniform1i(self._u(p, "uBound"), 0)   # the holes / labels / supports below are never bounded
+                GL.glUniform1i(self._u(p, "uBound"), 0)   # the holes / labels below are never bounded
                 if obj.get("hole_buffer") is not None and not preview:
                     GL.glUniform1i(self._u(p, "uShowOverhang"), 0)
                     GL.glUniform3f(self._u(p, "uColor"), 1.0, 0.35, 0.42)
@@ -1224,7 +1228,9 @@ class Viewer(QOpenGLWidget):
                     if see_raft:                       # the raft is drawn see-through afterwards
                         GL.glUniform1i(self._u(p, "uRaftCut"), 1)
                         rafts.append((obj["matrix"], buf))
+                    GL.glUniform1i(self._u(p, "uBound"), 1)     # a raft / supports past the plate: purple there
                     buf.draw(GL.GL_TRIANGLES)
+                    GL.glUniform1i(self._u(p, "uBound"), 0)
                     GL.glUniform1i(self._u(p, "uRaftCut"), 0)
                     GL.glUniform1i(self._u(p, "uShowOverhang"), int(self.show_overhang and not preview))
                 if xray:                               # the see-through body over its now-opaque supports / raft
@@ -1260,9 +1266,10 @@ class Viewer(QOpenGLWidget):
             see_through = self.xray and preview
             model_rgb = tuple(theme.MODEL_COLOR)
             ordered = sorted(self._extra_buffers, key=lambda bc: see_through and tuple(bc[1]) == model_rgb)
-            for buf, color in ordered:
+            GL.glUniform1i(self._u(p, "uBound"), 1)                # what is past the plate: purple
+            for buf, color, uid in ordered:
                 body = see_through and tuple(color) == model_rgb
-                GL.glUniform3f(self._u(p, "uColor"), *color)
+                GL.glUniform3f(self._u(p, "uColor"), *self._alert_lit(uid, color))
                 is_support = see_raft and tuple(color) == tuple(theme.SUPPORT_COLOR)
                 if is_support:
                     GL.glUniform1i(self._u(p, "uRaftCut"), 1)
@@ -1280,6 +1287,7 @@ class Viewer(QOpenGLWidget):
                     GL.glUniform1f(self._u(p, "uAlpha"), 1.0)
                     GL.glUniform1i(self._u(p, "uXray"), 0)
                 GL.glUniform1i(self._u(p, "uRaftCut"), 0)
+            GL.glUniform1i(self._u(p, "uBound"), 0)
         if rafts:                                     # seen from below: the raft see-through over the supports
             GL.glEnable(GL.GL_BLEND)
             GL.glBlendFuncSeparate(GL.GL_SRC_ALPHA, GL.GL_ONE_MINUS_SRC_ALPHA, GL.GL_ONE, GL.GL_ONE_MINUS_SRC_ALPHA)
@@ -1287,9 +1295,11 @@ class Viewer(QOpenGLWidget):
             GL.glUniform1i(self._u(p, "uRaftCut"), 2)
             GL.glUniform1f(self._u(p, "uAlpha"), 0.28)
             GL.glUniform3f(self._u(p, "uColor"), *theme.SUPPORT_COLOR)
+            GL.glUniform1i(self._u(p, "uBound"), 1)
             for matrix, buf in rafts:
                 self._set_model(p, matrix)
                 buf.draw(GL.GL_TRIANGLES)
+            GL.glUniform1i(self._u(p, "uBound"), 0)
             GL.glUniform1i(self._u(p, "uRaftCut"), 0)
             GL.glUniform1f(self._u(p, "uAlpha"), 1.0)
             GL.glDepthMask(GL.GL_TRUE)

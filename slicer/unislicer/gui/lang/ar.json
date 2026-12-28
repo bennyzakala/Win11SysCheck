@@ -2022,5 +2022,7 @@
  "Load the ticked ones onto the plate ({})": "تحميل المحددة إلى اللوحة ({})",
  "Only the ticked models of this case": "النماذج المحددة من هذه الحالة فقط",
  "Click to open the window again, as it was left": "انقر لفتح النافذة مجددًا كما كانت",
- "Close the window": "إغلاق النافذة"
+ "Close the window": "إغلاق النافذة",
+ "Show": "عرض",
+ "Shows the model on the plate, chosen and ready to move": "يعرض النموذج على اللوحة، محدداً وجاهزاً للتحريك"
 }

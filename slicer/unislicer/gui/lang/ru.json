@@ -2022,5 +2022,7 @@
  "Load the ticked ones onto the plate ({})": "Загрузить отмеченные на платформу ({})",
  "Only the ticked models of this case": "Только отмеченные модели этой работы",
  "Click to open the window again, as it was left": "Щёлкните, чтобы снова открыть окно таким, каким оно было",
- "Close the window": "Закрыть окно"
+ "Close the window": "Закрыть окно",
+ "Show": "Показать",
+ "Shows the model on the plate, chosen and ready to move": "Показывает модель на платформе, выбранную и готовую к перемещению"
 }

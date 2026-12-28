@@ -5236,7 +5236,8 @@ class MainWindow(QMainWindow):
             self._collision_timer.start()
             if self.minima_btn.isChecked():
                 self._unsupported_timer.start()
-        self.viewer.prune_alert(set(outside))           # a part moved back on the plate stops pulsing red
+        # a part moved back on the plate stops pulsing red; one whose raft goes past it, once it is moved
+        self.viewer.prune_alert(set(outside) | self._raft_still_outside())
         if outside:
             self.status.setText(tr("out_of_bounds").format(", ".join(sorted(outside.values()))))
         elif self.status.text().startswith(tr("out_of_bounds").split("{")[0]):
@@ -7949,35 +7950,60 @@ class MainWindow(QMainWindow):
 
     def _outside_of_plate(self, result):
         """Names of the models whose sliced print (supports and raft too) goes past the plate, [] when it
-        cannot tell whose, None when all of it is on the plate. Worked out once per slice. The models near
-        it pulse red."""
+        cannot tell whose, None when all of it is on the plate. Worked out once per slice. Those models pulse
+        red, in the sliced view too, until they are moved or their supports change."""
         if not result or result[0] != "sla":
             return None
         job, cfg = result[1], result[2]
         if "_outside" not in job.__dict__:
-            from ..scene import layers_outside
+            from ..scene import outside_owners, outside_shape
+            names, keys = None, {}
             try:
-                box = layers_outside(job.layers, cfg)
+                over = outside_shape(job.layers, cfg)
             except Exception:
-                box = None
-            names, uids = None, set()
-            if box is not None:
-                names = []
-                for o in self.objects:
-                    if o.role == "cutter":
-                        continue
-                    b = o.world_bounds()            # the model; its supports and raft reach a few mm round it
-                    if b[0, 0] - 6 < box[2] and b[1, 0] + 6 > box[0] and b[0, 1] - 6 < box[3] and b[1, 1] + 6 > box[1]:
-                        names.append(o.name or "model")
-                        uids.add(o.uid)
-            job.__dict__["_outside"] = (names, uids)
-        names, uids = job.__dict__["_outside"]
-        if uids and result is self.result:
-            try:
-                self.viewer.set_alert(set(uids))
-            except Exception:
-                pass
+                over = None
+            if over is not None:
+                try:
+                    owners = outside_owners(over, self.objects)
+                except Exception:
+                    owners = []
+                names = [o.name or "model" for o in owners]
+                keys = {o.uid: self._outside_key(o) for o in owners}
+            job.__dict__["_outside"] = (names, keys)
+        names, keys = job.__dict__["_outside"]
+        if result is self.result or (self.result is None and result is getattr(self, "_last_result", None)):
+            self._raft_outside = dict(keys)
+            still = self._raft_still_outside()
+            if still:
+                self.viewer.set_alert(self.viewer._alert | still)
         return names
+
+    def _outside_key(self, o):
+        """Changes when what is printed of the model could be somewhere else: it moved, or its supports did."""
+        pts = o.support_points
+        cfg = self.settings.config()
+        return (np.round(o.world_matrix(), 4).tobytes(), id(o.mesh), b"" if pts is None else np.asarray(pts).tobytes(),
+                bool(o.direct), repr(sorted(o.settings.items())),
+                tuple(str(cfg[k]) for k in ("support_enable", "sla_raft_type", "sla_raft_margin", "bed_x", "bed_y")))
+
+    def _raft_still_outside(self) -> set:
+        """The models the last slice found past the plate by their raft or supports, not touched since."""
+        keys = self.__dict__.get("_raft_outside")
+        if not keys:
+            return set()
+        still = {o.uid for o in self.objects if o.uid in keys and self._outside_key(o) == keys[o.uid]}
+        self._raft_outside = {u: keys[u] for u in still}
+        return still
+
+    def _show_outside(self, result):
+        """To the models that go past the plate: the plate with them chosen (and pulsing red), ready to move."""
+        self._outside_of_plate(result)
+        uids = [u for u in result[1].__dict__.get("_outside", (None, {}))[1] if any(o.uid == u for o in self.objects)]
+        if uids:
+            self.set_mode("prepare")
+            from .viewer import SEL_ADD
+            for k, u in enumerate(uids):
+                self._select_uid(u, SEL_ADD if k else 0)
 
     def _stop_outside(self, res) -> bool:
         """Export / Send / Queue: a print that goes past the plate is not let out (it would print cut)."""
@@ -7985,6 +8011,7 @@ class MainWindow(QMainWindow):
         if names is None:
             return False
         QMessageBox.warning(self, tr("slice"), tr("outside_layers").format(", ".join(names) or "-"))
+        self._show_outside(res)
         return True
 
     def _exportable(self):
@@ -8349,7 +8376,8 @@ class MainWindow(QMainWindow):
             if getattr(job, "pillars", None) is not None:      # pillars inside the cavity / under overhangs
                 extras.append((job.pillars, theme.SUPPORT_COLOR))
             self.viewer.set_toolpaths(None, 0.4)
-            self.viewer.set_extra_meshes(extras)
+            shown = [o.uid for o in self.objects if o.role != "cutter"]      # as they were given to the slicer
+            self.viewer.set_extra_meshes(extras, shown if len(shown) == len(job.models) else [])
             n = job.layer_count
             self._layer_z = list(job.layer_z) or [(i + 1) * job.layer_height for i in range(n)]
             self._mask_cfg = cfg.copy()
@@ -8569,6 +8597,14 @@ class MainWindow(QMainWindow):
             lab.setWordWrap(True)
             lab.setStyleSheet(f"color: {color};")
             h.addWidget(lab, 1)
+            if self._is_outside_line(w, result):         # whose raft it is: seen on the plate
+                btn = QPushButton(tr("check_show"))
+                btn.setObjectName("RowApply")
+                btn.setCursor(Qt.PointingHandCursor)
+                btn.setToolTip(tr("check_show_tip"))
+                btn.clicked.connect(lambda _c=False, r=result: self._show_outside(r))
+                h.addWidget(btn, 0, Qt.AlignTop)
+                self.check_show_btn = btn
             fix = self._check_fix(w, result)
             if fix is not None:
                 btn = QPushButton(tr("check_fix"))
@@ -8583,6 +8619,11 @@ class MainWindow(QMainWindow):
             self.warn_rows.addWidget(row)
         self.warn_box.show()
         self.cup_fix_btn.setVisible(len(self._check_fixes) > 1)
+
+    @staticmethod
+    def _is_outside_line(text, result) -> bool:
+        return bool(result and result[0] == "sla" and result[1].__dict__.get("_outside", (None, {}))[1]
+                    and text.startswith(tr("outside_layers").split("{")[0]))
 
     def _run_fix(self, fix, row):
         """One Fix button: the check list stays, that line goes, the others stay until the new slice."""

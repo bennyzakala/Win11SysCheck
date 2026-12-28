@@ -589,6 +589,8 @@ STRINGS = {
     "learn_sync_failed": ("הסנכרון נכשל: {}", "Sync failed: {}"),
     "learning_privacy_shared": ("הלמידה נשמרת במחשב. שיתוף בין המחשבים שלך עובר רק דרך ה-Firebase שלך, תחת החשבון שלך.", "Learning stays on this computer; sharing between your computers goes only through your own Firebase, under your account."),
     "check_fix": ("תקן", "Fix"),
+    "check_show": ("הצג", "Show"),
+    "check_show_tip": ("מציג את המודל על הפלטה, מסומן ומוכן להזזה", "Shows the model on the plate, chosen and ready to move"),
     "check_fix_tip": ("מבצע את התיקון וחותך מחדש לבדיקה", "Applies the fix and slices again to check"),
     "check_fixing": ("מתקן וחותך מחדש לבדיקה…", "Fixing and slicing again to check…"),
     "micron_unit": ("מיקרון", "µm"),

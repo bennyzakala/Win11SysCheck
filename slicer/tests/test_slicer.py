@@ -6320,6 +6320,96 @@ def test_the_profile_library_opens_after_the_gear_click_unwinds():
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
 
 
+def test_whose_raft_goes_past_the_plate():
+    """What is outside belongs to the model nearest to it: two at opposite sides are both found and the one
+    between them is not (one box round all of it named every model)."""
+    from shapely.geometry import box
+    from unislicer.scene import outside_owners, outside_shape, plate_rect
+    cfg = profiles.build_config("elegoo_mars3", "resin_standard", "sla_fast", {"support_enable": True})
+    x0, y0, x1, y1 = plate_rect(cfg)
+    part, cy = primitives.box(10, 10, 5), (y0 + y1) / 2
+    left, mid, right = (placed(part, x, cy) for x in (x0 + 6, (x0 + x1) / 2, x1 - 6))
+    over = outside_shape([box(x0 - 2, cy - 5, x0 + 11, cy + 5), box(x1 - 11, cy - 5, x1 + 2, cy + 5)], cfg)
+    assert outside_owners(over, [mid, left, right]) == [left, right]
+    # one raft under two models, past the edge beside only one of them; then beside both
+    near = placed(part, x0 + 6, cy + 11)
+    assert outside_owners(outside_shape([box(x0 - 2, cy - 5, x0 + 11, cy + 5)], cfg), [near, left, mid]) == [left]
+    assert outside_owners(outside_shape([box(x0 - 2, cy - 5, x0 + 11, cy + 16)], cfg), [near, left, mid]) == [near, left]
+    assert outside_owners(None, [mid]) == []
+
+
+def _raft_outside_check():
+    import time
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    from PySide6.QtWidgets import QApplication
+    app = QApplication([])
+    from unislicer.gui import main_window as mw
+    from unislicer.scene import plate_rect
+    told = []
+    mw.QMessageBox.warning = staticmethod(lambda *a, **k: told.append(a[2]))
+    w = mw.MainWindow()
+    app.processEvents()
+
+    def wait(what, seconds=90):
+        end = time.time() + seconds
+        while time.time() < end and not what():
+            app.processEvents()
+            time.sleep(0.01)
+        assert what()
+    a = w.add_mesh(primitives.box(14, 14, 8), "at_the_edge")
+    b = w.add_mesh(primitives.box(14, 14, 8), "inside")
+    w.settings.set_value("support_enable", True)
+    w.settings.set_value("sla_raft_type", "solid")
+    w._settings_now()
+    x0, y0, x1, y1 = plate_rect(w.settings.config())
+    a.name, b.name = "at_the_edge", "inside"
+    a.x += x0 + 0.3 - a.world_bounds()[0, 0]            # the model itself is on the plate, its raft is not
+    b.x, a.y, b.y = (x0 + x1) / 2, (y0 + y1) / 2, (y0 + y1) / 2
+    for o in (a, b):
+        lo, hi = o.mesh.bounds
+        o.support_points = np.array([[x, y, lo[2]] for x in np.linspace(lo[0] + 2, hi[0] - 2, 3)
+                                     for y in np.linspace(lo[1] + 2, hi[1] - 2, 3)])
+    w._objects_changed()
+    w.slice()
+    wait(lambda: w.result is not None and w.viewer.mode == "preview")
+    # the sliced view: the model itself pulses there, and only it
+    assert w.viewer._alert == {a.uid} and w.viewer._extra_uids == [a.uid, b.uid]
+    assert w.viewer._alert_lit(a.uid, (0, 0, 1)) != (0, 0, 1) and w.viewer._alert_lit(b.uid, (0, 0, 1)) == (0, 0, 1)
+    line = w._check_texts[[k for k, t in enumerate(w._check_texts) if "at_the_edge" in t][0]]
+    assert "inside" not in line.split(":")[-1]
+    w.check_show_btn.click()
+    app.processEvents()
+    assert w.viewer.mode == "prepare" and [o.uid for o in w.selected_objects()] == [a.uid] and w.result is not None
+    # another model moved: still marked; Send stops and says whose
+    b.x += 3
+    w._objects_changed()
+    app.processEvents()
+    assert w.viewer._alert == {a.uid}
+    res = w._exportable()
+    assert w._stop_outside(res) and "at_the_edge" in told[-1] and w.viewer._alert == {a.uid}
+    # moved in: no mark, and the old slice does not bring it back
+    a.x += 12
+    w._objects_changed()
+    app.processEvents()
+    assert not w.viewer._alert
+    w.slice()
+    wait(lambda: w.result is not None and w.viewer.mode == "preview")
+    assert not w.viewer._alert and w._outside_of_plate(w.result) is None
+    print("ok", flush=True)
+    _end_now()
+
+
+def test_the_model_whose_raft_goes_past_the_plate_is_marked_after_slicing(tmp_path):
+    """Benny 28.12: only the text was there. The model pulsed in the prepare view alone, and slicing goes to
+    the sliced view; any change on the plate took the mark away."""
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = "import sys; sys.path[:0] = ['.', 'tests']; import test_slicer; test_slicer._raft_outside_check()"
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path), UNISLICER_ISOLATED_SETTINGS="1")
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
 def test_an_off_plate_model_pulses_red_until_arranged_back():
     """Blocking a slice because a model is off the plate also pulses that model in a warning colour (on top of
     the warning text), and the pulse stops once the model is moved back on the plate."""

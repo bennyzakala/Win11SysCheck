@@ -405,7 +405,31 @@ def plate_region(cfg):
 
 
 def layers_outside(layers, cfg, tol: float = 0.05):
-    """(x0, y0, x1, y1) round what of the sliced layers - models, supports and raft - leaves the plate, or None.
+    """(x0, y0, x1, y1) round ``outside_shape``, or None."""
+    over = outside_shape(layers, cfg, tol)
+    return None if over is None else tuple(float(v) for v in over.bounds)
+
+
+def outside_owners(over, objects) -> list:
+    """The models whose print leaves the plate (``over``: ``outside_shape``): the ones nearest to its outline.
+    A raft and supports stay close round their own model, so what is outside is nearer to it than to any other
+    model - also when rafts are joined, and when parts at two sides of the plate go past it at once."""
+    import shapely
+
+    from .layout import footprint
+    objects = [o for o in objects if o.role != "cutter"]
+    if over is None or not objects:
+        return []
+    marks = shapely.points(shapely.get_coordinates(shapely.segmentize(over.boundary, 0.5)))
+    away = np.array([shapely.distance(footprint(o), marks) for o in objects])
+    of = np.bincount(np.argmin(away, axis=0), minlength=len(objects))
+    # a few points of one model's piece can lie nearer to its neighbour
+    return [o for o, n in zip(objects, of) if n > 0.05 * len(marks) / max(1, np.count_nonzero(of)) and n > 2] \
+        or [objects[int(np.argmax(of))]]
+
+
+def outside_shape(layers, cfg, tol: float = 0.05):
+    """What of the sliced layers - models, supports and raft - leaves the plate, seen from above, or None.
     Only the models were checked before slicing: a raft or supports past the edge were cut off by the screen
     without a word (the lab, 20.12: teeth came out with a flat strip where they went past the plate)."""
     import shapely
@@ -428,7 +452,7 @@ def layers_outside(layers, cfg, tol: float = 0.05):
     over = shapely.union_all([shapely.difference(g, keep) for g in geoms[out]])
     if over.is_empty or over.area < tol * tol:
         return None
-    return tuple(float(v) for v in over.bounds)
+    return over
 
 
 def plate_area(cfg):
