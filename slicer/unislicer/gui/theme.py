@@ -428,6 +428,9 @@ QCheckBox {{ spacing: 8px; background: transparent; }}
 QCheckBox::indicator {{ width: 36px; height: 20px; image: url(@ASSETS@/toggle_off.svg); }}
 QCheckBox::indicator:checked {{ image: url(@ASSETS@/toggle_on.svg); }}
 QCheckBox::indicator:disabled {{ image: url(@ASSETS@/toggle_disabled.svg); }}
+QTableView::indicator {{ width: 18px; height: 18px; image: url(@ASSETS@/box_off.svg); }}
+QTableView::indicator:checked {{ image: url(@ASSETS@/box_on.svg); }}
+QTableView::indicator:indeterminate {{ image: url(@ASSETS@/box_part.svg); }}
 
 QListWidget {{ background: transparent; border: none; padding: 2px; }}
 QListWidget::item {{ padding: 8px 10px; border-radius: 8px; margin: 1px 0; }}
@@ -472,7 +475,14 @@ def _asset_files() -> dict[str, str]:
     toggle = ('<svg xmlns="http://www.w3.org/2000/svg" width="36" height="20" viewBox="0 0 36 20">'
               '<rect x="0.5" y="0.5" width="35" height="19" rx="9.5" fill="{bg}" stroke="{border}"/>'
               '<circle cx="{cx}" cy="10" r="7" fill="{knob}"/></svg>')
+    # a tick in a table's row: the system's own empty box was a dark line on a dark row (Benny 28.12: not seen until ticked)
+    box = ('<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18">'
+           '<rect x="1.5" y="1.5" width="15" height="15" rx="4" fill="{bg}" stroke="{border}" stroke-width="1.8"/>{mark}</svg>')
+    mark = f'<path d="{{}}" fill="none" stroke="{ON_ACCENT}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>'
     return {
+        "box_off.svg": box.format(bg=SURFACE_2, border=TEXT_DIM, mark=""),
+        "box_on.svg": box.format(bg=ACCENT, border=TEXT, mark=mark.format("M5 9.3 7.8 12 13 6.3")),
+        "box_part.svg": box.format(bg=ACCENT, border=TEXT, mark=mark.format("M5.2 9h7.6")),
         "toggle_on.svg": toggle.format(bg=ACCENT, border=ACCENT, cx=26, knob="#ffffff"),
         "toggle_off.svg": toggle.format(bg=SURFACE_3, border=BORDER, cx=10, knob=TEXT_FAINT),
         "toggle_disabled.svg": toggle.format(bg=SURFACE, border=SURFACE_3, cx=10, knob=BORDER),

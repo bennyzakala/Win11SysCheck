@@ -274,7 +274,6 @@ SCHEMA: list[Setting] = [
       "Crowns / bridges: no supports on a wall steeper than (0 = up to 75°)", "°", 0.0, 80.0, 1.0),   # a printer's own
     S("sla_crown_lean", "float", 0.0, "internal", "sla", "גשר קדמי: הטיה לאחור עד (0 = ישר)",
       "Front bridges: lean back up to (0 = straight)", "°", 0.0, 60.0, 1.0),   # a printer's own (front_lean)
-    S("sla_crown_leaning", "bool", False, "internal", "sla", "גשר מוטה לאחור", "Bridge leaning back"),
     S("time_layer_extra", "float", 0.0, "internal", "sla", "זמן נוסף לשכבה (מדוד)",
       "Extra time per layer (measured)", "s", 0.0, 60.0, 0.01),       # what the printer takes beyond its own settings
     S("time_start_extra", "float", 0.0, "internal", "sla", "זמן נוסף להדפסה (מדוד)",
@@ -577,19 +576,16 @@ TYPE_RAFT_THICKNESS = {"model": 2.0, "model_u": 2.0, "die": 2.0}
 
 
 # A crown / bridge on a printer that keeps supports off its walls (sla_crown_steep). The lab, CS+ 28.12: teeth let go of
-# 0.35 mm tips 0.15 mm deep, most of them on the front of the teeth. Fewer spots are left under a tooth, so each holds
-# more (Benny chose 0.5 / 0.3 mm, 1.6 mm apart).
-CROWN_GRIP = {"sla_tip_diameter": 0.5, "sla_contact_depth": 0.3, "sla_support_spacing": 1.6}
-# Leaning back (front_lean), a front bridge shows the supports its whole inner side: at 1.6 mm twice as many. Fewer
-# and stronger ones hold it better (Benny chose 0.7 mm tips 2.5 mm apart from pictures, 28.12).
-CROWN_LEAN_GRIP = {"sla_tip_diameter": 0.7, "sla_contact_depth": 0.3, "sla_support_spacing": 2.5}
+# 0.35 mm tips 0.15 mm deep, most of them on the front of the teeth, while the same bridge held on 32 tips of 0.8 mm.
+# Few and strong (Benny chose it from pictures): every tip leaves a mark, and many of them spoil the tooth's shape.
+CROWN_GRIP = {"sla_tip_diameter": 0.8, "sla_contact_depth": 0.3, "sla_support_spacing": 4.0}
 
 
 def type_preset(values: dict) -> dict | None:
     """The supports the model type in ``values`` brings on that printer (None: no type)."""
     typed = MODEL_TYPE_PRESETS.get(values.get("sla_model_type"))
     if typed and values.get("sla_model_type") == "cb" and float(values.get("sla_crown_steep") or 0.0) > 0:
-        return {**typed, **(CROWN_LEAN_GRIP if values.get("sla_crown_leaning") else CROWN_GRIP)}
+        return {**typed, **CROWN_GRIP}
     return typed
 
 

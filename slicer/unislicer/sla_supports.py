@@ -244,7 +244,10 @@ CROWN_RING_STEP = 0.7      # x the support spacing: points along the ring (2.0 m
 CROWN_INNER_STEP = 1.3     # x the support spacing: points inside the ring (2.6 mm)
 CROWN_STEEP = -0.25        # a surface steeper than this (normal z) is a wall, not something to stand on
 CROWN_STEEP_NEAR = 0.5     # mm: CROWN_MINIMA_NEAR where the walls get none (sla_crown_steep): no wall support helps out
+CROWN_HELD = 0.8           # x the tip's width: or this far, for a wide tip (a point beside it only makes its mark bigger)
 CROWN_CROWD = 0.9          # mm: a point of the pattern this close to such a spot's own point is not needed
+CROWN_APART = 1.5          # x the tip's width: tips closer than this leave one big mark (that printer's crowns)
+CROWN_MIN_POINTS = 5       # and a single crown stands on this many there, if there is room under it
 CROWN_PERSIST = 0.4        # mm: a tooth is a bulge of the outline at least this much wider than its neck
 CROWN_LOW_BAND = 0.3     # mm over a tooth's lowest point: where it starts, held as closely as its ring
 CROWN_MINIMA_NEAR = 1.0  # mm: a cusp tip starting in mid-air further than this from the pattern gets its own point
@@ -469,6 +472,8 @@ def auto_support_points(mesh: Mesh, cfg: Config, report: dict | None = None) -> 
     need = _min_part_points(mesh, cfg)
     if _is_crown(cfg):
         pts = _crown_points(mesh, cfg, spacing, report)
+        if crown_steep(cfg) < CROWN_STEEP:
+            return _crown_enough(mesh, cfg, pts, report, spacing)
         if len(pts) >= need:
             return _crown_finish(mesh, cfg, pts, report, spacing, need)
     pts = _support_points_at(mesh, cfg, spacing, report)
@@ -515,13 +520,35 @@ def auto_support_points(mesh: Mesh, cfg: Config, report: dict | None = None) -> 
     return pts
 
 
+def _crown_apart(cfg: Config) -> float:
+    return CROWN_APART * float(cfg["sla_tip_diameter"])
+
+
+def _crown_enough(mesh: Mesh, cfg: Config, pts: np.ndarray, report: dict | None, spacing: float) -> np.ndarray:
+    """The crown pattern on a printer that keeps supports off the walls: a small crown with fewer than
+    CROWN_MIN_POINTS gets them closer together (never closer than CROWN_APART). A pointed one with no room for them
+    below stands on fewer: none goes up its sides (Benny 28.12; two canines held well on 4)."""
+    best = _crown_finish(mesh, cfg, pts, report, spacing, CROWN_MIN_POINTS)
+    if len(best) >= CROWN_MIN_POINTS:
+        return best
+    least = _crown_apart(cfg) / CROWN_RING_STEP
+    s = spacing
+    while s > least + 1e-6 and len(best) < CROWN_MIN_POINTS:
+        s = max(least, 0.8 * s)
+        more = _crown_finish(mesh, cfg, _crown_points(mesh, cfg, s, report), report, s, CROWN_MIN_POINTS)
+        if len(more) > len(best):
+            best = more
+    return best
+
+
 def _crown_finish(mesh: Mesh, cfg: Config, pts: np.ndarray, report: dict | None, spacing: float,
                   need: int) -> np.ndarray:
     """The crown pattern's points plus every spot where the part starts in mid-air (a cusp tip the pattern
     passed by), and - with a support zone - the points above it handed back to be marked, as for any part."""
     if cfg["sla_support_minima"]:
         extra = _island_minima(mesh, caster_for(mesh), cfg, pts,
-                               near=CROWN_STEEP_NEAR if crown_steep(cfg) < CROWN_STEEP else CROWN_MINIMA_NEAR)
+                               near=max(CROWN_STEEP_NEAR, CROWN_HELD * float(cfg["sla_tip_diameter"]))
+                               if crown_steep(cfg) < CROWN_STEEP else CROWN_MINIMA_NEAR)
         if len(extra) and cfg["sla_avoid_fit"]:
             extra = extra[~fitting_surface(mesh, extra)]
         if report is not None:
@@ -529,7 +556,7 @@ def _crown_finish(mesh: Mesh, cfg: Config, pts: np.ndarray, report: dict | None,
         if len(extra):
             if crown_steep(cfg) < CROWN_STEEP:   # the pattern's points right beside them give way: no bunch of tips
                 away = np.hypot(pts[:, None, 0] - extra[None, :, 0], pts[:, None, 1] - extra[None, :, 1]).min(axis=1)
-                pts = pts[away > CROWN_CROWD]
+                pts = pts[away > max(CROWN_CROWD, _crown_apart(cfg))]
             pts = np.vstack([pts, extra])
     marked = np.zeros((0, 3))
     zone = float(cfg.get("sla_support_zone", 0.0) or 0.0)

@@ -9795,10 +9795,11 @@ def test_crowns_on_the_cs_plus_get_a_1_mm_raft_3_mm_height_and_straight_supports
     assert hand.copy().update({"sla_model_type": "cb", "sla_elevation": 2.5})["sla_elevation"] == 2.5
 
 
-def test_crowns_on_the_cs_plus_are_held_from_below_by_stronger_tips():
-    """The lab 28.12: teeth let go of their supports, most of which stood on the front of the teeth. On the CS+ crowns and
-    bridges get none on a wall steeper than 50 degrees; 0.5 mm tips 0.3 mm deep, 1.6 mm apart, under them. Every other
-    printer and type stays; values set by hand win, the plate's own spacing does not (as before)."""
+def test_crowns_on_the_cs_plus_are_held_from_below_by_few_strong_tips():
+    """The lab 28.12: teeth let go of their supports, most of which stood on the front of the teeth, and every tip leaves
+    a mark on the tooth. On the CS+ crowns and bridges get none on a wall steeper than 50 degrees; 0.8 mm tips 0.3 mm
+    deep, 4 mm apart, under them (the bridge that fell held on such ones). Every other printer and type stays; values
+    set by hand win, the plate's own spacing does not (as before)."""
     import math
     from unislicer import primitives, profiles, sla_supports as ss
     from unislicer.settings import MODEL_TYPE_PRESETS
@@ -9811,14 +9812,14 @@ def test_crowns_on_the_cs_plus_are_held_from_below_by_stronger_tips():
             continue
         cb = cfg.copy().update({"sla_model_type": "cb"})
         if pid == "phrozen_sonic_cs_plus":
-            assert get(cb) == (0.5, 0.3, 1.6) and ss.crown_steep(cb) == pytest.approx(-math.cos(math.radians(50)))
+            assert get(cb) == (0.8, 0.3, 4.0) and ss.crown_steep(cb) == pytest.approx(-math.cos(math.radians(50)))
             for other in ("die", "gingiva", "splint_h"):
                 assert get(cb.copy().update({"sla_model_type": other})) == preset(other)
                 assert ss.crown_steep(cb.copy().update({"sla_model_type": other})) == ss.CROWN_STEEP
         else:
             assert get(cb) == preset("cb") and ss.crown_steep(cb) == ss.CROWN_STEEP, pid
     hand = profiles.build_config("phrozen_sonic_cs_plus", None, None, {"sla_tip_diameter": 0.4, "sla_support_spacing": 8.0})
-    assert get(hand.copy().update({"sla_model_type": "cb"})) == (0.4, 0.3, 1.6)
+    assert get(hand.copy().update({"sla_model_type": "cb"})) == (0.4, 0.3, 4.0)
     assert get(hand.copy().update({"sla_model_type": "cb", "sla_support_spacing": 2.5})) == (0.4, 0.3, 2.5)
     # a part that widens upwards at 60 degrees from the flat (a tooth's front), flat 6 mm wide below
     cfg = profiles.build_config("phrozen_sonic_cs_plus", None, None, {}).update({"sla_model_type": "cb"})
@@ -9827,6 +9828,17 @@ def test_crowns_on_the_cs_plus_are_held_from_below_by_stronger_tips():
     old = ss.auto_support_points(part, cfg.copy().update({"sla_crown_steep": 0.0}))
     out = lambda p: int((np.hypot(p[:, 0], p[:, 1]) > 3.3).sum())
     assert out(old) >= 5 and out(new) == 0 and len(new) >= 5
+    # a single crown: 5 at least if there is room under it, not in one bunch; a pointed one stands on fewer, none of them
+    # up its sides (Benny 28.12)
+    def closest(p):
+        d = np.hypot(p[:, None, 0] - p[None, :, 0], p[:, None, 1] - p[None, :, 1])
+        return float((d + 9 * np.eye(len(p))).min())
+    for size in (1.5, 2.2):
+        cone = ss.frustum(size, size + 2.5, 2.5 * math.tan(math.radians(62)), 48, 4.0, (0.0, 0.0))
+        pts = ss.auto_support_points(cone, cfg)
+        assert 5 <= len(pts) <= 9 and closest(pts) >= 0.6, (size, len(pts), closest(pts))
+    pts = ss.auto_support_points(ss.frustum(0.5, 3.0, 2.5 * math.tan(math.radians(62)), 48, 4.0, (0.0, 0.0)), cfg)
+    assert 1 <= len(pts) <= 5 and np.hypot(pts[:, 0], pts[:, 1]).max() < 0.8, pts
 
 
 def _leaning_bridge(units=4, name="XYZ-SOD260000001-044-P-12-22-4-00-_0"):
@@ -9846,8 +9858,8 @@ def _leaning_bridge(units=4, name="XYZ-SOD260000001-044-P-12-22-4-00-_0"):
 
 def test_front_bridges_lean_back_on_the_cs_plus():
     """Benny 28.12 (so he turns them by hand, it helps the print): on the CS+ a bridge of front teeth leans back until its
-    front no longer hangs over the plate, on fewer and stronger supports (0.7 mm tips, 2.5 mm apart); also one with
-    premolars (12-14) and a long one round the arch (44-35). Single crowns, back teeth and other printers stay straight."""
+    front no longer hangs over the plate, on the supports of any crown there; also one with premolars (12-14)
+    and a long one round the arch (44-35). Single crowns, back teeth and other printers stay straight."""
     from unislicer import front_lean, profiles
     from unislicer.scene import SceneObject
     for name, front in (("A-SOD260000001-044-P-13-23-6-A3-_5", True), ("A-SOD260000001-044-P-W168-32-43-5-A2-_4", True),
@@ -9870,18 +9882,18 @@ def test_front_bridges_lean_back_on_the_cs_plus():
     get = lambda o: (o.config(cfg)["sla_tip_diameter"], o.config(cfg)["sla_support_spacing"])
     o = SceneObject(bridge, bridge.name)
     o.apply_world_rotation(up)
-    assert get(o) == (0.5, 1.6)                          # straight: a crown's supports
+    assert get(o) == (0.8, 4.0)
     o.apply_world_rotation(front_lean.lean(bridge, o.matrix(), 35.0))
     m = o.matrix()[:3, :3]
     opening, front = m @ [0, 0, -1], m @ [0, -1, 0]
     assert opening[2] == pytest.approx(np.cos(np.radians(a)), abs=1e-6)
     assert front[2] == pytest.approx(np.sin(np.radians(a)), abs=0.02)       # the front comes up, not down
-    assert front_lean.leaning(bridge, m) and get(o) == (0.7, 2.5)
+    assert front_lean.leaning(bridge, m) and get(o) == (0.8, 4.0)
     turn = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
     o.apply_world_rotation(turn)
-    assert get(o) == (0.7, 2.5)                          # turned on the plate: the same
+    assert front_lean.leaning(bridge, o.matrix())        # turned on the plate: the same
     o.settings["sla_support_spacing"] = 2.0
-    assert get(o) == (0.7, 2.0)                          # set on the bridge by hand: it wins
+    assert get(o) == (0.8, 2.0)                          # set on the bridge by hand: it wins
     other = profiles.build_config("phrozen_sonic_xl_4k_plus", None, None, {})
     assert SceneObject(bridge, bridge.name, rotation=o.rotation.copy()).config(other)["sla_tip_diameter"] == 0.35
 
@@ -9909,7 +9921,7 @@ def test_front_bridges_lean_back_when_loaded_and_by_auto_orient():
             assert (0.8 < up(b) < 0.97) == leans and up(c) > 0.999, (printer, up(b), up(c))
             assert w._open_up([b, c]) == 0                    # nothing more to do
             if leans:
-                assert b.config(w.settings.config())["sla_tip_diameter"] == 0.7
+                assert b.config(w.settings.config())["sla_tip_diameter"] == 0.8
                 first = up(b)
                 b.apply_world_rotation(np.array([[1.0, 0, 0], [0, 0, -1.0], [0, 1.0, 0]]))
                 w._select_uid(b.uid); w.auto_orient_selected()
@@ -11574,8 +11586,8 @@ def test_models_get_their_supports_5_5_mm_apart():
         assert plate["sla_support_spacing"] == 8.0 and plate["sla_internal_spacing"] == 8.0, pr
         assert spacing("model", pr) == 7.0 and spacing("model_u", pr) == 7.0, pr
         assert spacing("die", pr) == 5.5, pr                 # the lab: dies stay as they were
-        # crowns on the CS+: 1.6 (Benny 28.12, with stronger tips under the teeth only)
-        assert spacing("cb", pr) == (1.6 if pr == "phrozen_sonic_cs_plus" else 2.0) and spacing("guide", pr) == 2.5, pr
+        # crowns on the CS+: 4 mm (Benny 28.12: few strong tips under the teeth only)
+        assert spacing("cb", pr) == (4.0 if pr == "phrozen_sonic_cs_plus" else 2.0) and spacing("guide", pr) == 2.5, pr
         # a spacing the user sets wins
         assert profiles.build_config(pr, None, None, {"sla_model_type": "model", "sla_support_spacing": 4.0})[
             "sla_support_spacing"] == 4.0
@@ -18664,6 +18676,42 @@ def test_choosing_a_printer_or_a_material_makes_no_hidden_setting_rows():
         assert row.editor_value() == 8.0
         p.search.setText("spacing"); app.processEvents()
         assert p._rows and set(p._rows.built) == set(p._rows)                   # the matches are all there
+        print("ok")
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _home = str(__import__("tempfile").mkdtemp())
+    env = dict(os.environ, HOME=_home, USERPROFILE=_home)
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=240, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def test_an_empty_tick_box_in_a_table_is_seen_in_every_theme():
+    """Jobs from ZOE: a case's empty tick box was a dark line on a dark row, not seen until it was ticked (Benny 28.12)."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QColor
+        from PySide6.QtWidgets import QApplication, QTableWidget, QTableWidgetItem
+        app = QApplication([])
+        from unislicer.gui import theme
+        for name in theme.THEME_NAMES:
+            theme.set_theme(name); theme.apply(app)
+            t = QTableWidget(3, 1); t.resize(200, 160); t.setShowGrid(False)
+            for r, s in enumerate((Qt.Unchecked, Qt.Checked, Qt.PartiallyChecked)):
+                it = QTableWidgetItem(); it.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled); it.setCheckState(s); t.setItem(r, 0, it)
+            t.clearSelection(); t.show(); app.processEvents()
+            looks = set()
+            for r in range(3):
+                box = t.visualItemRect(t.item(r, 0)); img = t.viewport().grab(box).toImage()
+                bg = img.pixelColor(img.width() - 3, img.height() // 2)
+                far = [abs(c.red() - bg.red()) + abs(c.green() - bg.green()) + abs(c.blue() - bg.blue())
+                       for c in (img.pixelColor(x, y) for x in range(24) for y in range(img.height()))]
+                assert sum(f > 150 for f in far) >= 30, (name, r, max(far), sum(f > 150 for f in far))
+                looks.add(bytes(img.copy(0, 0, 24, 24).constBits()))
+            assert len(looks) == 3, name
+            t.close()
         print("ok")
     ''')
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
