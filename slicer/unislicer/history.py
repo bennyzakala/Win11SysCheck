@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import getpass
+import functools
 import json
 import os
 import re
@@ -104,11 +105,13 @@ def doctor_of(path: str) -> str:
 
 def boxes_of(names) -> list:
     """The numbers of the lab's boxes (a letter and three digits: G259) in these file names; often not written there."""
-    out = []
-    for name in names:
-        stem = os.path.splitext((name or "").replace("\\", "/").rsplit("/", 1)[-1])[0]
-        out += re.findall(r"(?<![A-Za-z])([A-Z]\d{3})(?!\d)", stem)
-    return list(dict.fromkeys(out))
+    return list(dict.fromkeys(b for name in names for b in _boxes_in(name or "")))
+
+
+@functools.lru_cache(maxsize=20000)
+def _boxes_in(name: str) -> tuple:                   # asked of every file in the list at every letter typed
+    stem = os.path.splitext(name.replace("\\", "/").rsplit("/", 1)[-1])[0]
+    return tuple(re.findall(r"(?<![A-Za-z])([A-Z]\d{3})(?!\d)", stem))
 
 
 def in_names(text: str, names) -> bool:

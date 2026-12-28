@@ -184,16 +184,35 @@ def check_part(part: dict) -> str:
         return "size"
     want = (part.get("sha256") or "").lower()
     if want:
-        h = hashlib.sha256()
         try:
-            with open(path, "rb") as fh:
-                for block in iter(lambda: fh.read(1 << 20), b""):
-                    h.update(block)
+            now = (path, size, os.stat(path).st_mtime_ns)
+            got = _SUMS.get(now)
+            if got is None:
+                h = hashlib.sha256()
+                with open(path, "rb") as fh:
+                    for block in iter(lambda: fh.read(1 << 20), b""):
+                        h.update(block)
+                got = h.hexdigest()
+                if len(_SUMS) > 5000:
+                    _SUMS.clear()
+                _SUMS[now] = got
         except OSError:
             return "missing"
-        if h.hexdigest() != want:
+        if got != want:
             return "sha256"
     return ""
+
+
+_SUMS: dict = {}         # (path, size, time written) -> sha256: a file that did not change is not read again to check it
+
+
+def check_parts(parts: list[dict]) -> list[str]:
+    """``check_part`` of each, a few files at a time (24 files from the server, one after the other: 5 s)."""
+    from concurrent.futures import ThreadPoolExecutor
+    if len(parts) < 2:
+        return [check_part(p) for p in parts]
+    with ThreadPoolExecutor(4) as pool:
+        return list(pool.map(check_part, parts))
 
 
 # ---- what UniSlicer writes back --------------------------------------------------------------------------

@@ -2228,6 +2228,15 @@ class MainWindow(QMainWindow):
 
         def work():
             from concurrent.futures import ThreadPoolExecutor
+            from .. import parallel, ready
+            if parallel.pool() is not None and not parallel.busy():      # in the worker processes: threads here hold the window
+                got = parallel.run_chunks(ready.outline_job, [(Mesh(o.mesh.vertices, o.mesh.faces), o.world_matrix(), o.name)
+                                                              for o in todo], weights=[len(o.mesh.faces) + 1 for o in todo])
+                for o, (shape, memos) in zip(todo, got):
+                    layout.keep_footprint(o, *shape)
+                    for k, value in memos.items():
+                        o.mesh.__dict__.setdefault(k, (o.mesh.vertices, value))
+                return
             with ThreadPoolExecutor(max_workers=min(4, len(todo), os.cpu_count() or 1)) as ex:
                 list(ex.map(one, todo))
         try:
@@ -3436,6 +3445,8 @@ class MainWindow(QMainWindow):
             return
         self._move_btn_update()
         self._badge_update()
+        if self.plate_count() > 1:
+            self._ahead_soon()
         n, i = self.plate_count(), self.plate_index()
         png = None
         try:
@@ -5208,7 +5219,7 @@ class MainWindow(QMainWindow):
             self._added_in_job = []
             self._refresh_objects(select=[u for u in added if any(o.uid == u for o in self.objects)][-1:] or None)
 
-    PER_PART_CACHES = ("_support_cache", "_geometry_cache", "_column_maps", "_label_cache", "_slice_label_cache",
+    PER_PART_CACHES = ("_support_cache", "_geometry_cache", "_column_maps", "_ahead_tried", "_label_cache", "_slice_label_cache",
                        "_zone_ctx")
 
     def _forget_removed(self, uids: set):
@@ -9165,11 +9176,8 @@ class MainWindow(QMainWindow):
 
         def work(progress, cancelled):
             from .worker import yield_to_view
-            out = []
-            for uid, key, mesh, disp in jobs:
-                yield_to_view()                          # not while the view is being turned
-                out.append((uid, key, collision.ColumnMap(mesh.transform(disp)), disp[:3, 3].copy()))
-            return out
+            yield_to_view()                              # not while the view is being turned
+            return self._made_maps(jobs, cancelled)
 
         def done(res):
             cache = self.__dict__.setdefault("_column_maps", {})
@@ -9191,6 +9199,23 @@ class MainWindow(QMainWindow):
         task.failed.connect(lambda _m: finish())
         task.start()
 
+    @staticmethod
+    def _made_maps(jobs, cancelled=None) -> list:
+        """The collision maps asked for, [(uid, key, mesh, matrix)], several at once in the worker processes: one after the
+        other a full plate took ~5 s, and Slice waited for them."""
+        from .. import collision, parallel
+        args = [(Mesh(mesh.vertices, mesh.faces), disp) for _u, _k, mesh, disp in jobs]
+        if len(args) > 1 and not parallel.busy() and parallel.pool() is not None:
+            maps = parallel.run_chunks(collision.map_job, args, cancelled=cancelled,
+                                       weights=[len(a[0].faces) + 1 for a in args])
+        else:
+            maps = []
+            for a in args:
+                if cancelled is not None and cancelled():
+                    raise InterruptedError
+                maps.append(collision.map_job(*a))
+        return [(uid, key, m, disp[:3, 3].copy()) for (uid, key, _mesh, disp), m in zip(jobs, maps)]
+
     def _column_map(self, o: SceneObject):
         """Collision map of a part where it is drawn (cached per shape; moving only shifts it)."""
         from .. import collision
@@ -9204,6 +9229,11 @@ class MainWindow(QMainWindow):
         d = disp[:3, 3] - hit[2]
         return hit[1].shifted(d[0], d[1], d[2])
 
+    @staticmethod
+    def _pair_key(a, b, mesh_a, mesh_b, ma, mb) -> tuple:
+        return (a, b, id(mesh_a), id(mesh_b), ma[:3, :3].tobytes(), mb[:3, :3].tobytes(),
+                np.round(mb[:3, 3] - ma[:3, 3], 4).tobytes())
+
     def _close_look(self, a, b, spots, ask: list | None = None) -> bool:
         """Do two parts really touch, where the coarse maps say they may? Remembered while neither moves by itself.
         ``ask``: what is not known yet is put there instead of being worked out now (``_look_closer``)."""
@@ -9211,11 +9241,10 @@ class MainWindow(QMainWindow):
         by_uid = {o.uid: o for o in self.objects}
         oa, ob = by_uid[a], by_uid[b]
         ma, mb = self._display_matrix(oa), self._display_matrix(ob)
-        key = (a, b, id(oa.mesh), id(ob.mesh), ma[:3, :3].tobytes(), mb[:3, :3].tobytes(),
-               np.round(mb[:3, 3] - ma[:3, 3], 4).tobytes())
+        key = self._pair_key(a, b, oa.mesh, ob.mesh, ma, mb)
         known = self.__dict__.setdefault("_touch_known", {})
         if key not in known:
-            if len(known) > 500:
+            if len(known) > 5000:
                 known.clear()
             if ask is not None:
                 ask.append((key, oa.mesh, ma, ob.mesh, mb, spots))
@@ -9225,9 +9254,18 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _looked(asked, cancelled=None) -> dict:
-        from .. import collision
+        from .. import collision, parallel
         from .worker import yield_to_view
         out = {}
+        if len(asked) > 1 and not parallel.busy() and parallel.pool() is not None:
+            def only(m):                                 # without what is kept on the mesh
+                return Mesh(m.vertices, m.faces)
+            try:
+                got = parallel.run_chunks(collision.look_job, [(only(ma), xa, only(mb), xb, spots)
+                                                               for _k, ma, xa, mb, xb, spots in asked], cancelled=cancelled)
+            except InterruptedError:
+                return out
+            return {a[0]: hit for a, hit in zip(asked, got)}
         for key, mesh_a, ma, mesh_b, mb, spots in asked:
             if cancelled is not None and cancelled():
                 break                                    # closing: a pair can take a second
@@ -9268,8 +9306,7 @@ class MainWindow(QMainWindow):
             jobs = [(o.uid, self._column_map_key(o), o.mesh, self._display_matrix(o)) for o in parts
                     if not self._column_map_ready(o)]
             if jobs:
-                made = self._in_background(lambda: [(uid, key, collision.ColumnMap(mesh.transform(disp)),
-                                                     disp[:3, 3].copy()) for uid, key, mesh, disp in jobs])
+                made = self._in_background(lambda: self._made_maps(jobs))
                 cache = self.__dict__.setdefault("_column_maps", {})
                 for uid, key, cmap, at in made:
                     cache[uid] = (key, cmap, at)
@@ -9279,6 +9316,119 @@ class MainWindow(QMainWindow):
             if asked:
                 self.__dict__.setdefault("_touch_known", {}).update(self._in_background(lambda: self._looked(asked)))
         self._check_collisions()
+
+    # ---- the other plates, made ready while nothing else is asked for ------------------------------------
+    AHEAD_AT_ONCE = 2        # models worked on together: the other processors stay free for what the user does
+
+    def _placed_on(self, o: SceneObject, cfg) -> np.ndarray:
+        """``_display_matrix`` of a model on a plate that prints with ``cfg`` (another plate's printer)."""
+        m = o.world_matrix()
+        if (o.support_points is not None and cfg["technology"] == "sla" and not o.direct
+                and cfg["sla_process"] != "polyjet"):
+            m[2, 3] += o.lift(cfg)
+        return m
+
+    def _ahead_soon(self):
+        t = self.__dict__.get("_ahead_timer")
+        if t is None:
+            t = self._ahead_timer = QTimer(self)
+            t.setSingleShot(True)
+            t.timeout.connect(self._prepare_ahead)
+        t.start(1200)
+
+    def _prepare_ahead(self):
+        """The models of the plates not shown: what showing them, and Slice there, needs to know about them
+        (``ready.job``), a few at a time in the worker processes. A slice, a support build and a view that is being
+        turned go first."""
+        from .. import parallel, ready
+        from .viewer import Viewer
+        if self.__dict__.get("_closed") or not self.async_supports or self.plate_count() < 2 \
+                or _alive(self.__dict__.get("_ahead_task")):
+            return                                       # one round at a time; its end asks for the next
+        if getattr(self, "_long_job", 0) or self.viewer.interacting or parallel.busy() or self._sup_pending \
+                or getattr(self, "_sup_task", None) is not None or (self.task is not None and self.task.isRunning()):
+            self._ahead_soon()
+            return
+        light, n, here = Viewer.LOD_FACES // 2, self.plate_count(), self.plate_index()
+        tried, maps = self.__dict__.setdefault("_ahead_tried", {}), self.__dict__.setdefault("_column_maps", {})
+        todo = []
+        for k in sorted((k for k in range(n) if k != here), key=lambda k: (abs(k - here), k < here)):
+            cfg = None
+            parts = [o for o in self.plate_objects(k) if o.role != "cutter"]
+            for o in parts:
+                world = o.world_matrix()
+                key = (id(o.mesh), world[:3, :3].tobytes())
+                hit = maps.get(o.uid)
+                if tried.get(o.uid) == key or (hit is not None and hit[0] == key and ready.known(o, light)):
+                    continue
+                cfg = cfg if cfg is not None else self.plate_config(k)
+                todo.append((o, key, o.mesh, world, self._placed_on(o, cfg)))
+                if len(todo) >= self.AHEAD_AT_ONCE:
+                    break
+            if not todo and self._pairs_ahead(k, parts):
+                return
+            if todo:
+                break
+        if not todo:
+            return
+        args = [(m.vertices, m.faces, o.name or "", world, placed, light) for o, _k, m, world, placed in todo]
+
+        def done(results):
+            for (o, key, mesh, _w, placed), res in zip(todo, results or []):
+                if o.mesh is mesh:                       # not repaired or closed meanwhile
+                    ready.keep(o, res, light)
+                    maps[o.uid] = (key, res["map"], placed[:3, 3].copy())
+
+        for o, key, *_rest in todo:                      # asked once: one that fails is worked out when it is shown
+            tried[o.uid] = key
+        self._run_ahead(lambda progress, cancelled: ready.run(args, cancelled), done)
+
+    def _run_ahead(self, work, done):
+        from .worker import Task
+        task = self._ahead_task = Task(work, self)
+
+        def ended():
+            if self.__dict__.get("_ahead_task") is task:
+                self._ahead_task = None
+            task.deleteLater()
+            if not self.__dict__.get("_closed"):
+                self._ahead_timer.start(60)
+        task.succeeded.connect(done)
+        task.finished.connect(ended)
+        task.start()
+
+    def _pairs_ahead(self, k: int, parts: list) -> bool:
+        """Do models of plate ``k`` touch, where the coarse maps say they may? Asked ahead, once for the way they stand.
+        True when it started."""
+        from .. import collision
+        if not 1 < len(parts) <= 80:
+            return False
+        cfg, maps = self.plate_config(k), self._column_maps
+        at = {o.uid: (o.mesh, self._placed_on(o, cfg)) for o in parts}
+        stand = tuple((u, id(m), x.tobytes()) for u, (m, x) in at.items())
+        looked = self.__dict__.setdefault("_ahead_pairs", {})
+        if looked.get(k) == stand or any(o.uid not in maps for o in parts):
+            return False
+        looked[k] = stand
+        placed = {}
+        for u, (_m, x) in at.items():
+            _key, cmap, was = maps[u]
+            placed[u] = cmap.shifted(*(x[:3, 3] - was))
+        known = self.__dict__.setdefault("_touch_known", {})
+
+        def work(progress, cancelled):
+            asked = []
+
+            def close(a, b, spots):
+                (ma, xa), (mb, xb) = at[a], at[b]
+                key = self._pair_key(a, b, ma, mb, xa, xb)
+                if key not in known:
+                    asked.append((key, ma, xa, mb, xb, spots))
+                return False
+            collision.colliding_pairs(placed, 0.5, close)
+            return self._looked(asked, cancelled) if asked else {}
+        self._run_ahead(work, known.update)
+        return True
 
     def _check_collisions(self):
         """Parts touching or closer than 0.5 mm turn red, with a warning above the view."""
@@ -11389,7 +11539,7 @@ class MainWindow(QMainWindow):
                 t.wait(60000)
         for t in [self.task, getattr(self, "_sup_task", None), getattr(self, "_pre_task", None),
                   getattr(self, "_auto_island_task", None), getattr(self, "_grabcad_task", None),
-                  self.__dict__.get("_close_task")] \
+                  self.__dict__.get("_close_task"), self.__dict__.get("_ahead_task")] \
                 + list(getattr(self, "_close_tasks", []) or []):
             if t is not None and hasattr(t, "cancel") and t.isRunning():
                 try:
@@ -11424,7 +11574,7 @@ class MainWindow(QMainWindow):
         self._sup_pending.clear()                    # no new support builds; let a running one finish
         for t in (getattr(self, "_autosave_task", None), getattr(self, "_orient_task", None),
                   getattr(self, "_sup_task", None), getattr(self, "_colmap_task", None), self.__dict__.get("_close_task"),
-                  getattr(self, "_auto_island_task", None),
+                  self.__dict__.get("_ahead_task"), getattr(self, "_auto_island_task", None),
                   getattr(self, "_results_task", None), getattr(self, "_ends_task", None),
                   getattr(self, "_joints_task", None), getattr(self, "_thin_task", None),
                   getattr(self, "_grabcad_task", None),

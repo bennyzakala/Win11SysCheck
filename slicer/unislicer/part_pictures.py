@@ -32,18 +32,37 @@ def largest(meshes: list):
     return max(meshes, key=lambda m: float(np.prod(np.maximum(m.bounds[1] - m.bounds[0], 1e-3))))
 
 
+def draw_job(path: str) -> np.ndarray:
+    from .mesh import load_mesh
+    return plate_views.picture(largest(load_mesh(path)))
+
+
+def _drawn(path: str) -> np.ndarray:
+    """In a worker process while they have nothing else to do: on a thread of the window's own process, reading and drawing
+    a big file held the list up again and again."""
+    from concurrent.futures.process import BrokenProcessPool
+
+    from . import parallel
+    ex = None if parallel.busy() else parallel.pool()
+    if ex is not None:
+        try:
+            return ex.submit(draw_job, path).result(timeout=parallel.hang_limit())
+        except (BrokenProcessPool, RuntimeError, TimeoutError):
+            pass                             # the workers ended: here
+    return draw_job(path)
+
+
 def picture(part: dict) -> np.ndarray:
     """The file's picture (height x width x RGBA): the kept one, else drawn now and kept."""
     from PIL import Image
 
-    from .mesh import load_mesh
     path = _file(part)
     try:
         with Image.open(path) as img:
             return np.asarray(img.convert("RGBA")).copy()
     except (OSError, ValueError):
         pass
-    got = plate_views.picture(largest(load_mesh(part["path"])))
+    got = _drawn(part["path"])
     try:
         os.makedirs(folder(), exist_ok=True)
         tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"

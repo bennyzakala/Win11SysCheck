@@ -20534,6 +20534,9 @@ def _window_pills_check() -> None:
         """Open a window (its exec blocks) and do ``act(window)`` in it."""
         def go():
             d = app.activeModalWidget()
+            if d is None:                                # still reading its list from the server, on a thread
+                QTimer.singleShot(50, go)
+                return
             seen.append(d)
             try:
                 act(d)
@@ -20664,6 +20667,95 @@ def test_some_models_of_a_case_are_chosen_in_the_print_history(tmp_path):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
             "import test_slicer; test_slicer._history_choice_check(); print('ok', flush=True); test_slicer._end_now()")
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path), UNISLICER_ISOLATED_SETTINGS="1")
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def test_a_layout_finds_the_same_kind_of_place_and_forgets_its_notes():
+    """28.12: a full plate is laid out in half the time; what counts stays: the gap, the edge, nothing left out."""
+    from unislicer import layout, primitives
+    from unislicer.scene import SceneObject
+    assert [layout._quick_length(n) for n in (1, 7, 121, 211)] == [1, 8, 125, 216]
+    objs = [SceneObject.from_mesh(primitives.box(20 + 3 * i, 12 + i, 5, f"m{i}")) for i in range(7)]
+    opt = layout.LayoutOptions(spacing=1.0, margin=0.5, rotation="free")
+    assert layout.auto_layout(objs, (0.0, 0.0, 101.0, 67.0), opt) == [] and not opt.stencils
+    shapes = [layout.footprint(o) for o in objs]
+    assert min(a.distance(b) for i, a in enumerate(shapes) for b in shapes[:i]) >= 1.0 - layout.GAP_SLACK
+    for s in shapes:
+        x0, y0, x1, y1 = s.bounds
+        assert x0 >= 0.4 and y0 >= 0.4 and x1 <= 100.6 and y1 <= 66.6
+    # the outline of a turned box is the box itself
+    objs[0].apply_world_rotation(layout._z_rotation(30))
+    assert abs(layout._raster_outline(objs[0].world_mesh()).area - 240) < 15
+
+
+def test_files_from_zoe_are_checked_together_and_a_changed_one_again(tmp_path):
+    import hashlib
+    from unislicer import zoe
+    parts = []
+    for i in range(6):
+        p = tmp_path / f"f{i}.stl"
+        p.write_bytes(bytes([i]) * 5000)
+        parts.append({"path": str(p), "size": 5000, "sha256": hashlib.sha256(p.read_bytes()).hexdigest()})
+    parts[1]["size"] = 4999
+    parts[2]["sha256"] = "0" * 64
+    parts[3]["path"] += "x"
+    want = ["", "size", "sha256", "missing", "", ""]
+    assert zoe.check_parts(parts) == want == zoe.check_parts(parts)
+    (tmp_path / "f0.stl").write_bytes(b"z" * 5000)                    # same size, other contents, written later
+    os.utime(tmp_path / "f0.stl", ns=(1, 1))
+    assert zoe.check_parts(parts)[0] == "sha256" and zoe.check_parts([]) == []
+
+
+def _plates_ahead_check() -> None:
+    """Benny 28.12: a plate not shown yet is made ready in the background, so showing it and Slice there do not wait."""
+    import time
+    import numpy as np
+    from PySide6.QtWidgets import QApplication
+    from unislicer import collision, primitives
+    from unislicer.gui.main_window import MainWindow
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow()
+    w.async_supports = True
+    for i in range(5):
+        w.add_mesh(primitives.box(10 + i, 10, 5, f"m{i}"))
+    there = list(w.objects[2:])
+    w.move_to_plate(there, 1)
+    assert w.plate_index() == 0 and len(w.plate_objects(1)) == 3
+    a, b, c = there
+    a.x, a.y, b.x, b.y, c.x, c.y = 30, 30, 33, 30, 60, 60              # the first two one in the other
+    c.apply_world_rotation(np.array([[0.0, -1, 0], [1, 0, 0], [0, 0, 1]]))
+    w._column_maps = {}
+    w._ahead_tried = {}
+    w._ahead_soon()
+    end = time.time() + 120
+    while (w._ahead_timer.isActive() or w.__dict__.get("_ahead_task") is not None) and time.time() < end:
+        app.processEvents()
+        time.sleep(0.01)
+    from unislicer import parallel
+    if parallel.pool() is None:                          # no worker processes here: nothing is made ahead
+        return
+    assert all(o.uid in w._column_maps and o.mesh._watertight for o in there)
+    made = dict(w._column_maps)
+    w.switch_plate(1)
+    assert all(w._column_map_ready(o) for o in there)                 # nothing is worked out again
+    direct = collision.ColumnMap(c.mesh.transform(w._display_matrix(c)))
+    ready = w._column_map(c)
+    assert ready.shape == direct.shape and np.allclose(ready.lo, direct.lo) and np.allclose(ready.origin, direct.origin)
+    w._collisions_now()
+    assert all(w._column_maps[o.uid] is made[o.uid] for o in there)
+    assert {frozenset(p) for p in w._collision_pairs} == {frozenset((a.uid, b.uid))}
+    b.x = 90                                             # moved: the answer follows
+    w._collisions_now()
+    assert not w._collision_pairs
+
+
+def test_the_plates_not_shown_are_made_ready_in_the_background(tmp_path):
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
+            "import test_slicer; test_slicer._plates_ahead_check(); print('ok', flush=True); test_slicer._end_now()")
     env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path), UNISLICER_ISOLATED_SETTINGS="1")
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]

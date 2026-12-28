@@ -206,6 +206,16 @@ def close_look(a: Mesh, b: Mesh, spots: np.ndarray, clearance: float = 0.5) -> b
     return False
 
 
+def map_job(mesh: Mesh, matrix) -> ColumnMap:
+    """A part's map where ``matrix`` puts it, for the worker processes."""
+    return ColumnMap(mesh.transform(matrix))
+
+
+def look_job(a: Mesh, ma, b: Mesh, mb, spots) -> bool:
+    """``close_look`` for the worker processes, each part where its matrix puts it."""
+    return close_look(a.transform(ma), b.transform(mb), spots, 0.5)
+
+
 def colliding_pairs(maps: dict, clearance: float = 0.5, close=None) -> list[tuple]:
     """Pairs of keys whose parts touch. ``maps`` = {key: ColumnMap}; bounding boxes are checked first. ``close(key, key,
     spots)`` has the last word on a pair the coarse maps call touching (``close_look``)."""

@@ -4,7 +4,7 @@ where to gather them, sort order and filling the plate with copies."""
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import shapely
@@ -28,6 +28,7 @@ class LayoutOptions:
     spare_margin: float = 0.0     # part of ``margin`` given up when parts find no room
     other_corners: bool = True    # parts left: packed from the other corners too
     step: float = 0.0             # search grid for contour placement (mm); 0 = from the plate size
+    stencils: dict = field(default_factory=dict, repr=False, compare=False)     # the layout's own notes while it runs
 
 
 
@@ -36,36 +37,48 @@ def _raster_outline(m) -> Polygon:
     """The part's real outline seen from above (U-shaped dental arches nest), from a fine raster of its
     triangles; holes inside the outline are filled."""
     from PIL import Image, ImageDraw
-    t = m.triangles[:, :, :2]
-    if len(t) == 0:
+    if len(m.faces) == 0:
         return Polygon()
-    lo = t.reshape(-1, 2).min(axis=0)
-    hi = t.reshape(-1, 2).max(axis=0)
+    # corner by corner, not triangle by triangle: numpy is some 5 times quicker along the long side, and this is
+    # worked out again for every part a layout turns
+    xy = np.ascontiguousarray(m.vertices[:, :2])
+    p0, p1, p2 = xy[m.faces[:, 0]], xy[m.faces[:, 1]], xy[m.faces[:, 2]]
+    used_lo, used_hi = np.minimum(np.minimum(p0, p1), p2), np.maximum(np.maximum(p0, p1), p2)
+    lo = first = used_lo.min(axis=0)
+    hi = used_hi.max(axis=0)
     res = float(np.clip(max(hi - lo) / 500.0, 0.25, 1.0))      # 0.25 mm: far finer than the 2 mm gaps
     lo = lo - 2 * res
     w, h = (np.ceil((hi - lo) / res)).astype(int) + 2
-    tri = (t - lo) / res
     # a scan has hundreds of thousands of triangles smaller than a pixel: those just mark the pixels of
     # their corners (vectorised); only the bigger ones are drawn one by one
-    ext = (tri.max(axis=1) - tri.min(axis=1)).max(axis=1)
+    span = used_hi - used_lo
+    ext = np.maximum(span[:, 0], span[:, 1]) / res
+
+    def corners(which):
+        return (np.stack([p0[which], p1[which], p2[which]], axis=1) - lo) / res
     a = np.zeros((int(h), int(w)), dtype=bool)
     lim = [int(w) - 1, int(h) - 1]
     # every vertex (a scan's triangles are mostly under a pixel, so its vertices already cover it) ...
     # pixel k holds the points within half a pixel of k (rounding), so the outline errs equally both ways
-    vp = np.clip(np.rint((m.vertices[:, :2] - lo) / res).astype(np.int64), 0, lim)
+    vp = np.clip(np.rint((xy - lo) / res).astype(np.int64), 0, lim)
     a[vp[:, 1], vp[:, 0]] = True
     # ... plus edge midpoints and centres of the 1-2 px triangles, and the bigger ones drawn one by one
-    mid = tri[(ext > 1.0) & (ext <= 2.0)]
+    mid = corners((ext > 1.0) & (ext <= 2.0))
     if len(mid):
         samples = np.concatenate([(mid + mid[:, [1, 2, 0]]) / 2, mid.mean(axis=1, keepdims=True)], axis=1)
         pts = np.clip(np.rint(samples.reshape(-1, 2)).astype(np.int64), 0, lim)
         a[pts[:, 1], pts[:, 0]] = True
-    big = tri[ext > 2.0].reshape(-1, 6)
+    big = corners(ext > 2.0).reshape(-1, 6)
     if len(big):
         img = Image.new("1", (int(w), int(h)), 0)
         draw = ImageDraw.Draw(img)
-        for row in (big + 0.5).tolist():          # PIL pixel k spans [k, k+1): same centres as above
-            draw.polygon(row, fill=1, outline=1)
+        rows = (big + 0.5).tolist()               # PIL pixel k spans [k, k+1): same centres as above
+        try:                                      # straight to PIL's own drawing: its wrapper looks the colour up
+            for row in rows:                      # again for every triangle (half the time of an outline)
+                draw.draw.draw_polygon(row, 1, 1)
+        except (AttributeError, TypeError):       # another PIL
+            for row in rows:
+                draw.polygon(row, fill=1, outline=1)
         a |= np.asarray(img, dtype=bool)
     rects = []
     for y in np.flatnonzero(a.any(axis=1)):
@@ -79,7 +92,10 @@ def _raster_outline(m) -> Polygon:
                                       lo[0] + r[:, 2] * res, lo[1] + r[:, 3] * res)).simplify(res * 0.6)
     out = shapely.union_all([Polygon(p.exterior) for p in getattr(g, "geoms", [g]) if not p.is_empty])
     # never wider than the part itself
-    return out.intersection(shapely.box(*t.reshape(-1, 2).min(axis=0), *hi))
+    return out.intersection(shapely.box(*first, *hi))
+
+
+KEPT_TURNS = 32          # outlines kept per part: a layout tries 24 turns, from each corner again (they are small)
 
 
 def _footprint_store(o: SceneObject) -> dict:
@@ -115,7 +131,7 @@ def footprint_job(mesh, mat) -> tuple:
 def keep_footprint(o: SceneObject, key, shape) -> None:
     store = _footprint_store(o)
     if key not in store:
-        if len(store) > 9:
+        if len(store) > KEPT_TURNS:
             store.pop(next(k for k in store if k != "_v"))
         store[key] = (shape,)
 
@@ -141,7 +157,7 @@ def footprint(o: SceneObject) -> Polygon:
         if shape.is_empty:
             shape = MultiPoint(m.vertices[:, :2]).convex_hull
         hit = (affinity.translate(shape, -mat[0, 3], -mat[1, 3]),)
-        if len(store) > 9:                       # the latest few turns of this part
+        if len(store) > KEPT_TURNS:              # the latest turns of this part
             store.pop(next(k for k in store if k != "_v"))
         store[key] = hit
     return affinity.translate(hit[0], mat[0, 3], mat[1, 3])
@@ -374,6 +390,18 @@ def part_gap(o, spacing: float) -> float:
     return max(spacing, CROWN_GAP) if t == "cb" else spacing
 
 
+def _quick_length(n: int) -> int:
+    """The next length the Fourier transform is quick at (2, 3 and 5 only): a prime one takes several times longer."""
+    while True:
+        k = n
+        for p in (2, 3, 5):
+            while k % p == 0:
+                k //= p
+        if k == 1:
+            return n
+        n += 1
+
+
 GAP_SLACK = 0.1          # mm: the raster outline errs outwards by more than this
 
 
@@ -414,30 +442,39 @@ def _place_contour(objs, fixed, rect, opt: LayoutOptions, region=None) -> list[S
     target = {"center": ((rx0 + rx1) / 2, (ry0 + ry1) / 2), "front_left": (rx0, ry0), "back_left": (rx0, ry1),
               "front_right": (rx1, ry0), "back_right": (rx1, ry1)}.get(opt.anchor, ((rx0 + rx1) / 2, (ry0 + ry1) / 2))
     prints = {o.uid: footprint(o) for o in objs}
+    FH, FW = _quick_length(H), _quick_length(W)    # the cells past the plate stay empty and are not read
+    stencils = opt.stencils                        # each part's shape at each turn, for the other corners too
     failed = []
     down = [(o, footprint(o)) for o in fixed]
 
     def put(o, extra) -> bool:                     # ``extra``: mm more round the part than half its gap
         base = prints[o.uid]
         c = tuple(np.asarray(base.centroid.coords[0]))
-        occ_f = np.fft.rfft2((occ | edge(half(o))).astype(np.float32))
+        occ_f = np.fft.rfft2((occ | edge(half(o))).astype(np.float32), s=(FH, FW))
         best = None
         grown = with_raft_tab(o, base, 0.0).buffer(half(o) + extra, quad_segs=4)   # grown once; a turn of it is the same
+        turn = o.world_matrix()[:3, :3].round(6).tobytes()
         raft = None
         if real_raft:                    # a part with a raft type of its own: the whole margin round it
             own = (getattr(o, "settings", None) or {}).get("sla_raft_type")
             raft = (raft_reach(o) if own in (None, "", "solid_lite") else base.buffer(opt.raft_slack)).convex_hull
         for ang in _rotations(opt.rotation):
-            shape = affinity.rotate(grown, ang, origin=c) if ang else grown
-            sx0, sy0, sx1, sy1 = shape.bounds
-            mw, mh = int(math.ceil((sx1 - sx0) / res)) + 1, int(math.ceil((sy1 - sy0) / res)) + 1
-            if mw > W or mh > H:
+            key = (id(o.mesh.vertices), turn, bool(o.__dict__.get("raft_tab")), round(half(o) + extra, 6), ang, FH, FW, res)
+            kept = stencils.get(key)
+            if kept is None:
+                shape = affinity.rotate(grown, ang, origin=c) if ang else grown
+                bx = shape.bounds
+                mw, mh = int(math.ceil((bx[2] - bx[0]) / res)) + 1, int(math.ceil((bx[3] - bx[1]) / res)) + 1
+                spectrum = None
+                if mw <= W and mh <= H:            # its own rows only: the others are empty
+                    m = _mask(shape, bx[0], bx[1], res, mw, mh).astype(np.float32)
+                    spectrum = np.conj(np.fft.fft(np.fft.rfft(m, n=FW, axis=1), n=FH, axis=0))
+                kept = stencils[key] = (tuple(np.subtract(bx, (*c, *c))), mw, mh, spectrum, o.mesh.vertices)
+            (sx0, sy0, sx1, sy1), (mw, mh, spectrum) = np.add(kept[0], (*c, *c)).tolist(), kept[1:4]
+            if spectrum is None:
                 continue
-            m = _mask(shape, sx0, sy0, res, mw, mh)
-            pad = np.zeros((H, W), dtype=np.float32)
-            pad[:m.shape[0], :m.shape[1]] = m
-            overlap = np.fft.irfft2(occ_f * np.conj(np.fft.rfft2(pad)), s=(H, W))
-            ok = overlap[:H - mh + 1, :W - mw + 1] < 0.5
+            rows = np.fft.ifft(occ_f * spectrum, axis=0)[:H - mh + 1]
+            ok = np.fft.irfft(rows, n=FW, axis=1)[:, :W - mw + 1] < 0.5
             if raft is not None:
                 bx0, by0, bx1, by1 = (affinity.rotate(raft, ang, origin=c) if ang else raft).bounds
                 px, py = x0 + np.arange(ok.shape[1]) * res - sx0, y0 + np.arange(ok.shape[0]) * res - sy0
@@ -533,6 +570,13 @@ def auto_layout(objects: list[SceneObject], plate, opt: LayoutOptions,
                 selected: list[SceneObject] | None = None) -> list[SceneObject]:
     """Lay out parts on ``plate``: a rectangle (x0, y0, x1, y1) or a round / ring shape (shapely). When some
     find no room, once more with ``spare_margin`` less at the edge. Returns the parts not placed."""
+    try:
+        return _with_spare(objects, plate, opt, selected)
+    finally:
+        opt.stencils.clear()
+
+
+def _with_spare(objects, plate, opt: LayoutOptions, selected) -> list[SceneObject]:
     if opt.spare_margin <= 0:
         return _auto_layout(objects, plate, opt, selected)
     start = [(o, o.state()) for o in objects]
@@ -722,6 +766,7 @@ def fill_plate(objects: list[SceneObject], source: SceneObject, plate, opt: Layo
         if rest:
             break
         added.append(dup)
+    opt.stencils.clear()
     return added
 
 

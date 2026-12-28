@@ -37,6 +37,15 @@ def roots(store) -> tuple[str, str]:
             str(store.value("zoe_status", "") or "") or zoe.DEFAULT_STATUS)
 
 
+def _manifest(root: str, day):
+    """ZOE's list of that day, or the ZoeError that says why there is none: handed over, since an error raised on a
+    background thread is written down as a fault of the program."""
+    try:
+        return zoe.read_manifest(root, day)
+    except zoe.ZoeError as e:
+        return e
+
+
 def parts_text(parts: list) -> str:
     bits = []
     for kind, n in zoe.parts_summary(parts).items():
@@ -383,18 +392,19 @@ class ZoeDialog(Shrinks, QDialog):
             self._read_all_days(root, status_root)
             return
         folder = zoe.day_folder(root, day)
-        try:
-            manifest = zoe.read_manifest(root, day)
-        except zoe.ZoeError as e:
+        manifest, status = self.mw._in_background(lambda: (_manifest(root, day), zoe.read_status(status_root, day)))
+        if self.current_day() != day:                        # another day was chosen meanwhile
+            return
+        if isinstance(manifest, zoe.ZoeError):
             self.rows = []
-            self.source.setText(tr("zoe_err_" + str(e)).format(folder))
+            self.source.setText(tr("zoe_err_" + str(manifest)).format(folder))
             self._departments([])
             self._fill()
             return
         self.rows = zoe.job_rows(manifest)
         self.pristine = {r["sod"]: copy.deepcopy(r) for r in self.rows}
         self.order = {r["sod"]: i for i, r in enumerate(self.rows)}
-        self.status = zoe.read_status(status_root, day)
+        self.status = status
         when = zoe.local_hhmm(manifest.get("written_at", ""))
         n = sum(1 for r in self.rows if r["resin"])
         self.source.setText(tr("zoe_source").format(day.strftime("%d.%m.%Y"), "⁦" + folder + "⁩", when, n))
@@ -432,11 +442,8 @@ class ZoeDialog(Shrinks, QDialog):
         the filters and what was ticked stay. The printer and resin are the main window's now."""
         root, status_root = roots(self.store)
         day = self.current_day() or self.made_on
-        try:
-            manifest = zoe.read_manifest(root, day)
-        except zoe.ZoeError:
-            manifest = None
-        if manifest is not None:
+        manifest = self.mw._in_background(lambda: _manifest(root, day))
+        if not isinstance(manifest, zoe.ZoeError):
             now, every = zoe.job_rows(manifest), self.tick_state() == "all"
             known = {r.get("case") or r["sod"]: r for r in self.rows if self.day_of(r) == day}
             for r in now:
@@ -475,15 +482,14 @@ class ZoeDialog(Shrinks, QDialog):
         """What the lab's computers did with the cases listed, read again."""
         root, day = roots(self.store)[1], self.current_day()
         if day is not None:
-            self.status = zoe.read_status(root, day)
+            self.status = self.mw._in_background(lambda: zoe.read_status(root, day))
             return
-        read = {}
-        for r in self.rows:
-            if r["sod"] in self.status or r.get("loaded_now"):
-                d = r["day"]
-                read[d] = read[d] if d in read else zoe.read_status(root, d)
-                if r["case"] in read[d]:
-                    self.status[r["sod"]] = read[d][r["case"]]
+        rows = [r for r in self.rows if r["sod"] in self.status or r.get("loaded_now")]
+        days = {r["day"] for r in rows}
+        read = self.mw._in_background(lambda: {d: zoe.read_status(root, d) for d in days})
+        for r in rows:
+            if r["case"] in read[r["day"]]:
+                self.status[r["sod"]] = read[r["day"]][r["case"]]
 
     def _kinds(self):
         """The model types in the day's list, to show only one of them."""
@@ -980,6 +986,7 @@ class ZoeDialog(Shrinks, QDialog):
 
         def work():
             groups, bad = [], []
+            zoe.check_parts([p for r in rows for p in r["parts"]])      # together; each answer is remembered below
             for r in rows:
                 items = []
                 for p in r["parts"]:
@@ -1100,19 +1107,25 @@ class ZoeDialog(Shrinks, QDialog):
         "main" = without its dies / "dies") onto the main window's plate straight from the server. False when
         nothing could be loaded."""
         paths, info, bad, partial, days, loaded = [], {}, [], {}, {}, set()
+
+        def goes(p, part) -> bool:                # else it goes with another plate, with the rest of the case
+            die = p.get("kind") in zoe.DIE_KINDS
+            return not ((part == "main" and die) or (part == "dies" and not die) or
+                        (isinstance(part, list) and p["path"] not in part))
+
+        def parts_of(case) -> list:
+            r = self.row_of(case)
+            return [] if r is None else r["parts"] or (self.pristine.get(case) or {}).get("parts", [])
+        asked = [p for case, part in entries for p in parts_of(case) if goes(p, part)]
+        found = {id(p): why for p, why in zip(asked, self.mw._in_background(lambda: zoe.check_parts(asked)))}
         for case, part in entries:
             r = self.row_of(case)
             if r is None:
                 continue
-            parts = r["parts"] or (self.pristine.get(case) or {}).get("parts", [])
-            for p in parts:
-                die = p.get("kind") in zoe.DIE_KINDS
-                if (part == "main" and die) or (part == "dies" and not die) or \
-                        (isinstance(part, list) and p["path"] not in part):
-                    continue                      # the rest of the case goes with another plate
-                if p["path"] in info:
+            for p in parts_of(case):
+                if p["path"] in info or not goes(p, part):
                     continue
-                why = zoe.check_part(p)
+                why = found[id(p)] if id(p) in found else zoe.check_part(p)
                 if why:
                     bad.append((case, p["path"], why))
                     continue
