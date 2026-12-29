@@ -757,6 +757,7 @@ STRINGS = {
     "fl_job": ("שם העבודה", "Job name"),
     "fl_now": ("הדפס מיד", "Print now"),
     "fl_queue": ("הוסף לתור של המדפסת", "Add to the printer's queue"),
+    "fl_send_tip": ("שלח את המודלים למדפסת Formlabs דרך PreForm. אין צורך לפרוס: PreForm פורס ומייצר את התמיכות", "Send the models to a Formlabs printer through PreForm. No slicing is needed: PreForm slices and makes the supports"),
     "fl_send": ("שלח", "Send"),
     "flp_show": ("הצג לפני שליחה", "Look before sending"),
     "flp_show_tip": ("PreForm מכין את הפלטה עם הרפסודה והתמיכות, ורואים אותה מכל הצדדים. שום דבר לא נשלח עד שלוחצים על שליחה",

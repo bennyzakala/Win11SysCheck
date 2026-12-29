@@ -2047,6 +2047,7 @@
  "{} support points": "{} نقطة دعم",
  "Drag = turn · wheel = zoom · right button = move · double click = fit": "سحب = تدوير · العجلة = تكبير · الزر الأيمن = تحريك · نقر مزدوج = الكل",
  "Send this plate": "أرسل هذه المنصة",
+ "Send the models to a Formlabs printer through PreForm. No slicing is needed: PreForm slices and makes the supports": "أرسل النماذج إلى طابعة Formlabs عبر PreForm. لا حاجة للتقطيع: PreForm يقطّع وينشئ الدعامات",
  "The plate is ready. If no choice changes, exactly the plate you saw is sent": "المنصة جاهزة. إذا لم يتغير أي اختيار تُرسل المنصة التي رأيتها تمامًا",
  "PreForm could not draw the plate: {}": "لم يتمكن PreForm من رسم المنصة: {}",
  "The supports here are UniSlicer's. When sent to the {}, PreForm makes another raft and supports": "الدعامات هنا من UniSlicer. عند الإرسال إلى {} ينشئ PreForm قاعدة ودعامات أخرى",

@@ -6848,6 +6848,45 @@ def test_a_formlabs_plate_is_looked_at_and_sent_as_it_was_seen(tmp_path):
         srv.close()
 
 
+def test_send_needs_no_slice_on_a_formlabs_printer_only(tmp_path):
+    """PreForm slices the models itself, so Send is on as soon as there is one (Benny 29.12); Export, and Send on
+    every other resin printer, still wait for a slice."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os, sys
+        sys.path.insert(0, "tests")
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer import primitives
+        from unislicer.gui.main_window import MainWindow
+        w = MainWindow(); w.store.setValue("preslice", "false"); app.processEvents()
+        opened = []
+        w.send_to_formlabs = lambda: opened.append(1)
+        def on(pid):
+            w.settings.select_printer(pid); w._settings_now(); app.processEvents()
+            assert w.settings.printer_id == pid
+            return w.send_btn.isEnabled(), w.export_btn.isEnabled()
+        assert on("formlabs_form4bl") == (False, False)             # an empty plate
+        o = w.add_mesh(primitives.box(20, 20, 5)); app.processEvents()
+        assert on("formlabs_form4bl") == (True, False)
+        assert "Formlabs" in w.send_btn.toolTip()
+        w.send_btn.click(); assert opened == [1]
+        assert on("phrozen_sonic_cs_plus") == (False, False)
+        assert "Formlabs" not in w.send_btn.toolTip()
+        assert on("formlabs_form4b") == (True, False)
+        w.objects.clear(); w._objects_changed(); app.processEvents()
+        assert not w.send_btn.isEnabled()
+        print("ok", flush=True)
+        from test_slicer import _end_now; _end_now()
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=240, env=env,
+                       encoding="utf-8", errors="replace")
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
 def test_the_plate_says_that_a_form_4b_gets_other_supports(tmp_path):
     """The supports drawn on a Form 4B / 4BL plate are UniSlicer's, PreForm makes others: said over the plate."""
     import subprocess, sys, textwrap

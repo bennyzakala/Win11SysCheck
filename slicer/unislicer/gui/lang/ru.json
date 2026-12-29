@@ -2047,6 +2047,7 @@
  "{} support points": "Точек поддержки: {}",
  "Drag = turn · wheel = zoom · right button = move · double click = fit": "Перетаскивание = поворот · колесо = масштаб · правая кнопка = сдвиг · двойной щелчок = всё",
  "Send this plate": "Отправить эту платформу",
+ "Send the models to a Formlabs printer through PreForm. No slicing is needed: PreForm slices and makes the supports": "Отправить модели на принтер Formlabs через PreForm. Нарезка не нужна: PreForm сам нарезает и создаёт поддержки",
  "The plate is ready. If no choice changes, exactly the plate you saw is sent": "Платформа готова. Если ничего не менять, отправится именно та, которую вы видели",
  "PreForm could not draw the plate: {}": "PreForm не смог нарисовать платформу: {}",
  "The supports here are UniSlicer's. When sent to the {}, PreForm makes another raft and supports": "Поддержки здесь — от UniSlicer. При отправке на {} PreForm создаёт другие рафт и поддержки",

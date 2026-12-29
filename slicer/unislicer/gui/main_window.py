@@ -2346,6 +2346,9 @@ class MainWindow(QMainWindow):
     def _is_stratasys(self) -> bool:
         return profiles.load("printers").get(self.settings.printer_id, {}).get("vendor") == "Stratasys"
 
+    def _is_formlabs(self) -> bool:
+        return profiles.load("printers").get(self.settings.printer_id, {}).get("vendor") == "Formlabs"
+
     def _join_dentures(self, objs, allow_open: bool = False) -> list:
         """A printer that prints a denture in one go (PolyJet): its base and teeth, separate files in the same
         coordinates, become one model exactly as designed, each still with its own shade - laid out as separate
@@ -5060,7 +5063,7 @@ class MainWindow(QMainWindow):
         self.wait_supports()
 
     def _can_send(self) -> bool:
-        if profiles.load("printers").get(self.settings.printer_id, {}).get("vendor") == "Formlabs":
+        if self._is_formlabs():
             return True
         try:
             from .. import network
@@ -7709,7 +7712,7 @@ class MainWindow(QMainWindow):
         self.export_btn.setToolTip(tr("export_sla") if tech == "sla" else tr("export_gcode"))
         gc = self._is_stratasys()                # takes jobs only through its own program
         self.send_btn.set_face("cube" if gc else "wifi", tr("gc_btn") if gc else tr("net_send_btn"))
-        self.send_btn.setToolTip(tr("gc_tip") if gc else tr("net_send_tip"))
+        self.send_btn.setToolTip(tr("gc_tip") if gc else tr("fl_send_tip" if self._is_formlabs() else "net_send_tip"))
         self._update_export()
         self._update_overhang()
         self._objects_changed(refresh_list=False)
@@ -8058,6 +8061,8 @@ class MainWindow(QMainWindow):
         self.export_btn.setEnabled(ok)
         if self._is_stratasys():                 # GrabCAD Print slices by itself: no slice of ours is needed
             ok = any(o.role != "cutter" for o in self.objects) and not self._opening_grabcad()
+        elif self._is_formlabs():                # so does PreForm, with supports of its own (Benny 29.12)
+            ok = any(o.role != "cutter" for o in self.objects)
         self.send_btn.setEnabled(ok)
 
     def _outside_of_plate(self, result):
@@ -11456,7 +11461,7 @@ class MainWindow(QMainWindow):
 
         from .. import network
         from .network_dialog import NetworkDialog, SendDialog, lang
-        if profiles.load("printers").get(self.settings.printer_id, {}).get("vendor") == "Formlabs":
+        if self._is_formlabs():
             self.send_to_formlabs()                 # Formlabs printers take jobs only through PreForm
             return
         if self._is_stratasys():
