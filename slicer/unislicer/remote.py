@@ -30,7 +30,9 @@ import urllib.parse
 import urllib.request
 from typing import Callable
 
-from . import network, profiles
+from . import certs, network, profiles
+
+certs.install()
 
 STATE_FILE = "remote.json"
 BUILTIN_CONFIG = os.path.join(os.path.dirname(__file__), "remote_config.json")

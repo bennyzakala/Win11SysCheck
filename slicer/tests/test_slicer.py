@@ -21073,3 +21073,46 @@ def test_the_plates_not_shown_are_made_ready_in_the_background(tmp_path):
     env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path), UNISLICER_ISOLATED_SETTINGS="1")
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+# Two made-up certificates of one test authority: good until 2120, and one that ended on 15.9.2025.
+GOOD_CERT = (
+    "MIIBWzCCAQKgAwIBAgIUETHe21MbzumhqUvqJcGcrrLycocwCgYIKoZIzj0EAwIwEzERMA8GA1UEAwwITmV3IFJvb3QwIBcNMjAw"
+    "MTAxMDAwMDAwWhgPMjEyMDAxMDEwMDAwMDBaMBMxETAPBgNVBAMMCE5ldyBSb290MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE"
+    "tM1QvoKTMSfW48pIoqJiTKFvQM9IXKTVIqe9OealYRtue/ZTdpO6+kS7T/Vri6sjseVinD5Xe3d9oyQOtgd6S6MyMDAwDwYDVR0T"
+    "AQH/BAUwAwEB/zAdBgNVHQ4EFgQUs6mATbgZ2ysE9V0cEAYMhJV+7/8wCgYIKoZIzj0EAwIDRwAwRAIgFTdiA3WFTw8GpV3Lz2Nc"
+    "E7eZXqzkLzsA0xYwRLXKrUECIGuI6Z9aVWcCtilL3TxqXZxoyipuP+/Va8aa3U94KzoA"
+)
+OLD_CERT = (
+    "MIIBZzCCAQ2gAwIBAgIBFDAKBggqhkjOPQQDAjATMREwDwYDVQQDDAhOZXcgUm9vdDAeFw0yMDAxMDEwMDAwMDBaFw0yNTA5MTUw"
+    "MDAwMDBaMBIxEDAOBgNVBAMMB1Jvb3QgWDIwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAATeo7GGrYZLyv6qwupi6dfvk9qQholh"
+    "40PSiVFT6USImJBZqrofitmf2opgHlL7Q4guv9GcAlUKjYEi2k5IKf7wo1MwUTAPBgNVHRMBAf8EBTADAQH/MB0GA1UdDgQWBBQj"
+    "WmDLuJNDKMgICpDFoUUClf+UGzAfBgNVHSMEGDAWgBSzqYBNuBnbKwT1XRwQBgyElX7v/zAKBggqhkjOPQQDAgNIADBFAiB9Nt2d"
+    "n6SYlfxwyfTTAgITAa6bnxTWO7RNuV51/oV9pAIhAIYfk/cDxCHhOnYqMBM0bZ9ucntjqA105efnuDXtLj8v"
+)
+
+
+def test_an_expired_certificate_left_in_windows_does_not_stop_the_update_check(monkeypatch):
+    """One computer (29.12): Windows still had an old copy of "ISRG Root X2" that had expired, and the update check
+    stopped with "certificate has expired" though GitHub's certificate was good. Expired copies are left out; the
+    checks themselves stay on. A real date problem is told in words."""
+    import base64
+    import ssl
+    import sys
+    from unislicer import certs, updater                                                   # noqa: F401
+    from unislicer.gui.main_window import MainWindow
+    good, old = base64.b64decode(GOOD_CERT), base64.b64decode(OLD_CERT)
+    assert certs.without_expired([old, good]) == [good]
+    ctx = certs.context()
+    assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname
+    if sys.platform == "win32":
+        monkeypatch.setattr(ssl, "enum_certificates",
+                            lambda store: [(old if store == "CA" else good, "x509_asn", True)])
+        made = certs._make()
+        assert good in made.get_ca_certs(True) and old not in made.get_ca_certs(True)
+        assert made.verify_mode == ssl.CERT_REQUIRED and made.check_hostname
+    import urllib.request
+    assert any(isinstance(h, certs._Https) for h in urllib.request._opener.handlers)
+    said = MainWindow._upd_failed_text("URLError: certificate verify failed: certificate has expired (_ssl.c:1010)")
+    assert "_ssl" not in said and "Windows" in said
+    assert "timed out" in MainWindow._upd_failed_text("URLError: timed out")

@@ -633,6 +633,7 @@ STRINGS = {
     "upd_latest": ("יש לך את הגרסה האחרונה", "You have the latest version"),
     "upd_source": ("התוכנה רצה מקוד המקור - אין בדיקת עדכונים", "Running from source - no update check"),
     "upd_failed": ("בדיקת העדכון נכשלה: {}", "Could not check for updates: {}"),
+    "upd_clock": ("בדיקת העדכון נכשלה: אישור האבטחה של האתר לא מתאים לתאריך במחשב. בדוק את התאריך והשעה ב-Windows ונסה שוב.", "Could not check for updates: the site's security certificate does not fit this computer's date. Check the date and time in Windows, then try again."),
     "upd_title": ("עדכון UniSlicer", "Update UniSlicer"),
     "upd_ask": ("יש גרסה חדשה מ-{}.\n\nלהוריד ולהתקין עכשיו? UniSlicer ייסגר בזמן ההתקנה ויפתח שוב בסיומה (הפלטה נשמרת).", "A new version from {} is available.\n\nDownload and install it now? UniSlicer closes while it installs and opens again when done (the plate is kept)."),
     "upd_downloading": ("מוריד עדכון... {}%", "Downloading the update... {}%"),

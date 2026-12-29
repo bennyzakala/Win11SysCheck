@@ -10,6 +10,10 @@ import json
 import os
 import urllib.request
 
+from . import certs
+
+certs.install()
+
 REPO = "bennyzakala/Win11SysCheck"
 TAG = "unislicer-latest"
 API = f"https://api.github.com/repos/{REPO}/releases/tags/{TAG}"

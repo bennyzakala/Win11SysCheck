@@ -1442,6 +1442,7 @@
  "You have the latest version": "У вас последняя версия",
  "Running from source - no update check": "Запуск из исходников - проверка обновлений не выполняется",
  "Could not check for updates: {}": "Не удалось проверить обновления: {}",
+ "Could not check for updates: the site's security certificate does not fit this computer's date. Check the date and time in Windows, then try again.": "Не удалось проверить обновления: сертификат безопасности сайта не соответствует дате на этом компьютере. Проверьте дату и время в Windows и повторите попытку.",
  "Update UniSlicer": "Обновление UniSlicer",
  "A new version from {} is available.\n\nDownload and install it now? UniSlicer closes while it installs and opens again when done (the plate is kept).": "Доступна новая версия от {}.\n\nСкачать и установить сейчас? UniSlicer закроется на время установки и откроется снова (стол сохранится).",
  "Downloading the update... {}%": "Загрузка обновления... {}%",

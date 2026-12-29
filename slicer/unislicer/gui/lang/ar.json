@@ -1442,6 +1442,7 @@
  "You have the latest version": "لديك أحدث إصدار",
  "Running from source - no update check": "يعمل من المصدر - لا فحص للتحديثات",
  "Could not check for updates: {}": "تعذر التحقق من التحديثات: {}",
+ "Could not check for updates: the site's security certificate does not fit this computer's date. Check the date and time in Windows, then try again.": "تعذر التحقق من التحديثات: شهادة أمان الموقع لا تتوافق مع تاريخ هذا الكمبيوتر. تحقق من التاريخ والوقت في Windows ثم حاول مرة أخرى.",
  "Update UniSlicer": "تحديث UniSlicer",
  "A new version from {} is available.\n\nDownload and install it now? UniSlicer closes while it installs and opens again when done (the plate is kept).": "يتوفر إصدار جديد من {}.\n\nتنزيله وتثبيته الآن؟ يُغلق UniSlicer أثناء التثبيت ويفتح مجددًا بعده (تُحفظ الصفيحة).",
  "Downloading the update... {}%": "جارٍ تنزيل التحديث... {}%",

@@ -5124,6 +5124,11 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, tr("pfs_title"), tr("pfs_failed").format(r[1]))
         self._bg_export(work, done, tr("pfs_working").format(approved))
 
+    @staticmethod
+    def _upd_failed_text(msg) -> str:
+        from .. import certs
+        return tr("upd_clock") if certs.is_date_problem(msg) else tr("upd_failed").format(msg)
+
     def check_updates(self, manual: bool = False):
         """Ask GitHub (in the background) whether a newer build is published; if so the status bar shows
         'Update available'. Nothing about the user or their files is sent."""
@@ -5153,7 +5158,7 @@ class MainWindow(QMainWindow):
         def failed(msg):
             self._upd_task = None
             if manual:
-                self.status.setText(tr("upd_failed").format(msg))
+                self.status.setText(self._upd_failed_text(msg))
 
         task = Task(work, self)
         self._upd_task = task
@@ -5185,7 +5190,7 @@ class MainWindow(QMainWindow):
 
         def failed(msg):
             self.update_btn.setEnabled(True)
-            self.status.setText(tr("upd_failed").format(msg))
+            self.status.setText(self._upd_failed_text(msg))
         task.failed.connect(failed)
         self._upd_dl = task
         task.start()

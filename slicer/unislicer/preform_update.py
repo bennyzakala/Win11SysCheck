@@ -21,6 +21,10 @@ import time
 import urllib.request
 import zipfile
 
+from . import certs
+
+certs.install()
+
 APPROVED = "3.66.1"
 APPROVED_URL = ("https://downloads.formlabs.com/PreFormServer/Release/3.66.1/"
                 "PreForm_Server_win_3.66.1_release_releaser_681_144394.zip")
