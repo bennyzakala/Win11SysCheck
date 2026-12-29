@@ -6326,10 +6326,12 @@ def test_the_profile_library_opens_after_the_gear_click_unwinds():
 
 
 def test_the_xls_print_time_is_the_measured_one():
-    """Nine prints of 27.12 took 14-16% longer than the XL's settings add up to: 200 s a print, 1.91 s a layer."""
-    cfg = profiles.build_config("phrozen_sonic_xl_4k_plus", "phrozen_ds_phrozen_dental_washable_dental_model", "sla_normal")
-    for layers, real in ((256, 86.4), (314, 104.3), (374, 122.8), (421, 137.4)):
-        assert abs(sla.print_time(layers, cfg) / 60 - real) < 1.0
+    """24 prints of 27-28.12, their layers counted in the print files: 247 s a print and 0.9 s a layer more than the
+    XL's own settings add up to. (796 had 1.91 s: tried with the slow lift and about half the layers, 10% too long.)"""
+    # the lab prints it with the resin table's Fast values
+    cfg = profiles.build_config("phrozen_sonic_xl_4k_plus", "phrozen_ds_phrozen_dental_washable_dental_model", "sla_normal", {"exposure_mode": "fast"})
+    for layers, real in ((501, 86.0), (502, 86.4), (531, 91.5), (616, 104.3), (702, 116.9), (733, 122.0), (826, 137.4)):
+        assert abs(sla.print_time(layers, cfg) / 60 - real) < 1.0, (layers, sla.print_time(layers, cfg) / 60, real)
     other = profiles.build_config("phrozen_sonic_cs_plus", None, "sla_normal")
     assert not other["time_layer_extra"] and not other["time_start_extra"] and sla.print_time(0, cfg) == 0
 
