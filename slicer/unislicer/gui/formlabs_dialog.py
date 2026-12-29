@@ -451,6 +451,8 @@ class FormlabsDialog(QDialog):
                     return {"error": tr("fl_lab_old")}
                 if e.code == "LAB_SUPPORTS_NOT_FOR_RESIN":
                     return {"error": tr("fl_lab_resin").format(scene_resin)}
+                if e.code == "RAFTS_NOT_JOINED":
+                    return {"error": tr("fl_not_joined")}
                 return {"error": str(e)}
             except BaseException:                      # stopped: the copy goes nowhere
                 if keep:
@@ -506,6 +508,10 @@ class FormlabsDialog(QDialog):
     def _notes(result, gap_eased: bool, gap_full: bool) -> list[str]:
         bad = formlabs.validation_problems(result.get("validation"))
         lines = []
+        if int(result.get("pieces") or 0) > 1:
+            lines.append("⚠ " + tr("fl_pieces").format(result["pieces"]))
+        elif result.get("pieces"):
+            lines.append(tr("fl_one_piece"))
         if gap_full:
             lines.append(tr("fl_gap_full").format(MIN_SEND_GAP))
         elif gap_eased:

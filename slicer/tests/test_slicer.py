@@ -5309,6 +5309,7 @@ class _FakePreFormServer:
         self.calls, self.ops, self.scenes, self.printed = [], {}, {}, []
         self.layout_mode = "ok"            # "tight": fits only when allowed to turn; "full": never fits
         self.lab = "ok"
+        self.apart = 0                     # after how many arrangements the rafts touch (the picture from below)
         fake = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -5395,6 +5396,10 @@ class _FakePreFormServer:
                 return 404, {"error": {"code": "SCENE_NOT_FOUND", "message": "no scene"}}
             if len(parts) == 2 and method == "DELETE":
                 return 200, {}
+            if len(parts) == 2:
+                corner = lambda v: {"x": v, "y": v, "z": 0.0}
+                return 200, {"id": parts[1], "models": [{"id": "m1", "bounding_box": {"min_corner": corner(0.0),
+                                                                                       "max_corner": corner(80.0)}}]}
             what = parts[2]
             if what == "import-model":
                 if not os.path.isabs(body["file"]) or not os.path.isfile(body["file"]):
@@ -5410,8 +5415,19 @@ class _FakePreFormServer:
                                        "message": "The layout tool was unable to fit the models into the work area."}}
             if what in ("auto-orient", "auto-support", "auto-layout", "save-form"):
                 sc[what] = body
+                sc["layouts"] = sc.get("layouts", 0) + (what == "auto-layout")
                 if what == "save-form":
                     open(body["file"], "wb").write(b"FORM")
+                return 200, {}
+            if what == "save-screenshot" and body["pitch"] == -90 and body["yaw"] == 0 and len(sc["models"]) > 1:
+                from PIL import Image, ImageDraw          # two rafts 80 mm across, with a joint or a gap between
+                im = Image.new("RGBA", (800, 400), (0, 0, 0, 0))
+                d = ImageDraw.Draw(im)
+                d.rectangle((0, 0, 350, 399), fill=(152, 152, 152, 255))
+                d.rectangle((450, 0, 799, 399), fill=(152, 152, 152, 255))
+                neck = 60 if sc.get("layouts", 0) > self.apart else 20            # 6 mm, or a thread of 2 mm
+                d.rectangle((350, 200, 450, 200 + neck), fill=(152, 152, 152, 255))
+                im.save(body["file"])
                 return 200, {}
             if what == "save-screenshot":
                 import base64
@@ -6753,11 +6769,15 @@ def test_form_4b_and_4bl_get_the_labs_supports_and_raft(tmp_path):
             c.send([stl], ss, "192.168.7.20", "x", supports="lab", names=["CASE-1"])
             sid = f"scene{len(srv.scenes)}"
             lab = srv.scenes[sid]["lab"]
-            assert "auto-support" not in srv.scenes[sid] and "auto-layout" in srv.scenes[sid]
+            assert "auto-support" not in srv.scenes[sid]
+            lay = srv.scenes[sid]["auto-layout"]                    # the rafts join, the models stay 1 mm apart
+            assert lay["allow_overlapping_supports"] and lay["model_spacing_mm"] == 1.0 and not lay["lock_rotation"]
             assert (lab["raft_type"], lab["full_raft_thickness_mm"], lab["height_above_raft_mm"]) == ("FULL_RAFT", 1.5, 5)
             assert lab["touchpoint_size_mm"] == 0.4 and "SupportsV1_reinforcements_density" not in lab  # the printer's own
             imp = [b for _m, p, b in srv.calls if p == f"/scene/{sid}/import-model/"]
             assert imp[0]["name"] == "CASE-1"                       # engraved on the raft, not "01_a"
+        c.send([stl], small, "192.168.7.20", "x", supports="auto")   # PreForm's usual ones: as before
+        assert srv.scenes[f"scene{len(srv.scenes)}"]["auto-layout"] == {"models": "ALL", "lock_rotation": True}
         printed = len(srv.printed)
         for how, code in (("old", "LAB_SUPPORTS_NEED_NEWER_SERVER"), ("resin", "LAB_SUPPORTS_NOT_FOR_RESIN")):
             srv.lab = how
@@ -6767,6 +6787,43 @@ def test_form_4b_and_4bl_get_the_labs_supports_and_raft(tmp_path):
             except formlabs.FormlabsError as e:
                 assert e.code == code
         assert len(srv.printed) == printed
+    finally:
+        srv.close()
+
+
+def test_the_labs_formlabs_plate_is_one_casting(tmp_path, monkeypatch):
+    """Benny 29.12: all the rafts are one casting, as in the lab's PreForm project. PreForm only lets them overlap,
+    each arrangement is another one: it is asked again until they are joined, and a plate that is not is not sent."""
+    import json as _json
+    globals()["json"] = _json
+    from unislicer import formlabs
+    from unislicer.mesh import save_stl
+    srv = _FakePreFormServer()
+    try:
+        c = formlabs.Client(port=srv.port)
+        stls = [str(tmp_path / f"{k}.stl") for k in "ab"]
+        for p in stls:
+            save_stl(primitives.box(10, 10, 5), p)
+        ss = c.materials()[0]["materials"][0]["settings"][0]["scene_settings"]
+        scene = lambda: srv.scenes[f"scene{len(srv.scenes)}"]
+        srv.apart = 3                                              # joined by the fourth arrangement
+        r = c.send(stls, ss, "192.168.7.20", "x", supports="lab")
+        assert r["pieces"] == 1 and scene()["layouts"] == 4 and len(srv.printed) == 1
+        r = c.send(stls, ss, "192.168.7.20", "x", supports="auto")    # PreForm's usual supports: as before
+        assert r["pieces"] == 0 and scene()["layouts"] == 1 and len(srv.printed) == 2
+        srv.apart = 99
+        monkeypatch.setattr(formlabs, "JOIN_TRIES", 4)
+        monkeypatch.setattr(formlabs, "JOIN_WIDTH", 5.0)
+        try:
+            c.send(stls, ss, "192.168.7.20", "x", supports="lab")
+            raise AssertionError("expected a failure")
+        except formlabs.FormlabsError as e:
+            assert e.code == "RAFTS_NOT_JOINED"
+        assert len(srv.printed) == 2
+        form = str(tmp_path / "look.form")                         # to be looked at: made, and said in how many
+        assert c.send(stls, ss, "", "x", supports="lab", save_form=form)["pieces"] == 2 and os.path.isfile(form)
+        monkeypatch.setattr(formlabs, "JOIN_WIDTH", 3.0)           # half the width will do when more does not come
+        assert c.send(stls, ss, "192.168.7.20", "x", supports="lab")["pieces"] == 1
     finally:
         srv.close()
 

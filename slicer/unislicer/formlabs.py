@@ -15,6 +15,7 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
@@ -205,19 +206,62 @@ class Client:
         _, r = self.request("GET", "/devices/?can_print=true")
         return [d for d in r.get("devices", []) or [] if isinstance(d, dict)]
 
-    def layout(self, sid: str, count: int, cancelled=None) -> None:
+    def layout(self, sid: str, count: int, cancelled=None, joined: bool = False) -> int:
         """Arrange the scene; if the models do not fit as they are, retry turning them about Z, closer, with
-        overlapping supports. Still too many: a clear error (send fewer models, or a bigger printer)."""
+        overlapping supports. Still too many: a clear error (send fewer models, or a bigger printer).
+        ``joined``: the rafts run into each other, so the plate comes off as one casting. Returns in how many
+        pieces the rafts are (0: not looked at)."""
+        if joined:
+            return self._layout_joined(sid, count, cancelled)
         last = None
         for body in LAYOUT_TRIES:
             try:
                 self.call("POST", f"/scene/{sid}/auto-layout/", dict(body), cancelled=cancelled)
-                return
+                return 0
             except FormlabsError as e:
                 if not _layout_full(e):
                     raise
                 last = e
         raise FormlabsError(f"{last} ({count} models)", "LAYOUT_DOES_NOT_FIT")
+
+    def _layout_joined(self, sid: str, count: int, cancelled=None) -> int:
+        """PreForm may let rafts overlap but cannot be told to join them, and every arrangement it makes is
+        another one: it is asked again until all the rafts are one piece."""
+        start, body, pieces = time.time(), dict(LAYOUT_TRIES[1]), 0
+        body.pop("layout_attempts")                    # its own number first: quicker, and mostly enough
+        for k in range(JOIN_TRIES):
+            try:
+                self.call("POST", f"/scene/{sid}/auto-layout/", dict(body), cancelled=cancelled)
+            except FormlabsError as e:
+                if not _layout_full(e):
+                    raise
+                if "layout_attempts" in body:
+                    raise FormlabsError(f"{e} ({count} models)", "LAYOUT_DOES_NOT_FIT") from None
+                body = dict(LAYOUT_TRIES[1])
+                continue
+            if count < 2:
+                return 1
+            # as wide as in the lab's project at first; half of it when that does not come
+            pieces = self.raft_pieces(sid, JOIN_WIDTH if k < JOIN_TRIES // 2 else JOIN_WIDTH / 2)
+            if pieces == 1 or time.time() - start > JOIN_SECONDS:
+                break
+        return pieces
+
+    def raft_pieces(self, sid: str, width: float) -> int:
+        """In how many pieces the rafts of the scene are, a joint narrower than ``width`` mm not counted as one:
+        read from PreForm's picture of the scene from straight below."""
+        _, scene = self.request("GET", f"/scene/{sid}/")
+        boxes = [m["bounding_box"] for m in scene.get("models") or []]
+        if not boxes:
+            return 0
+        wide = max(b["max_corner"]["y"] for b in boxes) - min(b["min_corner"]["y"] for b in boxes)
+        folder = tempfile.mkdtemp(prefix="unislicer-formlabs-")
+        try:
+            path = os.path.join(folder, "below.png")
+            self.picture(sid, path, 0, -90, px=1600)
+            return count_pieces(path, float(wide), width)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
 
     def lab_supports(self, sid: str) -> None:
         """PreForm's supports and raft with the lab's own settings, on every model of the scene. Never falls
@@ -267,6 +311,7 @@ class Client:
             if progress:
                 progress(name, f)
 
+        pieces = 0
         step("scene")
         _, scene = self.request("POST", "/scene/", dict(scene_settings))
         sid = scene["id"]
@@ -302,7 +347,9 @@ class Client:
                 self.call("POST", f"/scene/{sid}/auto-support/", body, cancelled=cancelled)
             if not keep:                                   # keep=True: do NOT re-arrange - the plate stays as sent
                 step("layout")
-                self.layout(sid, len(stl_paths), cancelled)
+                pieces = self.layout(sid, len(stl_paths), cancelled, joined=supports == "lab")
+                if pieces > 1 and printer:             # looked at first it may still be sent: then it was seen
+                    raise FormlabsError(f"the rafts are in {pieces} pieces", "RAFTS_NOT_JOINED")
             step("check")
             validation = {}
             try:
@@ -334,7 +381,7 @@ class Client:
                               progress=lambda f: step("print", f), cancelled=cancelled)
                 job_id = str(r.get("job_id", ""))
             step("done", 1.0)
-            return {"scene": sid, "job_id": job_id, "validation": validation, "print_time_s": seconds}
+            return {"scene": sid, "job_id": job_id, "validation": validation, "print_time_s": seconds, "pieces": pieces}
         finally:
             try:
                 self.request("DELETE", f"/scene/{sid}/", timeout=10.0)
@@ -394,6 +441,37 @@ LAYOUT_TRIES = (
     {"models": "ALL", "lock_rotation": False, "model_spacing_mm": 1.0, "allow_overlapping_supports": True,
      "layout_attempts": 1000},
 )
+
+
+# the lab's plate is one casting (Benny 29.12): in its PreForm project all 17 rafts are one piece, joined by at
+# least 4 mm everywhere, the models turned about Z to stand close. The models themselves stay 1 mm apart
+JOIN_WIDTH, JOIN_TRIES, JOIN_SECONDS = 4.0, 16, 240.0
+
+
+def count_pieces(path: str, width_mm: float, neck: float) -> int:
+    """Pieces of the raft in PreForm's picture from straight below, ``width_mm`` from side to side: the rafts'
+    undersides all have one shade there, and nothing else is as large."""
+    import numpy as np
+    from PIL import Image
+    from shapely.geometry import box
+    from shapely.ops import unary_union
+    a = np.asarray(Image.open(path).convert("RGBA")).astype(int)
+    solid = a[..., 3] > 128
+    if not solid.any() or width_mm <= 0:
+        return 0
+    across = np.flatnonzero(solid.any(axis=0))
+    scale = (across[-1] - across[0] + 1) / width_mm           # pixels per mm
+    shade, n = np.unique(a[solid][:, 0], return_counts=True)
+    raft = solid & (abs(a[..., 0] - shade[n.argmax()]) <= 1)
+    runs = []
+    for y in range(raft.shape[0]):
+        d = np.flatnonzero(np.diff(np.concatenate([[0], raft[y].astype(np.int8), [0]])))
+        runs += [box(x0, y, x1, y + 1) for x0, x1 in zip(d[::2], d[1::2])]
+    whole = unary_union(runs)
+
+    def parts(shape):
+        return sum(p.area > 4 * scale * scale for p in getattr(shape, "geoms", [shape]))
+    return int(max(parts(whole), parts(whole.buffer(-neck / 2 * scale))))
 
 
 def _layout_full(e: "FormlabsError") -> bool:
