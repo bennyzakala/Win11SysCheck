@@ -234,6 +234,22 @@ class Client:
         if r.get("failed_models"):
             raise FormlabsError(f"auto-support: {len(r['failed_models'])} models failed", "LAB_SUPPORTS_FAILED")
 
+    # ------------------------------------------------------------ pictures
+    def picture(self, sid: str, path: str, yaw: float, pitch: float, *, px: int = 1600, model: str = "") -> None:
+        """PreForm's own picture of the scene (or of one model) with its supports and raft, saved to ``path``."""
+        self.request("POST", f"/scene/{sid}/save-screenshot/",
+                     {"file": os.path.abspath(path), "view_type": "ZOOM_ON_MODELS", "image_size_px": int(px),
+                      "yaw": float(yaw), "pitch": float(pitch), "crop_to_models": True,
+                      "models": [model] if model else "ALL"})
+
+    def touchpoints(self, sid: str) -> int:
+        """How many points PreForm's supports touch the scene's models at; 0 when the server cannot say."""
+        try:
+            _, r = self.request("POST", "/v1/scene/model/supports/", {"scene_id": sid})
+            return sum(int(m.get("touchpoint_count") or 0) for m in (r.get("per_model_results") or {}).values())
+        except (FormlabsError, AttributeError, TypeError, ValueError):
+            return 0
+
     # ------------------------------------------------------------ a job
     def send(self, stl_paths: list[str], scene_settings: dict, printer: str, job_name: str, *, supports: str = "auto",
              names: list[str] | None = None, orient: bool = False, keep: bool = False, print_now: bool | None = None, save_form: str = "",

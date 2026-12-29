@@ -1471,6 +1471,37 @@ class MainWindow(QMainWindow):
         grid.addWidget(self.collision_wrap, 0, 0, Qt.AlignTop | Qt.AlignHCenter)
         self.collision_wrap.hide()
 
+        # a Form 4B / 4BL: the supports drawn are not those that are sent (Benny 29.12 looked for PreForm's here)
+        self.fl_note = QWidget()
+        self.fl_note.setObjectName("Overlay")
+        fnl = QHBoxLayout(self.fl_note)
+        fnl.setContentsMargins(0, 110, 0, 0)              # under the offer about a burr
+        card = QFrame()
+        card.setStyleSheet(f"QFrame {{ background: {theme.WARNING}; border-radius: 8px; }}"
+                           " QLabel { color: black; font-weight: 600; font-size: 12px; }")
+        cl = QHBoxLayout(card)
+        cl.setContentsMargins(10, 3, 3, 3)
+        cl.setSpacing(8)
+        self.fl_note_label = QLabel("")
+        cl.addWidget(self.fl_note_label)
+        look = QPushButton(tr("fl_note_open"))
+        look.setStyleSheet("QPushButton { background: white; color: black; border: none; border-radius: 6px;"
+                           " padding: 3px 10px; font-weight: 600; font-size: 12px; }")
+        look.setCursor(Qt.PointingHandCursor)
+        look.clicked.connect(self.send_to_formlabs)
+        cl.addWidget(look)
+        hide = QPushButton("\u2715")
+        hide.setToolTip(tr("fl_note_close"))
+        hide.setStyleSheet("QPushButton { background: transparent; color: black; border: none; padding: 3px 8px; font-size: 12px; }")
+        hide.setCursor(Qt.PointingHandCursor)
+        hide.clicked.connect(lambda: (self.__dict__.update(_fl_note_off=True), self._show_formlabs_note()))
+        cl.addWidget(hide)
+        fnl.addWidget(card)
+        card.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Maximum)
+        self.fl_note.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Maximum)
+        grid.addWidget(self.fl_note, 0, 0, Qt.AlignTop | Qt.AlignHCenter)
+        self.fl_note.hide()
+
         # a flat side held up by a small burr: the offer to press it flat
         self.burr_wrap = QWidget()
         self.burr_wrap.setObjectName("Overlay")
@@ -3846,6 +3877,20 @@ class MainWindow(QMainWindow):
             if height:
                 self._burrs[o.uid] = (o.mesh, o.matrix()[:3, :3].copy(), height)
 
+    def _show_formlabs_note(self):
+        """On a Form 4B / 4BL PreForm makes the lab's raft and supports as the plate is sent, so those drawn here
+        are not the ones that are printed: said over the plate, unless UniSlicer's own were chosen to be sent."""
+        name = {"formlabs_form4b": "Form 4B", "formlabs_form4bl": "Form 4BL"}.get(self.settings.printer_id or "")
+        show = (name is not None and not self.__dict__.get("_fl_note_off")
+                and self.viewer.mode == self.viewer.MODE_PREPARE
+                and str(self.store.value("formlabs_supports_lab", "") or "lab") != "none"
+                and any(o.support_points is not None and len(o.support_points) and not o.direct for o in self.objects))
+        if show:
+            self.fl_note_label.setText(tr("fl_note").format(name))
+            self.fl_note.adjustSize()
+            self.fl_note.raise_()
+        self.fl_note.setVisible(show)
+
     def _show_burrs(self):
         """The offer over the plate - gone once the part is turned over, changed or taken away."""
         here = {o.uid: o for o in self.objects}
@@ -5294,6 +5339,7 @@ class MainWindow(QMainWindow):
         self._plates_later()
         self._sync_transform()
         self._show_burrs()
+        self._show_formlabs_note()
         self._invalidate()
         self._schedule_suggestions()
         if not self._dragging:
@@ -8538,6 +8584,7 @@ class MainWindow(QMainWindow):
         self.legend_wrap.setVisible(preview and not is_sla)
         self.mask_wrap.setVisible(is_sla)
         self._show_burrs()
+        self._show_formlabs_note()
 
     def _step_layer(self, delta):
         if self.viewer.mode == "preview":
@@ -10110,6 +10157,7 @@ class MainWindow(QMainWindow):
             printed={"path": info["form"], "name": info.get("job") or name, "time_s": info.get("time_s"),
                      "setting": info.get("setting")} if info.get("form") else None)
         dlg.exec()
+        self._show_formlabs_note()                       # UniSlicer's own supports may be the choice now
 
     def export_stl(self, selection_only: bool = False):
         if not self.objects:

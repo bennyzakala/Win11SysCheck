@@ -1,7 +1,9 @@
 """Send to Formlabs: the plate's models go through PreFormServer (Formlabs' Local API) to a Form printer."""
 from __future__ import annotations
 
+import json
 import os
+import shutil
 import tempfile
 
 import numpy as np
@@ -121,6 +123,7 @@ class FormlabsDialog(QDialog):
         form.addRow(tr("hist_lot"), self.lot)
         self.material.currentIndexChanged.connect(
             lambda _i: self.lot.setText(str(self.store.value("lot/fl/" + self.material.currentText(), "") or "")))
+        self._ready = None             # the plate PreForm prepared to be looked at: sent as it was seen
         self.on_sent = None            # called (printer, info) after a plate reached a printer: the print log
         # how
         self.supports = QComboBox()
@@ -155,6 +158,9 @@ class FormlabsDialog(QDialog):
         buttons = QHBoxLayout()
         self.form_btn = QPushButton(tr("fl_save_form"))
         self.form_btn.clicked.connect(self._save_form)
+        self.show_btn = QPushButton(tr("flp_show"))
+        self.show_btn.setToolTip(tr("flp_show_tip"))
+        self.show_btn.clicked.connect(self._show_plate)
         self.send_btn = QPushButton(tr("fl_send"))
         self.send_btn.setObjectName("Primary")
         self.send_btn.setDefault(True)
@@ -164,6 +170,7 @@ class FormlabsDialog(QDialog):
         buttons.addWidget(self.form_btn)
         buttons.addStretch(1)
         buttons.addWidget(close)
+        buttons.addWidget(self.show_btn)
         buttons.addWidget(self.send_btn)
         lay.addLayout(buttons)
         self._busy(False)
@@ -177,7 +184,7 @@ class FormlabsDialog(QDialog):
             self.store.setValue("formlabs_exe", path)
 
     def _busy(self, on: bool, text: str = ""):
-        for w in (self.connect_btn, self.find_btn, self.send_btn, self.form_btn):
+        for w in (self.connect_btn, self.find_btn, self.send_btn, self.show_btn, self.form_btn):
             w.setEnabled(not on and (w is self.connect_btn or bool(self.types)))
         self.bar.setVisible(on)
         if text or not on:
@@ -340,7 +347,17 @@ class FormlabsDialog(QDialog):
             return str(d.get("ip_address") or d["id"])
         return text
 
-    def _job(self, printer: str, save_form: str):
+    def _choices(self) -> str:
+        """All that decides how PreForm prepares the plate: another choice, and the plate seen is not it."""
+        return json.dumps([self.setting.currentData(), self.supports.currentData(), self.orient.isChecked()],
+                          sort_keys=True, default=str)
+
+    def _drop_ready(self) -> None:
+        if self._ready is not None:
+            shutil.rmtree(os.path.dirname(self._ready["form"]), ignore_errors=True)
+            self._ready = None
+
+    def _job(self, printer: str, save_form: str, look: bool = False):
         scene = self.setting.currentData()
         if not scene:
             self.status.setText(tr("fl_need_material"))
@@ -393,6 +410,18 @@ class FormlabsDialog(QDialog):
         job_name = self.job.text().strip() or "UniSlicer"
         scene_resin = self.material.currentText()
         print_now = None if not printer else not self.queue.isChecked()
+        choices = self._choices()
+        ready = self._ready if self._ready is not None and self._ready["choices"] == choices else None
+        if ready is None:
+            self._drop_ready()
+        else:
+            gap_eased, gap_full = ready["gaps"]
+        if look:
+            if ready is not None:
+                for p in paths:
+                    os.remove(p)
+                return self._look(ready)
+            save_form = os.path.join(tempfile.mkdtemp(prefix="unislicer_look_"), "plate.form")
         keep = ""
         if printer and self.on_sent is not None:       # the plate as PreForm made it, kept for "print again exactly"
             keep = save_form = os.path.join(tempfile.mkdtemp(prefix="unislicer_send_"), "plate.form")
@@ -403,6 +432,13 @@ class FormlabsDialog(QDialog):
 
         def work(progress, cancelled):
             try:
+                if ready is not None:                  # the very plate that was looked at, nothing made anew
+                    if save_form:
+                        shutil.copyfile(ready["form"], save_form)
+                    if printer:
+                        self.client.print_form(ready["form"], printer, job_name, print_now=print_now,
+                                               progress=progress, cancelled=cancelled)
+                    return dict(ready["result"])
                 return self.client.send(paths, dict(scene), printer, job_name, supports=mode, names=names,
                                         orient=self.orient.isChecked(), keep=positions is not None,
                                         print_now=print_now, save_form=save_form,
@@ -418,7 +454,6 @@ class FormlabsDialog(QDialog):
                 return {"error": str(e)}
             except BaseException:                      # stopped: the copy goes nowhere
                 if keep:
-                    import shutil
                     shutil.rmtree(os.path.dirname(keep), ignore_errors=True)
                 raise
             finally:
@@ -434,7 +469,6 @@ class FormlabsDialog(QDialog):
                 logged = show(result)
             finally:
                 if keep and not logged:                # not sent, so nobody took the copy over
-                    import shutil
                     shutil.rmtree(os.path.dirname(keep), ignore_errors=True)
 
         def show(result) -> bool:
@@ -446,7 +480,10 @@ class FormlabsDialog(QDialog):
                 self.status.setText(tr("fl_too_big").format(len(meshes), footprint / 100.0,
                                                             plate / 100.0 if plate else 0.0, self.ptype.currentText()))
                 return logged
-            bad = formlabs.validation_problems(result.get("validation"))
+            if look:
+                self._ready = {"choices": choices, "form": save_form, "result": result, "gaps": (gap_eased, gap_full)}
+                self._look(self._ready)
+                return logged
             if printer:
                 self.store.setValue("lot/fl/" + self.material.currentText(), self.lot.text().strip())
                 if self.on_sent is not None:
@@ -459,19 +496,39 @@ class FormlabsDialog(QDialog):
                     except Exception:
                         pass                       # the log never stops a send
             lines = [tr("fl_sent").format(printer) if printer else tr("fl_saved").format(save_form)]
-            if gap_full:
-                lines.append(tr("fl_gap_full").format(MIN_SEND_GAP))
-            elif gap_eased:
-                lines.append(tr("fl_gap_eased").format(MIN_SEND_GAP))
-            if result.get("print_time_s"):
-                from .. import gcode
-                lines.append(tr("fl_time").format(gcode.format_duration(result["print_time_s"])))
-            if any(bad.values()):
-                lines.append(tr("fl_warnings").format(bad["cups"], bad["unsupported_minima"], bad["undersupported"]))
+            lines += self._notes(result, gap_eased, gap_full)
             self.status.setText("\n".join(lines))
             return logged
 
         self._run(work, done, tr("fl_sending").format(len(meshes)))
+
+    @staticmethod
+    def _notes(result, gap_eased: bool, gap_full: bool) -> list[str]:
+        bad = formlabs.validation_problems(result.get("validation"))
+        lines = []
+        if gap_full:
+            lines.append(tr("fl_gap_full").format(MIN_SEND_GAP))
+        elif gap_eased:
+            lines.append(tr("fl_gap_eased").format(MIN_SEND_GAP))
+        if result.get("print_time_s"):
+            from .. import gcode
+            lines.append(tr("fl_time").format(gcode.format_duration(result["print_time_s"])))
+        if any(bad.values()):
+            lines.append(tr("fl_warnings").format(bad["cups"], bad["unsupported_minima"], bad["undersupported"]))
+        return lines
+
+    def _look(self, ready) -> None:
+        """The plate as PreForm prepared it, in pictures; sent from there it goes exactly as it was seen."""
+        from .formlabs_preview import FormlabsPreview
+        dlg = FormlabsPreview(self.client, ready["form"], self._notes(ready["result"], *ready["gaps"]), self)
+        send = dlg.exec() == QDialog.Accepted
+        dlg.deleteLater()
+        self.status.setText(tr("flp_ready"))
+        if send:
+            self._send()
+
+    def _show_plate(self):
+        self._job("", "", look=True)
 
     def _send(self):
         printer = self._printer_id()
@@ -493,3 +550,7 @@ class FormlabsDialog(QDialog):
             self.task.cancel()
             self.task.wait(3000)
         super().closeEvent(e)
+
+    def done(self, result: int) -> None:
+        self._drop_ready()
+        super().done(result)

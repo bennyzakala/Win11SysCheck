@@ -5385,7 +5385,9 @@ class _FakePreFormServer:
                 data = fh.read()
             sid = f"scene{len(self.scenes) + 1}"
             self.scenes[sid] = {"settings": {}, "models": [], "form": data}
-            return 200, {"id": sid, "models": []}
+            return 200, {"id": sid, "models": [{"id": "m1", "name": "CASE-1"}, {"id": "m2", "name": "CASE-2"}]}
+        if path == "/v1/scene/model/supports/":
+            return 200, {"per_model_results": {"m1": {"touchpoint_count": 200}, "m2": {"touchpoint_count": 14}}}
         parts = path.strip("/").split("/")
         if parts[0] == "scene" and len(parts) >= 2:
             sc = self.scenes.get(parts[1])
@@ -5410,6 +5412,11 @@ class _FakePreFormServer:
                 sc[what] = body
                 if what == "save-form":
                     open(body["file"], "wb").write(b"FORM")
+                return 200, {}
+            if what == "save-screenshot":
+                import base64
+                open(body["file"], "wb").write(base64.b64decode(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="))
                 return 200, {}
             if what == "print-validation":
                 return 200, {"per_model_results": {"m1": {"cups": 1, "unsupported_minima": 0, "undersupported": False}}}
@@ -6762,6 +6769,117 @@ def test_form_4b_and_4bl_get_the_labs_supports_and_raft(tmp_path):
         assert len(srv.printed) == printed
     finally:
         srv.close()
+
+
+def test_a_formlabs_plate_is_looked_at_and_sent_as_it_was_seen(tmp_path):
+    """Benny 29.12: PreForm's raft and supports are seen before sending, and the plate seen is the one printed.
+    Another choice after looking (here: re-orienting) prepares the plate anew."""
+    import json as _json, subprocess, sys, textwrap
+    globals()["json"] = _json
+    srv = _FakePreFormServer()
+    try:
+        code = textwrap.dedent('''
+            import os, sys, time, glob, tempfile
+            sys.path.insert(0, "tests")
+            os.environ["QT_QPA_PLATFORM"] = "offscreen"
+            from PySide6.QtWidgets import QApplication, QDialog
+            from PySide6.QtCore import QSettings
+            app = QApplication([])
+            from unislicer import primitives, formlabs
+            from unislicer.gui import formlabs_preview as fp
+            from unislicer.gui.formlabs_dialog import FormlabsDialog
+            store = QSettings(os.path.join(os.environ["HOME"], "s.ini"), QSettings.IniFormat)
+            store.setValue("formlabs_printer", "192.168.7.20")
+            d = FormlabsDialog(store, lambda mode: [("CASE-1", primitives.box(10, 10, 5))], "job",
+                               formlabs.Client(port=int(os.environ["FAKE_PORT"])))
+            sent = []
+            d.on_sent = lambda printer, info: sent.append(info)
+            def until(ok):
+                end = time.time() + 60
+                while not ok() and time.time() < end:
+                    app.processEvents(); time.sleep(0.01)
+                assert ok(), d.status.text()
+            def idle():
+                until(lambda: d.task is None or not d.task.isRunning())
+                d.task.wait(); app.processEvents()
+            answers = [QDialog.Rejected, QDialog.Accepted]
+            def exec_(self):
+                until(lambda: self.pictures.get(("", fp.START), (False,))[0] and self.which.count() == 3)
+                assert "214" in self.info.text(), self.info.text()
+                self._made("", fp.START, False, self.view.image)    # a rough one of the same angle, drawn later
+                assert self.pictures[("", fp.START)][0] and self.view.note == ""
+                self.view.set_angle(120, -20)                       # turned: that very angle is drawn
+                until(lambda: self.pictures.get(("", (120, -20)), (False,))[0])
+                assert self.view.note == ""
+                self.which.setCurrentIndex(2)                       # one model alone
+                until(lambda: self.pictures.get(("m2", (120, -20)), (False,))[0])
+                r = answers.pop(0); self.done(r); return r
+            fp.FormlabsPreview.exec = exec_
+            d._connect(); idle()
+            d._show_plate(); idle()
+            assert d._ready is not None and not sent                # looked at, closed: nothing sent
+            form = d._ready["form"]
+            d._show_plate(); app.processEvents()                    # again: the same plate, not prepared anew
+            until(lambda: len(sent) == 1); idle()
+            assert d._ready["form"] == form and not answers
+            d.orient.setChecked(not d.orient.isChecked())           # another choice: not the plate that was seen
+            d._send(); until(lambda: len(sent) == 2); idle()
+            assert d._ready is None and not os.path.exists(form)
+            assert all(os.path.isfile(i["form"]) and i["time_s"] == 3600.0 for i in sent)
+            print("ok", flush=True)
+            from test_slicer import _end_now; _end_now()
+        ''')
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path), FAKE_PORT=str(srv.port),
+                   PYTHONIOENCODING="utf-8")
+        r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=240, env=env,
+                           encoding="utf-8", errors="replace")
+        assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+        assert len(srv.printed) == 2
+        paths = [p for _m, p, _b in srv.calls]
+        assert paths.count("/scene/") == 2                          # prepared to be seen, then after the change
+        first = next(i for i, p in enumerate(paths) if p.endswith("/print/"))
+        assert "form" in srv.scenes[paths[first].split("/")[2]]     # the first print: the file that was seen
+        shots = [b for _m, p, b in srv.calls if p.endswith("/save-screenshot/")]
+        assert any(b["models"] == ["m2"] for b in shots) and any(b["models"] == "ALL" for b in shots)
+        for sid, sc in srv.scenes.items():                          # no scene is left behind in PreForm
+            assert ("DELETE", f"/scene/{sid}/", None) in srv.calls, sid
+    finally:
+        srv.close()
+
+
+def test_the_plate_says_that_a_form_4b_gets_other_supports(tmp_path):
+    """The supports drawn on a Form 4B / 4BL plate are UniSlicer's, PreForm makes others: said over the plate."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os, sys
+        sys.path.insert(0, "tests")
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer import primitives
+        from unislicer.gui.main_window import MainWindow
+        w = MainWindow(); w.store.setValue("preslice", "false"); w.show(); app.processEvents()
+        w.settings.select_printer("formlabs_form4bl") if hasattr(w.settings, "select_printer") else None
+        w._settings_now() if hasattr(w, "_settings_now") else None
+        assert w.settings.printer_id == "formlabs_form4bl", w.settings.printer_id
+        w.add_mesh(primitives.box(20, 20, 5)); app.processEvents()
+        assert w.fl_note.isHidden()                          # no supports yet
+        w.generate_supports(); app.processEvents()
+        assert not w.fl_note.isHidden() and "Form 4BL" in w.fl_note_label.text()
+        w.store.setValue("formlabs_supports_lab", "none")    # UniSlicer's own are sent: nothing to say
+        w._show_formlabs_note(); assert w.fl_note.isHidden()
+        w.store.setValue("formlabs_supports_lab", "lab")
+        w._show_formlabs_note(); assert not w.fl_note.isHidden()
+        w.clear_supports(); app.processEvents(); assert w.fl_note.isHidden()
+        print("ok", flush=True)
+        from test_slicer import _end_now; _end_now()
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=240, env=env,
+                       encoding="utf-8", errors="replace")
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
 
 
 def test_the_formlabs_window_offers_the_labs_supports_only_on_4b_and_4bl(tmp_path):
