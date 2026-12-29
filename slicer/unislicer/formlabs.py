@@ -219,19 +219,34 @@ class Client:
                 last = e
         raise FormlabsError(f"{last} ({count} models)", "LAYOUT_DOES_NOT_FIT")
 
+    def lab_supports(self, sid: str) -> None:
+        """PreForm's supports and raft with the lab's own settings, on every model of the scene. Never falls
+        back to other supports: a server that cannot do it, or a model left without them, is an error."""
+        try:
+            _, r = self.request("POST", "/v1/scene/model/auto-support/", {"scene_id": sid, "settings": dict(LAB_SUPPORTS)})
+        except FormlabsError as e:
+            if e.code == "NOT_RUNNING" or not (str(e).startswith("HTTP 404") or "NOT_FOUND" in e.code.upper()):
+                raise
+            raise FormlabsError(str(e), "LAB_SUPPORTS_NEED_NEWER_SERVER") from None
+        # a few resins have another kind of supports in PreForm, which leaves these settings out
+        if any("NOT_APPLICABLE" in str(w) for w in r.get("warnings") or []):
+            raise FormlabsError("this resin has another kind of supports in PreForm", "LAB_SUPPORTS_NOT_FOR_RESIN")
+        if r.get("failed_models"):
+            raise FormlabsError(f"auto-support: {len(r['failed_models'])} models failed", "LAB_SUPPORTS_FAILED")
+
     # ------------------------------------------------------------ a job
     def send(self, stl_paths: list[str], scene_settings: dict, printer: str, job_name: str, *, supports: str = "auto",
-             orient: bool = False, keep: bool = False, print_now: bool | None = None, save_form: str = "",
+             names: list[str] | None = None, orient: bool = False, keep: bool = False, print_now: bool | None = None, save_form: str = "",
              progress: Callable[[str, float], None] | None = None, cancelled=None) -> dict:
-        """Prepare and send one job. ``supports``: "auto" (PreForm's supports), "mini_rafts_on_bp" (on the
-        build platform) or "none" (models already carry UniSlicer's supports, or print straight on the
+        """Prepare and send one job. ``supports``: "auto" (PreForm's supports), "lab" (PreForm's supports
+        and raft with the lab's own settings, LAB_SUPPORTS), "mini_rafts_on_bp" (on the build platform) or "none" (models already carry UniSlicer's supports, or print straight on the
         platform). ``keep``: KEEP UniSlicer's arrangement - ``stl_paths`` is then one file holding the
         whole plate already laid out (PreForm's import takes no position: every model it imports lands at the
         platform centre, so separate files would all stack there and fuse), and PreForm's auto-orient and
         auto-layout are skipped, so the plate on the printer is the one you see here (used when the models
         carry their own supports). Without it PreForm arranges the plate itself. ``printer`` "" with ``save_form`` only saves the .form file;
         with a printer it is saved beside the send, and a failure to save never stops the send. Returns {"scene", "job_id",
-        "validation", "print_time_s"}."""
+        "validation", "print_time_s"}. ``names``: each model's name in PreForm, which engraves it on the raft."""
         def step(name, f=0.0):
             if progress:
                 progress(name, f)
@@ -249,6 +264,8 @@ class Client:
                 # ``keep`` the one file already holds the arranged plate
                 body = {"file": os.path.abspath(path), "repair_behavior": "REPAIR", "units": "MILLIMETERS",
                         "position": {"x": 0.0, "y": 0.0, "z": 0.0}}
+                if names and k < len(names) and names[k]:
+                    body["name"] = names[k]
                 try:
                     self.call("POST", f"/scene/{sid}/import-model/", body, cancelled=cancelled)
                 except FormlabsError as e:
@@ -258,7 +275,10 @@ class Client:
             if orient and not keep:                        # keeping the arrangement means keeping its orientation too
                 step("orient")
                 self.call("POST", f"/scene/{sid}/auto-orient/", {"models": "ALL"}, cancelled=cancelled)
-            if supports in ("auto", "mini_rafts_on_bp"):
+            if supports == "lab":
+                step("supports")
+                self.lab_supports(sid)
+            elif supports in ("auto", "mini_rafts_on_bp"):
                 step("supports")
                 body = {"models": "ALL"}
                 if supports == "mini_rafts_on_bp":
@@ -323,6 +343,32 @@ class Client:
                 self.request("DELETE", f"/scene/{sid}/", timeout=10.0)
             except FormlabsError:
                 pass
+
+
+# the lab's supports and raft for the Form 4B and Form 4BL: read by PreForm itself (/v1/scene/model/supports/)
+# from the lab's own PreForm project of 29.12.2026, where all 17 models carry exactly these. Sent back
+# unchanged but for SupportsV1_reinforcements_density, left out: the project has it at the printer's own value, which
+# reads 1 from a saved file but is 1.19 on the Form 4BL and differs with the layer height
+LAB_PRINTERS = ("form 4b", "form 4bl")
+LAB_SUPPORTS = {
+    "raft_type": "FULL_RAFT", "full_raft_thickness_mm": 1.5, "raft_label_enabled": True, "height_above_raft_mm": 5,
+    "structure_type": "CLASSIC", "touchpoint_size_mm": 0.4, "tooth_length_minimum_mm": 1.6,
+    "SupportsV1_minima_touchpoints_enabled": True,
+    "SupportsV1_overhangs_touchpoints_enabled": True, "SupportsV1_overhangs_density": 1.4,
+    "SupportsV1_overhangs_angle_deg": 18,
+    "SupportsV1_stabilization_touchpoints_enabled": True, "SupportsV1_stabilization_density": 1.57,
+    "SupportsV1_reinforcements_touchpoints_enabled": True,
+    "internal_supports_enabled": True, "internal_supports_bottom_diameter_mm": 0.6,
+    "internal_supports_number_of_teeth_max": 3, "bundled_supports_enabled": False,
+    "trussed_pillar_top_diameter_mm": 1.12, "trussed_pillar_bottom_diameter_mm": 1.68,
+    "untrussed_pillar_diameter_mm": 1.12, "trussing_distance_from_model_mm": 2,
+    "top_truss_width_mm": 1.12, "truss_width_mm": 1.12, "truss_height_mm": 1.12,
+}
+
+
+def has_lab_supports(*names: str) -> bool:
+    """Is one of these (the printer's product name, PreForm's printer type) a printer with the lab's supports?"""
+    return any((n or "").strip().lower() in LAB_PRINTERS for n in names)
 
 
 LAYOUT_TRIES = (

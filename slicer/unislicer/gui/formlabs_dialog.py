@@ -127,8 +127,10 @@ class FormlabsDialog(QDialog):
         self.supports.addItem(tr("fl_sup_auto"), "auto")
         self.supports.addItem(tr("fl_sup_mine"), "none")
         self.supports.addItem(tr("fl_sup_plate"), "mini_rafts_on_bp")
-        idx = self.supports.findData(str(store.value("formlabs_supports", "auto")))
-        self.supports.setCurrentIndex(max(0, idx))
+        self._lab = None                 # is it a printer with the lab's own supports (Form 4B, 4BL)?
+        self._supports_for_printer()
+        self.ptype.currentIndexChanged.connect(self._supports_for_printer)
+        self.printer.currentIndexChanged.connect(self._supports_for_printer)
         form.addRow(tr("fl_supports"), self.supports)
         self.orient = QCheckBox(tr("fl_orient"))
         self.orient.setChecked(str(store.value("formlabs_orient", "false")) == "true")
@@ -266,6 +268,27 @@ class FormlabsDialog(QDialog):
                     self.material.setCurrentIndex(k)
                     break
 
+    def _supports_for_printer(self, *_):
+        """The Form 4B and 4BL have the lab's own supports and raft in place of PreForm's usual ones, and
+        remember their own choice, so one made for another Formlabs printer never comes along."""
+        d = self.printer.currentData()
+        product = d.get("product_name", "") if isinstance(d, dict) else ""
+        lab = formlabs.has_lab_supports(product or self.ptype.currentText())
+        if lab == self._lab:
+            return
+        self._lab = lab
+        k = self.supports.findData("lab")
+        if lab:
+            self.supports.insertItem(0, tr("fl_sup_lab"), "lab")
+        elif k >= 0:
+            self.supports.removeItem(k)
+        self.supports.setItemText(self.supports.findData("auto"), tr("fl_sup_usual" if lab else "fl_sup_auto"))
+        idx = self.supports.findData(str(self.store.value(self._supports_key(), "") or ""))
+        self.supports.setCurrentIndex(max(0, idx))
+
+    def _supports_key(self) -> str:
+        return "formlabs_supports_lab" if self._lab else "formlabs_supports"
+
     def _fill_materials(self, *_):
         self.material.blockSignals(True)
         self.material.clear()
@@ -327,7 +350,7 @@ class FormlabsDialog(QDialog):
         st("formlabs_type", self.ptype.currentText())
         st("formlabs_material", self.material.currentText())
         st("formlabs_layer", self.setting.currentText())
-        st("formlabs_supports", mode)
+        st(self._supports_key(), mode)
         st("formlabs_orient", "true" if self.orient.isChecked() else "false")
         st("formlabs_queue", "true" if self.queue.isChecked() else "false")
         if printer:
@@ -362,10 +385,13 @@ class FormlabsDialog(QDialog):
             path = os.path.join(folder, f"{k + 1:02d}_{safe}.stl")
             save_stl(mesh, path)
             paths.append(path)
+        # PreForm engraves the model's name on its raft: the case's own name, not the temporary file's
+        names = [os.path.splitext(n)[0] if n.lower().endswith((".stl", ".obj", ".ply", ".3mf")) else n for n, _m in to_write]
         if not paths:
             self.status.setText(tr("fl_nothing"))
             return
         job_name = self.job.text().strip() or "UniSlicer"
+        scene_resin = self.material.currentText()
         print_now = None if not printer else not self.queue.isChecked()
         keep = ""
         if printer and self.on_sent is not None:       # the plate as PreForm made it, kept for "print again exactly"
@@ -377,7 +403,7 @@ class FormlabsDialog(QDialog):
 
         def work(progress, cancelled):
             try:
-                return self.client.send(paths, dict(scene), printer, job_name, supports=mode,
+                return self.client.send(paths, dict(scene), printer, job_name, supports=mode, names=names,
                                         orient=self.orient.isChecked(), keep=positions is not None,
                                         print_now=print_now, save_form=save_form,
                                         progress=progress, cancelled=cancelled)
@@ -385,6 +411,10 @@ class FormlabsDialog(QDialog):
                 # PreForm's own answer (does not fit, printer not found...) is a message, not a program bug
                 if e.code == "LAYOUT_DOES_NOT_FIT":
                     return {"too_big": True}
+                if e.code == "LAB_SUPPORTS_NEED_NEWER_SERVER":
+                    return {"error": tr("fl_lab_old")}
+                if e.code == "LAB_SUPPORTS_NOT_FOR_RESIN":
+                    return {"error": tr("fl_lab_resin").format(scene_resin)}
                 return {"error": str(e)}
             except BaseException:                      # stopped: the copy goes nowhere
                 if keep:

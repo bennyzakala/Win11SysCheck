@@ -5308,6 +5308,7 @@ class _FakePreFormServer:
         import http.server, threading, uuid
         self.calls, self.ops, self.scenes, self.printed = [], {}, {}, []
         self.layout_mode = "ok"            # "tight": fits only when allowed to turn; "full": never fits
+        self.lab = "ok"
         fake = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -5369,6 +5370,10 @@ class _FakePreFormServer:
                                                           {"label": "White V5", "description": "",
                                                            "material_settings": [{"label": "0.1mm", "scene_settings":
                                                                                   dict(ss, material_code="FLGPWH05")}]}]}]}
+        if path == "/v1/scene/model/auto-support/" and self.lab != "old":
+            self.scenes[body["scene_id"]]["lab"] = body["settings"]
+            return 200, {"failed_models": [], "modified_model_ids": ["m1"], "warnings": [] if self.lab == "ok" else
+                         [{"code": "SETTING_NOT_APPLICABLE", "setting": "SupportsV1_overhangs_density"}]}
         if path == "/scene/" and method == "POST":
             if set(body) - {"machine_type", "material_code", "print_setting", "layer_thickness_mm"}:
                 return 400, {"error": {"code": "BAD_REQUEST", "message": "extra keys"}}
@@ -6717,6 +6722,75 @@ def test_formlabs_dialog_connects_finds_and_sends(tmp_path):
         assert "Form 4BL" in r.stdout and "Error" not in r.stdout.split("STATUS", 1)[1], r.stdout[-1500:]
     finally:
         srv.close()
+
+
+def test_form_4b_and_4bl_get_the_labs_supports_and_raft(tmp_path):
+    """Benny 29.12: the raft and the supports exactly as in the lab's PreForm project, on the Form 4B and 4BL
+    only. When PreForm cannot make them nothing is sent, rather than a plate on other supports."""
+    import json as _json
+    globals()["json"] = _json
+    from unislicer import formlabs
+    from unislicer.mesh import save_stl
+    assert all(formlabs.has_lab_supports(n) for n in ("Form 4B", "Form 4BL", "form 4bl"))
+    assert not any(formlabs.has_lab_supports(n) for n in ("Form 4", "Form 4L", "Form 3B", "Form 3BL", "", None))
+    srv = _FakePreFormServer()
+    try:
+        c = formlabs.Client(port=srv.port)
+        stl = str(tmp_path / "01_a.stl")
+        save_stl(primitives.box(10, 10, 5), stl)
+        small = c.materials()[0]["materials"][0]["settings"][0]["scene_settings"]
+        big = dict(small, machine_type="FRML-4-0")
+        for ss in (small, big):
+            c.send([stl], ss, "192.168.7.20", "x", supports="lab", names=["CASE-1"])
+            sid = f"scene{len(srv.scenes)}"
+            lab = srv.scenes[sid]["lab"]
+            assert "auto-support" not in srv.scenes[sid] and "auto-layout" in srv.scenes[sid]
+            assert (lab["raft_type"], lab["full_raft_thickness_mm"], lab["height_above_raft_mm"]) == ("FULL_RAFT", 1.5, 5)
+            assert lab["touchpoint_size_mm"] == 0.4 and "SupportsV1_reinforcements_density" not in lab  # the printer's own
+            imp = [b for _m, p, b in srv.calls if p == f"/scene/{sid}/import-model/"]
+            assert imp[0]["name"] == "CASE-1"                       # engraved on the raft, not "01_a"
+        printed = len(srv.printed)
+        for how, code in (("old", "LAB_SUPPORTS_NEED_NEWER_SERVER"), ("resin", "LAB_SUPPORTS_NOT_FOR_RESIN")):
+            srv.lab = how
+            try:
+                c.send([stl], small, "192.168.7.20", "x", supports="lab")
+                raise AssertionError("expected a failure")
+            except formlabs.FormlabsError as e:
+                assert e.code == code
+        assert len(srv.printed) == printed
+    finally:
+        srv.close()
+
+
+def test_the_formlabs_window_offers_the_labs_supports_only_on_4b_and_4bl(tmp_path):
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os, sys
+        sys.path.insert(0, "tests")
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        from PySide6.QtCore import QSettings
+        app = QApplication([])
+        from unislicer.gui.formlabs_dialog import FormlabsDialog
+        store = QSettings(os.path.join(os.environ["HOME"], "s.ini"), QSettings.IniFormat)
+        store.setValue("formlabs_supports", "none")             # chosen before, for any Formlabs printer
+        d = FormlabsDialog(store, lambda mode: [], "job", None, None)
+        modes = lambda: [d.supports.itemData(i) for i in range(d.supports.count())]
+        for t in ("Form 4", "Form 4B", "Form 4L", "Form 4BL"):
+            d.types.append({"label": t, "materials": []})
+            d.ptype.addItem(t)
+        for t in ("Form 4B", "Form 4L", "Form 4BL", "Form 4"):
+            d.ptype.setCurrentText(t)
+            lab = t in ("Form 4B", "Form 4BL")
+            assert modes() == (["lab"] if lab else []) + ["auto", "none", "mini_rafts_on_bp"], (t, modes())
+            assert d.supports.currentData() == ("lab" if lab else "none"), (t, d.supports.currentData())
+        print("ok", flush=True)
+        from test_slicer import _end_now; _end_now()
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path))
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=240, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
 
 
 def test_formlabs_dialog_sends_unislicers_plate_as_one_arranged_file(tmp_path):
