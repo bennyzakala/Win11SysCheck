@@ -21232,3 +21232,63 @@ def test_an_expired_certificate_left_in_windows_does_not_stop_the_update_check(m
     said = MainWindow._upd_failed_text("URLError: certificate verify failed: certificate has expired (_ssl.c:1010)")
     assert "_ssl" not in said and "Windows" in said
     assert "timed out" in MainWindow._upd_failed_text("URLError: timed out")
+
+
+def test_rayform_resins_for_the_cs_plus_and_their_ds_slicer_files(tmp_path):
+    """RayForm's resins for the Phrozen CS+ (the maker's table) ship with UniSlicer and are written as DS Slicer
+    profile files too; both hold the same values. The bottom layers have their own second-stage speed there: it goes
+    into the print file and the time, and 0 leaves everything as it was."""
+    import importlib.util
+    import json
+    import os
+    from unislicer import ctb, goo, phrozen_ds, profiles
+    from unislicer.gui.settings_panel import resin_type
+    from unislicer.settings import second_speeds
+    from unislicer.sla import layer_motion_time
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    spec = importlib.util.spec_from_file_location("brm", os.path.join(root, "tools", "build_rayform_materials.py"))
+    brm = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(brm)
+    with open(os.path.join(root, "unislicer", "profiles", "materials-rayform.json"), encoding="utf-8") as fh:
+        assert json.loads(json.dumps(brm.build())) == json.load(fh)
+    cs = "phrozen_sonic_cs_plus"
+    mats = profiles.load("materials")
+    files = brm.write_ds(str(tmp_path))
+    assert len(files) == len(brm.RESINS) + 1 and len(brm.RESINS) == 23
+    everything = next(o for o in phrozen_ds.convert(files[0]) if len(o) == 23)
+    for rid, f in zip(brm.RESINS, files[1:]):
+        m = mats["rayform_" + rid]
+        assert resin_type(m) == brm.RESINS[rid][2] and m["printers"] == [cs] and len(m["values"]["material_name"]) < 32
+        one = next(o for o in phrozen_ds.convert(f) if o and "layer_table" in next(iter(o.values())))
+        ds, = one.values()
+        name = brm.RESINS[rid][0]
+        assert ds["name"] == name and any(x["name"] == name for x in everything.values())
+        assert m["name"] == name + (" (0.1 mm)" if brm.RESINS[rid][4] == 0.1 else "")
+        key = f"{brm.RESINS[rid][4]:.3f}"
+        mine, theirs = m["layer_table"][cs][key]["stable"], ds["layer_table"][cs][key]
+        for mode in ("stable", "fast"):
+            for k, v in mine.items():
+                if k in theirs[mode]:
+                    assert theirs[mode][k] == v, (rid, mode, k)
+                else:                                   # what DS Slicer has no field for, or the same as the other layers
+                    assert k in ("bottom_rest_before_lift", "bottom_rest_after_retract") or \
+                        k.startswith("bottom_") and k.endswith("_2") and v == mine[k[7:]], (rid, k)
+    crown = profiles.build_config(cs, "rayform_permanent_crown_25", None, {"sla_layer_height": 0.05})
+    assert (crown["exposure_time"], crown["bottom_exposure_time"], crown["bottom_layers"]) == (3.2, 35.0, 3)
+    assert second_speeds(crown, True) == (90.0, 60.0) and second_speeds(crown, False) == (120.0, 60.0)
+    same = crown.copy().update({"bottom_lift_speed_2": 0.0, "bottom_retract_speed_2": 0.0})
+    assert second_speeds(same, True) == second_speeds(same, False)
+    # bottom: 4 mm at 45 + 4 at 90 up, 6 at 90 + 2 at 60 down, 0.5 + 1.5 s of rest
+    assert abs(layer_motion_time(0, crown) - (4 / 45 + 4 / 90 + 6 / 90 + 2 / 60) * 60 - 2.0) < 1e-6
+    assert abs(layer_motion_time(9, crown) - (4 / 60 + 4 / 120 + 6 / 120 + 2 / 60) * 60 - 2.0) < 1e-6
+    from PIL import Image
+    small = crown.copy().update({"resolution_x": 16, "resolution_y": 16})
+    path = str(tmp_path / "a.goo")
+    goo.write(path, ((i, goo.encode_layer(np.zeros((16, 16), np.uint8))) for i in range(5)), 5, small, layer_height=0.05,
+              exposures=[1.0] * 5, print_time_s=1, volume_ml=1, weight_g=1, cost=0, preview=Image.new("RGB", (32, 32)))
+    with open(path, "rb") as fh:
+        raw = fh.read()
+    import struct
+    # second stage: bottom lift, lift, bottom retract, retract
+    assert struct.pack(">8f", 4, 90, 4, 120, 2, 60, 2, 60) in raw[:goo.HEADER_SIZE]
+    assert ctb.second_speeds is second_speeds

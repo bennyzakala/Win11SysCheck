@@ -19,7 +19,7 @@ from shapely.geometry import Point, Polygon
 
 from . import __version__
 from .mesh import Mesh
-from .settings import Config, cfg_tsmc
+from .settings import Config, cfg_tsmc, second_speeds
 from .sla_supports import build_supports
 from .sla_timing import layer_light_off, layer_rests
 from .slicing import EMPTY, MultiPolygon, as_multipolygon, polygons_of, slice_meshes
@@ -88,10 +88,10 @@ def layer_motion_time(i: int, cfg: Config) -> float:
     lift_speed = (cfg["bottom_lift_speed"] if bottom else cfg["lift_speed"]) / 60.0
     retract_speed = (cfg["bottom_retract_speed"] if bottom else cfg["retract_speed"]) / 60.0
     if cfg_tsmc(cfg):
-        lift2 = cfg["lift_height_2"]
-        up = lift / lift_speed + lift2 / (cfg["lift_speed_2"] / 60.0)
+        lift2, (speed2, down2) = cfg["lift_height_2"], second_speeds(cfg, bottom)
+        up = lift / lift_speed + lift2 / (speed2 / 60.0)
         slow = min(cfg["retract_height_2"], lift + lift2)
-        down = (lift + lift2 - slow) / retract_speed + slow / (cfg["retract_speed_2"] / 60.0)
+        down = (lift + lift2 - slow) / retract_speed + slow / (down2 / 60.0)
     else:
         up, down = lift / lift_speed, lift / retract_speed
     if cfg["wait_mode"] == "light_off":
@@ -2138,7 +2138,8 @@ def _export_file(job: SlaJob, cfg: Config, path: str, job_name: str = "print",
                     "bottom_retract_speed", "wait_mode", "rest_before_lift", "rest_after_lift", "rest_after_retract",
                     "bottom_rest_before_lift", "bottom_rest_after_lift", "bottom_rest_after_retract", "light_off_delay",
                     "bottom_light_off_delay", "light_pwm_bottom", "tsmc_enable",
-                    "lift_height_2", "lift_speed_2", "retract_height_2", "retract_speed_2", "antialiasing",
+                    "lift_height_2", "lift_speed_2", "retract_height_2", "retract_speed_2", "bottom_lift_speed_2",
+                    "bottom_retract_speed_2", "antialiasing",
                     "image_blur", "mirror_x", "mirror_y", "material_name")
             meta = {
                 "generator": f"UniSlicer {__version__}", "job": job_name, "layer_count": n,

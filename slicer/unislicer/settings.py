@@ -485,6 +485,10 @@ SCHEMA: list[Setting] = [
     S("lift_speed_2", "float", 180.0, "exposure", "sla", "מהירות הרמה שלב 2", "Lift speed, stage 2", "mm/min", 5, 600, 5, advanced=True),
     S("retract_height_2", "float", 2.0, "exposure", "sla", "גובה חזרה איטית (שלב 2)", "Slow retract distance, stage 2", "mm", 0, 30, 0.5, advanced=True),
     S("retract_speed_2", "float", 60.0, "exposure", "sla", "מהירות חזרה שלב 2", "Retract speed, stage 2", "mm/min", 5, 600, 5, advanced=True),
+    S("bottom_lift_speed_2", "float", 0.0, "exposure", "sla", "מהירות הרמה שלב 2 (תחתונות)", "Bottom lift speed, stage 2", "mm/min", 0, 600, 5,
+      advanced=True, tip_he="0 = כמו בשאר השכבות", tip_en="0 = as in the other layers"),
+    S("bottom_retract_speed_2", "float", 0.0, "exposure", "sla", "מהירות חזרה שלב 2 (תחתונות)", "Bottom retract speed, stage 2", "mm/min", 0, 600, 5,
+      advanced=True, tip_he="0 = כמו בשאר השכבות", tip_en="0 = as in the other layers"),
 
     # ------------------------------------------------------------------ filaments (multi-colour)
     S("filament_count", "int", 1, "filaments", "fdm", "מספר פילמנטים", "Number of filaments", "", 1, 16, 1,
@@ -775,6 +779,14 @@ class Config:
     def line_width(self) -> float:
         w = float(self.values["line_width"])
         return w if w > 0 else float(self.values["nozzle_diameter"]) * 1.05
+
+
+def second_speeds(cfg, bottom: bool) -> tuple[float, float]:
+    """(lift, retract) speed of the second stage; the bottom layers may have their own (0 = as the others)."""
+    up, down = float(cfg["lift_speed_2"]), float(cfg["retract_speed_2"])
+    if bottom:
+        up, down = float(cfg["bottom_lift_speed_2"]) or up, float(cfg["bottom_retract_speed_2"]) or down
+    return up, down
 
 
 def cfg_tsmc(cfg) -> bool:

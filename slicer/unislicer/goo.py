@@ -14,7 +14,7 @@ import numpy as np
 from PIL import Image
 
 from . import __version__
-from .settings import Config, cfg_tsmc
+from .settings import Config, cfg_tsmc, second_speeds
 from .sla_timing import layer_light_off, layer_pwm, layer_rests
 
 VERSION = b"V3.0"
@@ -157,9 +157,9 @@ def write(path: str, layer_rle: Iterable[tuple[int, bytes]], layer_count: int, c
         lift_speed = cfg["bottom_lift_speed"] if is_bottom else cfg["lift_speed"]
         retract_speed = cfg["bottom_retract_speed"] if is_bottom else cfg["retract_speed"]
         if tsmc:
-            lift2, speed2 = cfg["lift_height_2"], cfg["lift_speed_2"]
+            lift2, (speed2, down2) = cfg["lift_height_2"], second_speeds(cfg, is_bottom)
             slow = min(cfg["retract_height_2"], lift + lift2)
-            return (lift, lift_speed, lift2, speed2, lift + lift2 - slow, retract_speed, slow, cfg["retract_speed_2"])
+            return (lift, lift_speed, lift2, speed2, lift + lift2 - slow, retract_speed, slow, down2)
         return (lift, lift_speed, 0.0, lift_speed, lift, retract_speed, 0.0, retract_speed)
 
     rest = (cfg["rest_before_lift"], cfg["rest_after_lift"], cfg["rest_after_retract"])

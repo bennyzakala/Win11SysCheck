@@ -14,7 +14,7 @@ from typing import Callable, Iterable
 import numpy as np
 from PIL import Image, ImageDraw
 
-from .settings import Config, cfg_tsmc
+from .settings import Config, cfg_tsmc, second_speeds
 from .sla_timing import layer_light_off, layer_pwm, layer_rests
 
 MAGIC_CTB_V4 = 0x12FD0106
@@ -289,9 +289,9 @@ def write(path: str, layer_rle: Iterable[tuple[int, bytes]], layer_count: int, c
     name = machine_name.encode("utf-8")
     tsmc = cfg_tsmc(cfg)
     lift2 = cfg["lift_height_2"] if tsmc else 0.0
-    speed2 = cfg["lift_speed_2"] if tsmc else cfg["lift_speed"]
+    speed2, rspeed2 = second_speeds(cfg, False) if tsmc else (cfg["lift_speed"], cfg["retract_speed"])
+    bspeed2, brspeed2 = second_speeds(cfg, True) if tsmc else (speed2, rspeed2)
     ret2 = cfg["retract_height_2"] if tsmc else 0.0
-    rspeed2 = cfg["retract_speed_2"] if tsmc else cfg["retract_speed"]
     aa = int(cfg["antialiasing"])
 
     with open(path, "wb") as fh:
@@ -313,7 +313,7 @@ def write(path: str, layer_rle: Iterable[tuple[int, bytes]], layer_count: int, c
         slicer_offset = fh.tell()
         v4_address = slicer_offset + SLICER_INFO.size + len(name) + len(DISCLAIMER)
         fh.write(SLICER_INFO.pack(
-            lift2, speed2, lift2, speed2, ret2, rspeed2, cfg["rest_after_lift"],
+            lift2, bspeed2, lift2, speed2, ret2, rspeed2, cfg["rest_after_lift"],
             slicer_offset + SLICER_INFO.size, len(name), 0x0F, 0, PER_LAYER_SETTINGS,
             int(time.time() // 60) & 0xFFFFFFFF, aa, SOFTWARE_VERSION, cfg["rest_after_retract"], 0.0,
             int(cfg["transition_layers"]), v4_address, 0, 0))
@@ -322,7 +322,7 @@ def write(path: str, layer_rle: Iterable[tuple[int, bytes]], layer_count: int, c
         fh.write(DISCLAIMER)
         assert fh.tell() == v4_address
         fh.write(PRINT_PARAMS_V4.pack(
-            cfg["bottom_retract_speed"], rspeed2, 0, 4.0, 0, 4.0, cfg["rest_after_retract"], cfg["rest_after_lift"],
+            cfg["bottom_retract_speed"], brspeed2, 0, 4.0, 0, 4.0, cfg["rest_after_retract"], cfg["rest_after_lift"],
             cfg["rest_before_lift"], ret2, 0.0, 0, 5, max(0, layer_count - 1), 0, 0, 0, 0,
             disclaimer_address, len(DISCLAIMER), 0))
         fh.write(b"\0" * RESERVED_V4)
@@ -344,9 +344,9 @@ def write(path: str, layer_rle: Iterable[tuple[int, bytes]], layer_count: int, c
                 LAYER_TABLE_SIZE + len(rle),
                 cfg["bottom_lift_height"] if is_bottom else cfg["lift_height"],
                 cfg["bottom_lift_speed"] if is_bottom else cfg["lift_speed"],
-                lift2, speed2,
+                lift2, bspeed2 if is_bottom else speed2,
                 cfg["bottom_retract_speed"] if is_bottom else cfg["retract_speed"],
-                ret2, rspeed2, *rests, float(layer_pwm(i, cfg))))
+                ret2, brspeed2 if is_bottom else rspeed2, *rests, float(layer_pwm(i, cfg))))
             fh.write(rle)
             table.append(layer_def)
             if progress and (i % 10 == 0 or i == layer_count - 1):

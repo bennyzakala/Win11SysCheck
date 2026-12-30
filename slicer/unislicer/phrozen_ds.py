@@ -87,6 +87,11 @@ def exposure_values(ed, thickness: float) -> dict:
                   "retract_speed_2": _f(ed, "retractSecondSpeedInputFile")}
         # DS Slicer leaves TwoStage on with an empty second stage (all 0): that is no second stage at all
         if second["lift_height_2"] > 0 or second["retract_height_2"] > 0:
+            for key, tag in (("lift_speed_2", "bottomLiftSecondSpeedInputFile"),
+                             ("retract_speed_2", "bottomRetractSecondSpeedInputFile")):
+                own = _f(ed, tag)
+                if own and own != second[key]:          # the bottom layers move at their own speed there
+                    second["bottom_" + key] = own
             v.update(second)
         else:
             v["tsmc_enable"] = False
