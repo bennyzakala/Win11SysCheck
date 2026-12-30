@@ -3,12 +3,17 @@ print history and "Jobs from ZOE" step aside once their models are on the plate.
 was left - its search, filters and ticks; the small x closes it for good."""
 from __future__ import annotations
 
+from ctypes import wintypes
+
 from PySide6.QtCore import QEvent, QSize, Qt, QTimer
 from PySide6.QtWidgets import QHBoxLayout, QPushButton, QToolButton, QVBoxLayout, QWidget
 
 from . import theme
 from .fold import PILL_OWN, PILL_STYLE
 from .i18n import tr
+
+
+WM_SYSCOMMAND, SC_MINIMIZE = 0x0112, 0xF020
 
 
 class Shrinks:
@@ -21,7 +26,18 @@ class Shrinks:
             self.shrunk = True
             self.hide()                      # ends exec(); the window itself stays as it is
 
-    def changeEvent(self, e):
+    def nativeEvent(self, kind, message):
+        """The minimise button puts the window aside before Windows minimises it. Minimised first, Windows looks for the
+        next window while UniSlicer is still locked behind this one, and brings another program in front of it: it
+        looked as if UniSlicer was minimised too (Benny 30.12)."""
+        if self.pills is not None and bytes(kind) == b"windows_generic_MSG":
+            msg = wintypes.MSG.from_address(int(message))
+            if msg.message == WM_SYSCOMMAND and (msg.wParam & 0xFFF0) == SC_MINIMIZE:
+                QTimer.singleShot(0, self.shrink)
+                return True, 0
+        return False, 0
+
+    def changeEvent(self, e):                # minimised in another way (the keyboard, "show the desktop")
         super().changeEvent(e)
         if e.type() == QEvent.WindowStateChange and self.isMinimized() and self.pills is not None:
             QTimer.singleShot(0, self._minimised)

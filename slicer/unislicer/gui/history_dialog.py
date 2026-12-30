@@ -222,7 +222,7 @@ class HistoryDialog(Shrinks, QDialog):
         self.days = QComboBox()
         for text, n in DAYS:
             self.days.addItem(tr(text), n)
-        self.days.setCurrentIndex(self.days.findData(30))
+        self.days.setCurrentIndex(self.days.findData(0))             # all dates (Benny 30.12)
         for label, box in ((tr("hist_printer"), self.printer), (tr("hist_kind"), self.kind), (tr("hist_material"), self.material),
                            (tr("hist_date"), self.days)):
             bar.addWidget(QLabel(label))

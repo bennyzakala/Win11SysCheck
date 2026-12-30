@@ -155,7 +155,8 @@ MOST_ROWS = 300                              # of all dates, the newest: more ar
 
 
 class ZoeDialog(Shrinks, QDialog):
-    def __init__(self, window, parent=None, today: _dt.date | None = None):
+    def __init__(self, window, parent=None, today: _dt.date | None = None, every_day: bool = False):
+        """``every_day``: opens on "All dates" (Benny 30.12), not on today's list."""
         super().__init__(parent or window)
         self.mw = window
         self.store = window.store
@@ -198,7 +199,7 @@ class ZoeDialog(Shrinks, QDialog):
         for i in range(8):
             d = today - _dt.timedelta(days=i)
             self.day.addItem(d.strftime("%d.%m.%Y") + (" " + tr("zoe_today") if i == 0 else ""), d)
-        self.day.setCurrentIndex(1)              # today
+        self.day.setCurrentIndex(0 if every_day else 1)      # all dates / today
         self.day.currentIndexChanged.connect(self.reload)
         top.addWidget(self.day)
         top.addSpacing(12)

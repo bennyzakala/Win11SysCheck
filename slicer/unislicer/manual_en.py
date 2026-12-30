@@ -232,8 +232,8 @@ to the shared log, or on this computer when no shared folder was chosen.</li>
 {t:res_title} when the whole plate failed. The send window always opens first, and the file goes only to the printer it
 was sent to or another of the same model (a Formlabs plate: only the same printer).</li>
 <li>{t:zoe_board_title} (Ctrl+Shift+J) - the day's board again after it was closed, as it was left and on the printer it was planned for. On the board: arrows (or the mouse wheel) from plate to plate, and full screen / minimise like any window. A new request from ZOE goes to the window and board already open.</li>
-<li>{t:zoe_menu} (Ctrl+J) - the day's jobs from the list ZOE writes in the production folder: pick a department (only
-MODEL when it opens), tick cases, choose the printer and resin (when ZOE suggests one printer for all of them it is
+<li>{t:zoe_menu} (Ctrl+J) - the jobs from the lists ZOE writes in the production folder. It opens on "All dates", where no case is
+ticked by itself; choose one day to have its ready cases ticked and to plan its plates. Pick a department, tick cases, choose the printer and resin (when ZOE suggests one printer for all of them it is
 picked for you) and click "Check what fits"; with supports the check counts the raft margin and the lift. "Plan the whole
 day" shares every case out over plates: a column per plate with a top view in a colour per case; drag a case to another
 plate (or right-click) and it moves only when it fits; "Load plate" in each column. The plan is kept for the day, and a

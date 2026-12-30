@@ -11308,7 +11308,7 @@ class MainWindow(QMainWindow):
             self.window_pills.open("zoe")
             return
         self.window_pills.close_window("zoe")            # put aside on another day: its "today" is over
-        dlg = ZoeDialog(self)
+        dlg = ZoeDialog(self, every_day=True)
         self._zoe_window = dlg
         self.window_pills.run("zoe", dlg, "download")
 

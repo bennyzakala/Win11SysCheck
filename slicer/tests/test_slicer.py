@@ -20089,7 +20089,7 @@ def _picture_column_check(shared: str) -> None:
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
     ats = [midnight, midnight - dt.timedelta(seconds=1), now - 6 * day, now - 20 * day, now - 80 * day, now - 200 * day, now - 500 * day]
     h = HistoryDialog(w.store, w, jobs=[{"id": str(i), "case": str(i), "at": t.isoformat(timespec="seconds")} for i, t in enumerate(ats)])
-    assert h.days.currentData() == 30
+    assert h.days.currentData() == 0                          # all dates (Benny 30.12)
     seen = []
     for i in range(h.days.count()):
         h.days.setCurrentIndex(i)
@@ -20866,9 +20866,13 @@ def _window_pills_check() -> None:
 
     def take(d):                                         # one case onto the plate
         d.search.setText(case)
+        assert not d.chosen()                            # of all dates nothing is ticked by itself
+        d._tick_case(d.row_of(case), True)
+        d._fill()
         d.load_btn.click()
     during(w.zoe_dialog, take)
     first = seen[0]
+    assert first.current_day() is None                   # opens on "All dates" (Benny 30.12)
     assert len(w.objects) == 3 and not first.isVisible() and list(pills.held) == ["zoe"] and pills.isVisible()
     row = pills.held["zoe"][1]
     assert row.pill.text().strip() == first.windowTitle()
@@ -20885,12 +20889,22 @@ def _window_pills_check() -> None:
         d.search.setText("")
         new = d.row_of("SOD260059999")
         assert new is not None and not new["checked"] and new in d.visible()
-        d.showMinimized()                                # its minimise button puts it aside too
+        # its minimise button puts it aside too - before Windows minimises it, or another program comes in front of
+        # UniSlicer (Benny 30.12); minimised in another way it goes aside as well (the next one)
+        import ctypes
+        from ctypes import wintypes
+        msg = wintypes.MSG(None, 0x0112, 0xF020 | 2, 0)
+        assert d.nativeEvent(b"windows_generic_MSG", ctypes.addressof(msg)) == (True, 0)
+        other = wintypes.MSG(None, 0x0112, 0xF030, 0)    # maximise: Windows' own
+        assert d.nativeEvent(b"windows_generic_MSG", ctypes.addressof(other)) == (False, 0)
         for _ in range(20):
             app.processEvents()
     during(row.pill.click, look)
     assert seen[1] is first and list(pills.held) == ["zoe"]
     # the menu (Ctrl+J) opens that one as well; closed by its own button it is gone
+    during(w.zoe_dialog, lambda d: d.showMinimized())
+    assert seen[2] is first and list(pills.held) == ["zoe"]
+    seen.pop()
     during(w.zoe_dialog, lambda d: d.accept())
     assert seen[2] is first and not pills.held
     # the print history: "Print again" puts it aside
