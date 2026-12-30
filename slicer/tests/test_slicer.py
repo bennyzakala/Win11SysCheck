@@ -4112,7 +4112,7 @@ def test_print_queue_window_sends_the_next_job(tmp_path):
         w = MainWindow(); w.show(); app.processEvents()
         w.store.setValue("export_library", {lib!r}); w._reveal = lambda p: None
         w.settings.select_printer("elegoo_mars3"); w.settings.set_value("support_enable", False); app.processEvents()
-        o = w.add_mesh(primitives.box(10, 10, 5)); o.name = "crown"
+        o = w.add_mesh(primitives.box(10, 10, 5)); o.name = "block"
         o.direct = True                         # on the plate: no 'no supports' question
         settle = time.time() + 1.0
         while time.time() < settle:
@@ -4136,7 +4136,7 @@ def test_print_queue_window_sends_the_next_job(tmp_path):
         while dlg.queue.for_printer(pid)[0].state in ("waiting", "sending") and time.time() < end:
             app.processEvents(); time.sleep(0.02)
         assert dlg.queue.for_printer(pid)[0].state == "sent", dlg.queue.for_printer(pid)[0]
-        assert os.listdir({drop!r}) == ["crown.ctb"], os.listdir({drop!r})
+        assert os.listdir({drop!r}) == ["block.ctb"], os.listdir({drop!r})
         assert print_queue.Queue().for_printer(pid)[0].state == "sent"
         print("ok")
     ''')
@@ -19856,6 +19856,11 @@ def test_a_case_opened_from_its_files_is_told_to_zoe_too(tmp_path):
     zoe.write_status(status, old, [dict(entry, sent_parts=[])])
     assert tell([os.path.join(before, "MODEL", model[0][0])], "P-7") == {} and st("SOD1", old)["status"] == "printed"
     assert zoe._part_key("X-SOD5-36-37.46-47_Antag_fixed") == zoe._part_key("K:/a/X-SOD5-36-37.46-47_Antag_fixed-2.STL")
+    # its crown went out alone, and 809 had written "loaded" over a case whose models were all out: put right again
+    zoe.write_status(status, day, [{"sod": "SOD1", "status": "loaded", "plate": "", "printer": "CS+"}])
+    assert tell(["A-SOD1_3.stl"], "P-9") == {} and st("SOD1")["status"] == "sent" and st("SOD1")["plate"] == "P-4"
+    zoe.write_status(status, day, [{"sod": "SOD1", "status": "loaded", "plate": "", "sent_parts": []}])
+    assert tell(["A-SOD1_3.stl"], "P-9") == {} and st("SOD1")["status"] == "loaded"     # not all out: as it was
     # no server: nothing happens
     assert zoe.tell_sent(str(tmp_path / "none"), status, ["A-SOD1_Antag_fixed.stl"], "P-8", "XL1", "network") == {}
 
@@ -20817,6 +20822,103 @@ def test_zoe_jobs_of_all_dates_are_searched_together(tmp_path):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
             "import test_slicer; test_slicer._zoe_all_days_check(); print('ok', flush=True); test_slicer._end_now()")
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path), UNISLICER_ISOLATED_SETTINGS="1")
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
+def _crown_alone_check() -> None:
+    """Benny 30.12: the crowns of cases whose models were printed the day before stood as "loaded" for ZOE; and crowns
+    went out with a model resin chosen, unnoticed: asked before they go, whichever way."""
+    import datetime as dt
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    from unislicer import network, primitives, profiles, zoe
+    from unislicer.gui import main_window, zoe_dialog
+    from unislicer.mesh import save_stl
+    app = QApplication.instance() or QApplication([])
+    w = main_window.MainWindow()
+    home, day = os.path.expanduser("~"), dt.date.today()
+    root, status = os.path.join(home, "Design Finish"), os.path.join(home, "_unislicer", "status")
+    folder = _zoe_manifest(root, day, [(c, "MODEL", [
+        (f"A-{c}-044-P-46-46-1-00_2.stl", "other"), (f"A-{c}-044-P-46-46-1-00_Antag_fixed.stl", "antag")])
+        for c in ("SOD260099001", "SOD260099002")])
+    os.makedirs(os.path.join(folder, "MODEL"))
+    for c in ("SOD260099001", "SOD260099002"):
+        save_stl(primitives.box(9, 9, 8), os.path.join(folder, "MODEL", f"A-{c}-044-P-46-46-1-00_2.stl"))
+        save_stl(primitives.box(40, 40, 12), os.path.join(folder, "MODEL", f"A-{c}-044-P-46-46-1-00_Antag_fixed.stl"))
+    zoe.write_status(status, day, [{"sod": "SOD260099001", "status": "printed", "plate": "P-1"}])
+    for key, v in (("zoe_root", root), ("zoe_status", status), ("history_dir", os.path.join(home, "_unislicer", "history")),
+                   ("preslice", "false")):
+        w.store.setValue(key, v)
+    w.settings.select_printer("phrozen_sonic_cs_plus")
+    dlg = zoe_dialog.ZoeDialog(w, every_day=True)
+    for r in dlg.rows:
+        for p in r["parts"]:
+            dlg._tick_part(r, p, p["kind"] == "other" or r["sod"] == "SOD260099002")
+    assert dlg.load()
+    told = zoe.read_status(status, day)
+    assert told["SOD260099001"]["status"] == "printed" and told["SOD260099002"]["status"] == "loaded"
+    crowns = [o for o in w.objects if "Antag" not in o.name]
+    models = [o for o in w.objects if "Antag" in o.name]
+    assert len(crowns) == 2 and len(models) == 1
+
+    mats = profiles.load("materials")
+    model_resin = next(k for k, v in mats.items() if v["name"] == "Washable Dental Model" and v["vendor"] == "Phrozen Dental")
+    crown_resin = next(k for k, v in mats.items() if v["name"] == "Crowntec")
+    cfg = w.settings.config()
+    asked = []
+
+    def answer(title, act):
+        """``act()`` with the question's button ``title`` clicked if it comes up."""
+        def click():
+            box = app.activeModalWidget()
+            if isinstance(box, QMessageBox):
+                asked.append(box.text())
+                next(b for b in box.buttons() if b.text() == main_window.tr(title)).click()
+        timer = QTimer()
+        timer.timeout.connect(click)
+        timer.start(30)
+        try:
+            return act()
+        finally:
+            timer.stop()
+    assert w._confirm_crown_resin(w.objects, mats[crown_resin], cfg) and w._confirm_crown_resin(models, mats[model_resin], cfg)
+    assert not asked
+    assert answer("crown_resin_back", lambda: w._confirm_crown_resin(w.objects, mats[model_resin], cfg)) is False
+    assert "Washable Dental Model" in asked[0] and "(2)" in asked[0]
+    assert answer("crown_resin_anyway", lambda: w._confirm_crown_resin(w.objects, mats[model_resin], cfg)) is True
+    # every way out asks it: the printer, the print file, the queue
+    w._exportable = lambda: ("sla", None, cfg)
+    w._stop_outside = lambda res: False
+    w._confirm_cups = lambda: True
+
+    class Went(Exception):
+        pass
+
+    def went(*_a, **_k):
+        raise Went
+    network.load_printers = went
+    from unislicer import export_library
+    export_library.safe_name = went
+    for resin, title, goes in ((model_resin, "crown_resin_back", False), (model_resin, "crown_resin_anyway", True),
+                               (crown_resin, "crown_resin_back", True)):
+        w.settings.material_id = resin
+        for way in (w.send_to_printer, w.export, lambda: w.add_plate_to_queue("x")):
+            n = len(asked)
+            try:
+                answer(title, way)
+                out = False
+            except Went:
+                out = True
+            assert out is goes and len(asked) - n == (resin == model_resin), (title, out)
+
+
+def test_crowns_alone_for_zoe_and_with_a_model_resin(tmp_path):
+    import subprocess, sys
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import os, sys; os.environ['QT_QPA_PLATFORM'] = 'offscreen'; sys.path[:0] = ['.', 'tests'];"
+            "import test_slicer; test_slicer._crown_alone_check(); print('ok', flush=True); test_slicer._end_now()")
     env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path), UNISLICER_ISOLATED_SETTINGS="1")
     r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=300, env=env)
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]

@@ -124,6 +124,7 @@ class FormlabsDialog(QDialog):
         self.material.currentIndexChanged.connect(
             lambda _i: self.lot.setText(str(self.store.value("lot/fl/" + self.material.currentText(), "") or "")))
         self._ready = None             # the plate PreForm prepared to be looked at: sent as it was seen
+        self.may_send = None           # asked with the resin's name before a plate goes to a printer
         self.on_sent = None            # called (printer, info) after a plate reached a printer: the print log
         # how
         self.supports = QComboBox()
@@ -540,6 +541,8 @@ class FormlabsDialog(QDialog):
         printer = self._printer_id()
         if not printer:
             self.status.setText(tr("fl_need_printer"))
+            return
+        if self.may_send is not None and not self.may_send(self.material.currentText()):
             return
         self._job(printer, "")
 

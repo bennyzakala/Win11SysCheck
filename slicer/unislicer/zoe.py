@@ -622,6 +622,13 @@ def _needed(row: dict) -> set:
     return {_part_key(p["path"]) for p in row["parts"]}
 
 
+def leaves_open(row: dict, paths) -> bool:
+    """These files of the case are not among its models (its crown, its gingiva mask): loading or printing them alone
+    says nothing about the case. A case whose models were printed yesterday stood as "loaded" again, for good, when
+    only its crown was loaded today (Benny 30.12)."""
+    return not {_part_key(p) for p in paths} & _needed(row)
+
+
 def _path_day(path: str) -> _dt.date | None:
     """The day folder (DDMMYYYY) a file was opened from."""
     for bit in reversed(re.split(r"[\\/]", path or "")[:-1]):
@@ -631,6 +638,17 @@ def _path_day(path: str) -> _dt.date | None:
             except ValueError:
                 pass
     return None
+
+
+def _back_to_sent(status_root: str, day: _dt.date, case: str, need: set) -> None:
+    """A crown went out alone and its case stands as "loaded", though all its models were sent before (written by a
+    version up to 809, at the crown's loading): what it was before is written again."""
+    with _STATUS_LOCK:
+        was = read_status(status_root, day).get(case) or {}
+        if was.get("status") == "loaded" and need and need <= set(was.get("sent_parts") or []):
+            write_status(status_root, day, [{
+                **was, "status": "exported" if was.get("via") == "file" else "printed" if was.get("real_min") else "sent",
+                "plate": (was.get("plates") or [""])[-1], "at": None}])
 
 
 def tell_sent(root: str, status_root: str, files: list[str], plate: str, printer: str, via: str,
@@ -670,7 +688,10 @@ def tell_sent(root: str, status_root: str, files: list[str], plate: str, printer
     for (day, case), (row, keys) in hit.items():
         need = _needed(row)
         keys &= need
-        if case in skip or not keys:
+        if case in skip:
+            continue
+        if not keys:
+            _back_to_sent(status_root, day, case, need)
             continue
         with _STATUS_LOCK:
             was = read_status(status_root, day).get(case) or {}

@@ -8951,6 +8951,33 @@ class MainWindow(QMainWindow):
                 out.append((best[0], v, best[1]))
         return out
 
+    def _confirm_crown_resin(self, objs, material: dict, cfg: dict) -> bool:
+        """Before a plate goes out: crowns or bridges with a model resin chosen. The lab had the crown resin in the vat
+        and the model resin chosen here (Benny 30.12): its shrinkage value made the crowns too big."""
+        from .settings_panel import resin_type
+        if cfg.get("technology") != "sla" or not material or resin_type(material) != "model":
+            return True
+        crowns = [o.name or "crown" for o in objs if o.role != "cutter"
+                  and o.effective_settings(cfg).get("sla_model_type", cfg.get("sla_model_type")) == "cb"]
+        if not crowns:
+            return True
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle(tr("crown_resin_title"))
+        box.setText(tr("crown_resin_text").format(len(crowns), material.get("name", "")))
+        box.setInformativeText("\n".join("\u2066" + n + "\u2069" for n in crowns[:6]) + ("\n\u2026" if len(crowns) > 6 else ""))
+        anyway = box.addButton(tr("crown_resin_anyway"), QMessageBox.DestructiveRole)
+        back = box.addButton(tr("crown_resin_back"), QMessageBox.RejectRole)
+        box.setDefaultButton(back)
+        box.setEscapeButton(back)
+        box.exec()
+        return box.clickedButton() is anyway
+
+    def _crowns_fit_resin(self, res) -> bool:
+        """_confirm_crown_resin for the plate on screen, sliced as ``res``."""
+        return res[0] != "sla" or self._confirm_crown_resin(
+            self.objects, profiles.load("materials").get(self.settings.material_id or "", {}), res[2])
+
     CUP_BLOCK_AREA = 20.0          # mm²: a sealed cavity this big tears layers apart (delamination)
 
     def _confirm_cups(self) -> bool:
@@ -10161,6 +10188,9 @@ class MainWindow(QMainWindow):
             resin = mat.get("values", {}).get("material_name") or mat.get("name", "")
         dlg = FormlabsDialog(self.store, meshes, name, self._formlabs, self, material=resin)
         sent = [o for o in (self.selected_objects() or self.objects) if o.role != "cutter"]
+        resins = {v.get("name"): v for v in profiles.load("materials").values() if v.get("vendor") == "Formlabs"}
+        dlg.may_send = lambda name: self._confirm_crown_resin(sent, resins.get(name) or {"name": name},
+                                                              self.settings.config())
         dlg.on_sent = lambda printer, info: self._log_plate(
             "formlabs", printer, "", sent, material=info.get("material"), lot=info.get("lot"),
             setting=info.get("setting"), est_s=info.get("time_s"), kept=self._sent_copy(sent),
@@ -10402,7 +10432,7 @@ class MainWindow(QMainWindow):
             return
         if self._stop_outside(res):
             return
-        if not self._confirm_cups():
+        if not self._confirm_cups() or not self._crowns_fit_resin(res):
             return
         name = export_library.safe_name((self.objects[0].name if self.objects else "print") or "print")
         ext = self._export_ext()
@@ -10580,7 +10610,7 @@ class MainWindow(QMainWindow):
             return
         if self._stop_outside(res):
             return
-        if not self._confirm_cups():
+        if not self._confirm_cups() or not self._crowns_fit_resin(res):
             return
         name = export_library.safe_name((self.objects[0].name if self.objects else "print") or "print")
         try:
@@ -10756,6 +10786,10 @@ class MainWindow(QMainWindow):
             objs, state, parts, _ = sent_plates.whole(path)
         except Exception:
             QMessageBox.warning(self, tr("exact_title"), tr("exact_bad"))
+            return False
+        kept = {"technology": "sla", "sla_model_type": (state.get("overrides") or {}).get("sla_model_type", "auto")}
+        resin = profiles.load("materials").get(state.get("material") or "", {})
+        if not self._confirm_crown_resin(objs, resin, kept):
             return False
         formlabs_job = note["ext"] == ".form"       # PreForm's own file: only to the printer it was sent to
         printers = [p for p in network.load_printers() if p.kind not in ("asiga_cure", "folder")]
@@ -11350,11 +11384,12 @@ class MainWindow(QMainWindow):
             return None
 
     def load_from_zoe(self, paths: list, info: dict, day, label: str, printer: str, colours: dict | None = None,
-                      arrange: tuple | None = None, partial: dict | None = None) -> None:
+                      arrange: tuple | None = None, partial: dict | None = None, aside: set = frozenset()) -> None:
         """Load ZOE's files (``info`` = {path: (case, teeth)}) onto the plate as any opened file, remember
         which case each part belongs to (for the print log and ZOE's status), and tell what did not fit.
         ``partial`` = {case: only some of its models are loaded}: such a case is "sent" once the others went out too.
-        ``day``: the day of ZOE's list, or {path: day} for files of several days."""
+        ``day``: the day of ZOE's list, or {path: day} for files of several days. ``aside`` = {(case, day)} of which
+        only the crown or the gingiva is loaded: ZOE is not told the case is loaded."""
         from .. import zoe
         from .zoe_dialog import roots
         before = {o.uid for o in self.objects}
@@ -11407,7 +11442,8 @@ class MainWindow(QMainWindow):
             listed.setdefault(day[path] if isinstance(day, dict) else day, set()).add(c)
         for d, there in listed.items():
             zoe.write_status(roots(self.store)[1], d, [{"sod": c, "status": "loaded", "plate": label,
-                                                        "printer": printer} for c in sorted(there)])
+                                                        "printer": printer} for c in sorted(there)
+                                                       if (c, d) not in aside])
         if off:
             outside = sorted({cases[o.uid][0] for o in off if o.uid in cases})
             self.status.setText(tr("zoe_loaded_off").format(len(loaded), len(off), ", ".join(outside)))
@@ -11475,7 +11511,7 @@ class MainWindow(QMainWindow):
         res = self._exportable()
         if res is None:
             return
-        if self._stop_outside(res):
+        if self._stop_outside(res) or not self._crowns_fit_resin(res):
             return
         while True:
             items = [p for p in network.load_printers() if p.kind != "asiga_cure"]   # a curing unit prints nothing

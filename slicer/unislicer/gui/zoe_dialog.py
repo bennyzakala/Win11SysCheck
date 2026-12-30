@@ -1107,7 +1107,7 @@ class ZoeDialog(Shrinks, QDialog):
         """Load these cases ([(case, part)], part "all", a list of the case's files to load, or the older
         "main" = without its dies / "dies") onto the main window's plate straight from the server. False when
         nothing could be loaded."""
-        paths, info, bad, partial, days, loaded = [], {}, [], {}, {}, set()
+        paths, info, bad, partial, days, loaded, aside = [], {}, [], {}, {}, set(), set()
 
         def goes(p, part) -> bool:                # else it goes with another plate, with the rest of the case
             die = p.get("kind") in zoe.DIE_KINDS
@@ -1140,6 +1140,9 @@ class ZoeDialog(Shrinks, QDialog):
                 partial[name] = partial.get(name, False) or any(
                     p["path"] not in info and p["path"] not in failed and not p.get("ambiguous")
                     for p in (self.pristine.get(case) or r)["parts"])
+                mine = [p["path"] for p in parts_of(case) if p["path"] in info]
+                if partial[name] and zoe.leaves_open(self.pristine.get(case) or r, mine):
+                    aside.add((name, self.day_of(r)))      # its crown alone: what ZOE knows of its models stays
         if bad:
             self._report_bad(bad)
         if not paths:
@@ -1149,7 +1152,7 @@ class ZoeDialog(Shrinks, QDialog):
         colours = {(self.row_of(c) or {}).get("case") or c: self.case_colour(c) for c in loaded}
         plate, options = self._plate_and_options()
         self.mw.load_from_zoe(paths, info, days, label, name or self.printer.currentText(),
-                              colours=colours, arrange=(plate, options), partial=partial)
+                              colours=colours, arrange=(plate, options), partial=partial, aside=aside)
         for r in self.rows:                # what is on a plate now leaves the list; a split case keeps its dies
             if r["sod"] in loaded:
                 r["loaded_now"] = True
