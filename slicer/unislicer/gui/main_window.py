@@ -5067,7 +5067,7 @@ class MainWindow(QMainWindow):
             return True
         try:
             from .. import network
-            return bool(network.load_printers())
+            return any(network.can_print(p.kind) for p in network.load_printers())
         except Exception:
             return False
 
@@ -10560,7 +10560,8 @@ class MainWindow(QMainWindow):
                         self._go_tracker = fleet.Tracker()
                     got = agent.with_own_formlabs(agent.merge_own_sends(got), self._go_tracker,
                                                   self.fleet_formlabs())
-                return pub.publish(got if got is not None else collect())
+                # the Stratasys printers are shown on this computer only, not on the phone
+                return pub.publish([c for c in (got if got is not None else collect()) if c.vendor != "Stratasys"])
             except remote.RemoteError as e:          # offline, not linked: tried again in 30 s
                 return remote.RemoteError(str(e))
 
@@ -10792,7 +10793,7 @@ class MainWindow(QMainWindow):
         if not self._confirm_crown_resin(objs, resin, kept):
             return False
         formlabs_job = note["ext"] == ".form"       # PreForm's own file: only to the printer it was sent to
-        printers = [p for p in network.load_printers() if p.kind not in ("asiga_cure", "folder")]
+        printers = [p for p in network.load_printers() if network.can_print(p.kind) and p.kind != "folder"]
         if formlabs_job:
             printers = [network.NetPrinter(name=job.get("printer", ""), kind="formlabs", host=job.get("printer", ""))]
         first = [p for p in printers if p.host == job.get("ip") or p.name == job.get("printer")]
@@ -11514,11 +11515,11 @@ class MainWindow(QMainWindow):
         if self._stop_outside(res) or not self._crowns_fit_resin(res):
             return
         while True:
-            items = [p for p in network.load_printers() if p.kind != "asiga_cure"]   # a curing unit prints nothing
+            items = [p for p in network.load_printers() if network.can_print(p.kind)]   # not a curing unit, not a J5
             if not items:
                 if NetworkDialog(self.settings.printer_id, self).exec() != QDialog.Accepted:
                     return
-                items = network.load_printers()
+                items = [p for p in network.load_printers() if network.can_print(p.kind)]
                 if not items:
                     return
             base = (self.objects[0].name if self.objects else "print") or "print"

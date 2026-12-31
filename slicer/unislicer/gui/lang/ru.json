@@ -2062,5 +2062,11 @@
  "The plate is ready. If no choice changes, exactly the plate you saw is sent": "Платформа готова. Если ничего не менять, отправится именно та, которую вы видели",
  "PreForm could not draw the plate: {}": "PreForm не смог нарисовать платформу: {}",
  "The supports here are UniSlicer's. When sent to the {}, PreForm makes another raft and supports": "Поддержки здесь — от UniSlicer. При отправке на {} PreForm создаёт другие рафт и поддержки",
- "See what is sent…": "Посмотреть, что отправится…"
+ "See what is sent…": "Посмотреть, что отправится…",
+ "{} is running out": "{} заканчивается",
+ "The {} cartridge is not in place": "Картридж {} не установлен",
+ "Waste container {:.0f}% full": "Контейнер отходов заполнен на {:.0f}%",
+ "The waste container is almost full ({:.0f}%)": "Контейнер отходов почти полон ({:.0f}%)",
+ "Stratasys - view only (J5 DentaJet)": "Stratasys — только просмотр (J5 DentaJet)",
+ "Stratasys J5 DentaJet: UniSlicer only shows the printer's state, materials and queue in All printers, asked at most once a minute. Nothing is sent to it; print from GrabCAD Print. Address: its IP.": "Stratasys J5 DentaJet: UniSlicer только показывает состояние принтера, материалы и его очередь в окне «Все принтеры», запрос не чаще раза в минуту. На принтер ничего не отправляется; печать — из GrabCAD Print. Адрес: его IP."
 }

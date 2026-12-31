@@ -16,6 +16,7 @@ Supported connections (standard library only, no extra packages):
                 it waits in the printer's build queue and is started on the printer.
 - ``asiga_cure`` the Asiga curing unit (Flash): every build sent to an Asiga printer is also sent to it, without
                 its layer pictures (asiga_build.cure_copy), as Composer does - it then knows how to cure it.
+- ``stratasys`` a Stratasys PolyJet printer (J5 DentaJet): only looked at (see stratasys.py), never sent to.
 - ``folder``    a shared network folder, a mapped drive or a USB stick: the file is copied there.
 
 Printers whose makers only allow their own app or cloud (Formlabs, Stratasys, Anycubic cloud...)
@@ -42,9 +43,9 @@ from typing import Callable
 from . import profiles
 
 FILE_NAME = "network_printers.json"
-KINDS = ("sdcp", "creality", "prusalink", "octoprint", "moonraker", "asiga", "asiga_cure", "folder")
+KINDS = ("sdcp", "creality", "prusalink", "octoprint", "moonraker", "asiga", "asiga_cure", "stratasys", "folder")
 DEFAULT_PORT = {"sdcp": 3030, "creality": 80, "prusalink": 80, "octoprint": 80, "moonraker": 7125, "asiga": 42512,
-                "asiga_cure": 42512,
+                "asiga_cure": 42512, "stratasys": 57001,
                 "folder": 0}
 SDCP_UDP_PORT = 3000
 SDCP_CHUNK = 1024 * 1024
@@ -1797,6 +1798,31 @@ class _Asiga:
         raise NetworkError("not supported: an Asiga print is started, paused and stopped on the printer")
 
 
+class _Stratasys:
+    """A Stratasys PolyJet printer: its state and materials are read, nothing is ever sent to it."""
+    def __init__(self, p):
+        self.p = p
+
+    def status(self):
+        from . import stratasys
+        try:
+            return stratasys.status(self.p.host.strip(), self.p.port)
+        except OSError as e:
+            raise NetworkError(f"unreachable: {e}") from e
+        except ValueError as e:
+            raise NetworkError(str(e)) from e
+
+    def test(self):
+        st = self.status()
+        return " · ".join([st["state"]] + [f"{m['name']} {m['grams']:.0f} g" for m in st["materials"]])
+
+    def upload(self, path, name, progress=None, cancelled=None, start=False):
+        raise NetworkError("not supported: a Stratasys printer prints only from GrabCAD Print")
+
+    def control(self, action):
+        raise NetworkError("not supported: a Stratasys print is paused and stopped on the printer")
+
+
 class _Folder:
     def __init__(self, p):
         self.p = p
@@ -1848,7 +1874,8 @@ class _Folder:
 
 def client(p: NetPrinter):
     return {"sdcp": _SdcpAuto, "creality": _Creality, "octoprint": _OctoPrint, "moonraker": _Moonraker,
-            "prusalink": _PrusaLink, "asiga": _Asiga, "asiga_cure": _Asiga, "folder": _Folder}[p.kind](p)
+            "prusalink": _PrusaLink, "asiga": _Asiga, "asiga_cure": _Asiga, "stratasys": _Stratasys,
+            "folder": _Folder}[p.kind](p)
 
 
 def test_connection(p: NetPrinter) -> str:
@@ -2221,11 +2248,16 @@ def control(p: NetPrinter, action: str) -> None:
 
 
 def can_control(kind: str) -> bool:
-    return kind not in ("folder", "asiga", "asiga_cure")
+    return kind not in ("folder", "asiga", "asiga_cure", "stratasys")
+
+
+def can_print(kind: str) -> bool:
+    """A print can be sent there: not to a curing unit, and not to a printer that is only looked at."""
+    return kind not in ("asiga_cure", "stratasys")
 
 
 def can_start(kind: str) -> bool:
-    return kind not in ("folder", "asiga", "asiga_cure")   # an Asiga build waits in the printer's queue
+    return kind not in ("folder", "asiga", "asiga_cure", "stratasys")   # an Asiga build waits in the printer's queue
 
 
 def web_page(p) -> str:

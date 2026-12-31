@@ -123,7 +123,7 @@ class QueueDialog(QDialog):
         super().__init__(main)
         self.main = main
         self.queue = queue or print_queue.Queue.shared()
-        self.printers = network.load_printers()
+        self.printers = [p for p in network.load_printers() if network.can_print(p.kind)]
         self.setWindowTitle(tr("queue_title"))
         self.resize(min(1300, 320 * max(1, len(self.printers)) + 60), 620)
         v = QVBoxLayout(self)
@@ -182,7 +182,7 @@ class QueueDialog(QDialog):
 
     def _manage(self):
         self.main.network_printers()
-        self.printers = network.load_printers()
+        self.printers = [p for p in network.load_printers() if network.can_print(p.kind)]
         self._build()
 
     # ------------------------------------------------------------- status

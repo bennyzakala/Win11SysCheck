@@ -142,6 +142,15 @@ def with_own_formlabs(cards, tracker, watcher, now: float | None = None) -> list
     return cards
 
 
+def with_own_stratasys(cards, printers, tracker, queue=None, now: float | None = None) -> list:
+    """The agent's cards with the Stratasys printers set up on this computer added (looked at from here, at most once
+    a minute); one the agent has itself is not asked again."""
+    cards = list(cards or [])
+    there = {c.where for c in cards}
+    mine = [p for p in printers or [] if p.kind == "stratasys" and p.host not in there]
+    return cards + (fleet.collect(mine, tracker, queue, formlabs_fn=lambda: [], now=now) if mine else [])
+
+
 # ---- the lab's shared send record (percent and time left for a Phrozen XL, whichever computer sent) ----------
 # Each UniSlicer writes <fleet folder>\sends\<COMPUTER>.json: {host: {"file", "at", "time_s", "printer",
 # "computer"}} - the last print it started on each printer. The agent reads them all: an XL answers only

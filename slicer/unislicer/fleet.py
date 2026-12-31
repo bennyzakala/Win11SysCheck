@@ -17,7 +17,7 @@ import os
 import time
 from dataclasses import dataclass, field
 
-from . import network, print_queue
+from . import network, print_queue, stratasys
 
 PRINTING = {"printing", "receiving file", "exposure test", "device test", "busy", "running", "preprint", "postprint"}
 PAUSED = {"paused", "pausing"}
@@ -54,6 +54,9 @@ class Card:
     can_control: bool = False
     sdcp_links: int | None = None    # Phrozen XL (SDCP V2): computers the printer keeps an MQTT link to
     sdcp_links_max: int | None = None
+    materials: list = field(default_factory=list)    # Stratasys: every cartridge {name, grams, full, colour, low, missing}
+    waste_percent: float | None = None               # Stratasys: how full the waste container is
+    own_queue: int = 0               # jobs in the printer's own queue (Stratasys)
     camera: bool = False             # a camera UniSlicer can show (the CS+, SDCP V3)
 
     @property
@@ -251,7 +254,7 @@ def error_code(err: str) -> str:
 def network_card(p: network.NetPrinter, status: dict | None, err: str, tracker: Tracker,
                  queue: print_queue.Queue | None = None, now: float | None = None) -> Card:
     now = time.time() if now is None else now
-    vendor = {"sdcp": "Phrozen", "asiga": "Asiga", "asiga_cure": "Asiga", "folder": ""}.get(p.kind, p.kind.title())
+    vendor = {"sdcp": "Phrozen", "asiga": "Asiga", "asiga_cure": "Asiga", "stratasys": "Stratasys", "folder": ""}.get(p.kind, p.kind.title())
     st = status or {}
     card = Card(key=p.id, name=p.name or p.host, vendor=vendor, where=p.host,
                 printer_id=p.printer_id or guess_printer_id(p.name or "", p.kind) or _formlabs_unit(p.name or ""),
@@ -264,6 +267,15 @@ def network_card(p: network.NetPrinter, status: dict | None, err: str, tracker: 
         card.sdcp_links = st["sdcp_links"]
         card.sdcp_links_max = st.get("sdcp_links_max") if isinstance(st.get("sdcp_links_max"), int) else None
     card.kind = kind_of(card.state, err)
+    if p.kind == "stratasys":
+        card.printer_id = p.printer_id or guess_printer_id(p.name or "") or "stratasys_j5_dentajet"
+        card.materials, card.waste_percent = list(st.get("materials") or []), st.get("waste_percent")
+        card.own_queue = int(st.get("own_queue") or 0)
+        for m in card.materials:
+            if m["missing"] or m["low"]:
+                card.warnings.append(("no_material" if m["missing"] else "low_material", m["name"], m["grams"]))
+        if card.waste_percent is not None and card.waste_percent >= stratasys.WASTE_FULL:
+            card.warnings.append(("waste_full", card.waste_percent))
     card.camera = not err and card.sdcp_links is None and network.has_camera_link(p)
     if card.percent is None and card.layer is not None and card.layers:
         card.percent = 100.0 * card.layer / card.layers

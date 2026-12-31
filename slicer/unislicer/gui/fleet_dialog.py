@@ -5,9 +5,12 @@ someone, finished (the plate to empty), printing, idle. Looked at again every fe
 a click opens the print queue, the right button pauses / resumes / stops a print where the printer allows it."""
 from __future__ import annotations
 
+import dataclasses
+import re
 import time
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QMessageBox,
                                QProgressBar, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
@@ -37,6 +40,63 @@ def agent_cards(main) -> list | None:
 
 def _clock(ts: float | None) -> str:
     return time.strftime("%H:%M", time.localtime(ts)) if ts else ""
+
+
+def short_material(name: str) -> str:
+    """"TrueDent White" -> "White": the family is the same for all of a printer's cartridges."""
+    return re.sub(r"^(TrueDent(-D)?|TD)\s+", "", name or "")
+
+
+class _Level(QWidget):
+    """One cartridge, standing: filled from below as far as it is full; a red edge when it is low."""
+
+    def __init__(self, part: float, colour: str, alarm: bool):
+        super().__init__()
+        self.part, self.colour, self.alarm = max(0.0, min(1.0, part)), colour, alarm
+        self.setFixedHeight(48)
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w = min(26, self.width() - 2)
+        box = QRectF((self.width() - w) / 2, 1, w, self.height() - 2)
+        shape = QPainterPath()
+        shape.addRoundedRect(box, 4, 4)
+        p.fillPath(shape, QColor(128, 128, 150, 50))
+        p.save()
+        p.setClipPath(shape)
+        p.fillRect(QRectF(box.x(), box.bottom() - box.height() * self.part, w, box.height() * self.part), QColor(self.colour))
+        p.restore()
+        p.setPen(QPen(QColor("#e8544e" if self.alarm else "#8a8fa6"), 2 if self.alarm else 1))
+        p.drawPath(shape)
+        p.end()
+
+
+class MaterialBars(QWidget):
+    """A Stratasys printer's cartridges side by side: how full each is, in its own colour, and its grams; the waste
+    container under them."""
+
+    def __init__(self, materials: list, waste: float | None):
+        super().__init__()
+        g = QGridLayout(self)
+        g.setContentsMargins(0, 4, 0, 2)
+        g.setHorizontalSpacing(5)
+        g.setVerticalSpacing(1)
+        self.setLayoutDirection(Qt.LeftToRight)              # in the order they stand on the printer
+        for i, m in enumerate(materials):
+            bar = _Level(m["grams"] / m["full"], m["colour"], m["low"] or m["missing"])
+            bar.setToolTip(f"{m['name']}: {m['grams']:.0f} / {m['full']:.0f} g")
+            g.addWidget(bar, 0, i)
+            for row, text in ((1, short_material(m["name"])), (2, "-" if m["missing"] else f"{m['grams']:.0f} g")):
+                lab = QLabel(text)
+                lab.setAlignment(Qt.AlignCenter)
+                lab.setStyleSheet("font-size: 9px;" if row == 1 else "font-size: 11px; font-weight: 700;")
+                g.addWidget(lab, row, i)
+            g.setColumnStretch(i, 1)
+        if waste is not None:
+            lab = QLabel(tr("fleet_waste").format(waste))
+            lab.setObjectName("Faint")
+            g.addWidget(lab, 3, 0, 1, max(1, len(materials)))
 
 
 class CardWidget(QFrame):
@@ -118,6 +178,10 @@ class CardWidget(QFrame):
                 lines.append("⚠ " + tr("fleet_low_resin").format(w[1]))
             elif w[0] == "not_enough":
                 lines.append("⚠ " + tr("fleet_not_enough").format(w[1], w[2]))
+            elif w[0] in ("low_material", "no_material"):
+                lines.append("⚠ " + tr("fleet_" + w[0]).format(short_material(w[1])))
+            elif w[0] == "waste_full":
+                lines.append("⚠ " + tr("fleet_waste_full").format(w[1]))
         for text in lines:
             lab = QLabel(text)
             lab.setWordWrap(True)
@@ -127,6 +191,11 @@ class CardWidget(QFrame):
             res = QLabel(tr("fleet_resin").format(card.resin) + left)
             res.setWordWrap(True)
             v.addWidget(res)
+        if card.materials:
+            v.addWidget(MaterialBars(card.materials, card.waste_percent))
+        own = card.vendor == "Stratasys"        # printed from GrabCAD Print: the printer's own queue is shown
+        if own:
+            card = dataclasses.replace(card, queue=card.own_queue)
         q = QLabel(tr("fleet_queue").format(card.queue) + (f" · {card.next_job}" if card.next_job else "")
                    if card.queue else tr("fleet_queue_empty"))
         q.setObjectName("Faint")
@@ -134,6 +203,8 @@ class CardWidget(QFrame):
         v.addWidget(q)
         v.addStretch(1)
         self.emptied_btn = None
+        if own:
+            q.setVisible(card.kind != fleet.OFF)
         if card.kind == fleet.DONE:
             self.emptied_btn = QPushButton(tr("fleet_emptied"))
             v.addWidget(self.emptied_btn)
@@ -220,7 +291,7 @@ class FleetDialog(QDialog):
         if got is not None:
             self.from_agent = True
             got = agent.with_own_formlabs(agent.merge_own_sends(got), self.tracker, self.formlabs)
-            return self.tracker.from_agent(got, self.queue)
+            return agent.with_own_stratasys(self.tracker.from_agent(got, self.queue), printers, self.tracker)
         self.from_agent = False
         cards = fleet.collect(printers, self.tracker, self.queue, formlabs_fn=self.formlabs.poll)
         if self.formlabs.note:
