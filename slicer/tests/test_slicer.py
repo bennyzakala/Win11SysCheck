@@ -10131,6 +10131,27 @@ def test_crowns_on_the_cs_plus_are_held_from_below_by_few_strong_tips():
     assert 1 <= len(pts) <= 5 and np.hypot(pts[:, 0], pts[:, 1]).max() < 0.8, pts
 
 
+def test_resin_qualities_are_named_in_microns_also_when_saved_long_ago(tmp_path, monkeypatch):
+    """Benny 31.12: the list showed "Fast (0.10)" and "Normal (0.05)" beside "Fine (32 µm)": copies saved before the names
+    were in microns. The user's file is not touched, its values count, and a name the user gave stays."""
+    import json
+    from unislicer import profiles
+    monkeypatch.setattr(profiles, "USER_DIR", str(tmp_path))
+    names = lambda: [profiles.display_name(profiles.load("qualities")[k]) for k in ("sla_fast", "sla_normal", "sla_fine32", "sla_detail")]
+    want = ["Quick (100 µm)", "Normal (50 µm)", "Fine (32 µm)", "Detail (25 µm)"]
+    assert names() == want
+    old = {"sla_fast": {"name": "Fast (0.10)", "technology": "sla", "values": {"sla_layer_height": 0.1}},
+           "sla_normal": {"name": "Normal (0.05)", "technology": "sla", "values": {"sla_layer_height": 0.06}}}
+    path = tmp_path / "qualities.json"
+    path.write_text(json.dumps(old), encoding="utf-8")
+    assert names() == want
+    assert profiles.load("qualities")["sla_normal"]["values"]["sla_layer_height"] == 0.06
+    assert json.loads(path.read_text(encoding="utf-8")) == old
+    old["sla_fast"]["name"] = "My drafts"
+    path.write_text(json.dumps(old), encoding="utf-8")
+    assert names()[0] == "My drafts"
+
+
 def test_a_heavy_crown_on_the_cs_plus_gets_more_supports_by_itself():
     """The lab 30.12: parts let go of their tips on the CS+; a solid bridge hung on 11 of them, its largest layer 19 times
     their area (a plate that came out well: 11 at most). A part over 10 gets its supports closer together, 2.5 mm at

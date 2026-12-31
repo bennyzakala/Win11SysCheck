@@ -201,6 +201,11 @@ def _asiga_materials() -> dict:
     return dict(out)
 
 
+# the names two resin qualities had before they were written in microns: a copy the user saved then still carries its
+# old one, and showed "Fast (0.10)" beside "Fine (32 µm)" (Benny 31.12). A name the user gave stays.
+OLD_QUALITY_NAMES = {"sla_fast": ("Fast (0.10)",), "sla_normal": ("Normal (0.05)",)}
+
+
 def load(kind: str) -> dict:
     """All profiles of a kind; user profiles (marked ``user``) override built-in ones."""
     assert kind in KINDS
@@ -212,6 +217,9 @@ def load(kind: str) -> dict:
             out.setdefault(pid, prof)
     for pid, prof in _load(os.path.join(USER_DIR, f"{kind}.json")).items():
         prof["user"] = True
+        if kind == "qualities" and pid in out and prof.get("name") in OLD_QUALITY_NAMES.get(pid, ()):
+            del prof["name"]
+            prof.update({k: v for k, v in out[pid].items() if k.startswith("name")})
         out[pid] = prof
     return out
 
