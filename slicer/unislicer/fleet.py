@@ -58,6 +58,7 @@ class Card:
     waste_percent: float | None = None               # Stratasys: how full the waste container is
     own_queue: int = 0               # jobs in the printer's own queue (Stratasys)
     camera: bool = False             # a camera UniSlicer can show (the CS+, SDCP V3)
+    address: str = ""                # a Formlabs printer's own address (``where`` says "PreForm Server")
 
     @property
     def error_kind(self) -> str:
@@ -339,7 +340,7 @@ def formlabs_card(dev: dict, tracker: Tracker, now: float | None = None) -> Card
     if isinstance(run, dict) and run and str(_dig(run, "status") or "").upper() in ("PRINTING", "PREPRINT", "POSTPRINT"):
         state = state or "printing"
     card = Card(key="formlabs:" + serial, name=f"{product} · {serial}" if serial not in product else product,
-                vendor="Formlabs", where="PreForm Server", state=state.lower())
+                vendor="Formlabs", where="PreForm Server", state=state.lower(), address=str(dev.get("ip_address") or ""))
     pid = {"form 4b": "formlabs_form4b", "form 4bl": "formlabs_form4bl", "form 4": "formlabs_form4",
            "form 4l": "formlabs_form4l", "form 3+": "formlabs_form3_plus", "form 3l": "formlabs_form3l"}
     card.printer_id = pid.get(product.lower().replace("_", " ").strip(), "") or _formlabs_unit(product)
@@ -451,6 +452,16 @@ def _dump_devices(r) -> None:
             json.dump(r, f, ensure_ascii=False, indent=1)
     except Exception:
         pass
+
+
+def formlabs_serial(printer: str, devices) -> str:
+    """The serial name ("Form4-...") of the Formlabs printer a plate was sent to by its address or serial name; ""
+    when PreForm Server does not list it."""
+    printer = (printer or "").strip()
+    for d in devices or []:
+        if printer and printer in (str(d.get("ip_address") or ""), str(d.get("id") or "")):
+            return str(d.get("id") or "")
+    return ""
 
 
 def formlabs_devices(timeout: float = 2.0) -> list[dict]:

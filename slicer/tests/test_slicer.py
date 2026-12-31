@@ -17925,6 +17925,54 @@ def test_a_sent_plate_is_kept_for_zoe_and_go_with_its_picture(tmp_path):
     assert ("agents/u1/plates/p1", None) in puts
 
 
+def test_a_formlabs_plate_is_found_for_its_card_in_go(tmp_path):
+    """The lab 31.12: a plate sent to the Form 4B was kept under the printer's address, its card says "PreForm
+    Server", so UniSlicer Go never showed it. Another computer knows the same printer by an IPv6 address."""
+    import time
+    from unislicer import agent, fleet, remote_status
+    now, folder = time.time(), str(tmp_path / "plates")
+    devs = [{"id": "Form4-TestFawn", "product_name": "Form 4B", "ip_address": "10.0.0.41", "status": "Finished"},
+            {"id": "Form4L-TestYak", "product_name": "Form 4BL", "ip_address": "10.0.0.49", "status": "Printing"}]
+    cards = [fleet.formlabs_card(d, fleet.Tracker(), now) for d in devs]
+
+    def keep(printer, at, **more):
+        assert agent.write_plate(folder, agent.plate_key("", printer),
+                                 dict({"printer": printer, "via": "formlabs", "at": at, "cases": [{"sod": "SOD260000000"}]}, **more))
+    keep("10.0.0.41", now - 100)
+    got = remote_status.card_plates(cards, folder, now)
+    assert [r["at"] for r in got.values()] == [now - 100]              # the 4B's; nothing is made up for the 4BL
+    row = remote_status.rows(cards, now, got)
+    assert [r["name"].split(" ·")[0] for r in row.values() if "plate" in r] == ["Form 4B"]
+    assert "10.0.0.41" not in str(row)                                 # its address stays in the lab
+    keep("fe80::1:2%11", now - 50, serial="Form4-TestFawn")             # sent later, from the other computer
+    assert [r["at"] for r in remote_status.card_plates(cards, folder, now).values()] == [now - 50]
+    keep("Form4L-TestYak", now - 10)                                    # sent by its serial name
+    assert sorted(r["at"] for r in remote_status.card_plates(cards, folder, now).values()) == [now - 50, now - 10]
+    assert fleet.formlabs_serial("10.0.0.49", devs) == fleet.formlabs_serial("Form4L-TestYak", devs) == "Form4L-TestYak"
+    assert fleet.formlabs_serial("10.0.0.9", devs) == fleet.formlabs_serial("", devs) == ""
+
+
+def test_the_plate_picture_for_the_phone_is_sharp(tmp_path):
+    """Benny 31.12: the plates in Go were blurred: 560 pixels wide. The same picture with three times the pixels."""
+    import base64
+    import io
+    import time
+    from PIL import Image
+    from PySide6.QtGui import QGuiApplication
+    from shapely.geometry import box
+    from unislicer import agent, remote_status
+    from unislicer.gui.plate_picture import render
+    app = QGuiApplication.instance() or QGuiApplication([])
+    groups = [("SOD260000000", "#4F8CFF", [box(10, 10, 60, 50)])]
+    small, big = (Image.open(io.BytesIO(render(groups, (0, 0, 200, 125), scale=s))) for s in (1, 3))
+    assert small.width == 720 and big.size == (small.width * 3, small.height * 3)
+    folder = str(tmp_path / "plates")
+    agent.write_plate(folder, "p", {"at": time.time(), "cases": []}, render(groups, (0, 0, 200, 125), scale=3))
+    doc = remote_status.plate_doc(dict(agent.read_plates(folder)["p"], _folder=folder))
+    assert Image.open(io.BytesIO(base64.b64decode(doc["jpg"]))).width == 2160 and len(doc["jpg"]) < 1_000_000
+    assert app is not None
+
+
 def _share_plate_check() -> None:
     """In the real program: a send to a printer leaves its plate in fleet\\plates (cases from the file names
     when they did not come from ZOE) with its picture."""

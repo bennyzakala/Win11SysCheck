@@ -44,12 +44,15 @@ def safe_key(key: str) -> str:
     return k[:120] or "printer"
 
 
+PLATE_WIDTH = 2160                            # the plate's picture on the phone: sharp also when zoomed in
 PLATE_MAX_AGE_S = 3 * 24 * 3600               # a printer's last sent plate is shown for three days
 
 
 def card_plates(cards, folder: str, now: float | None = None) -> dict:
     """{card key as in rows(): the plate last sent to that printer} from the lab's shared plates folder
-    (fleet\\plates, written by every UniSlicer on a send), matched by the printer's address, else its name."""
+    (fleet\\plates, written by every UniSlicer on a send), matched by the printer's address, else its name.
+    A Formlabs printer: by its address or its serial name, the latest of them - PreForm Server gives one computer
+    the printer's IPv4 address and another its IPv6 one (the lab 31.12: no Formlabs plate was ever seen in Go)."""
     from . import agent
     if not folder:
         return {}
@@ -63,13 +66,19 @@ def card_plates(cards, folder: str, now: float | None = None) -> dict:
         while k in seen:
             k += "_"
         seen.add(k)
-        rec = recs.get(agent.plate_key(c.where or "", c.name or ""))
+        if str(c.key).startswith("formlabs:"):
+            serial = str(c.key)[len("formlabs:"):]
+            keys = {agent.plate_key(x) for x in (c.address, serial) if x}
+            mine = [r for n, r in recs.items() if r.get("via") == "formlabs" and (n in keys or r.get("serial") == serial)]
+            rec = max(mine, key=lambda r: float(r.get("at", 0) or 0), default=None)
+        else:
+            rec = recs.get(agent.plate_key(c.where or "", c.name or ""))
         if rec and now - float(rec.get("at", 0) or 0) <= PLATE_MAX_AGE_S:
             out[k] = dict(rec, _folder=folder)
     return out
 
 
-def plate_doc(rec: dict, width: int = 560) -> dict:
+def plate_doc(rec: dict, width: int = PLATE_WIDTH) -> dict:
     """What the phone's plate screen reads: the picture (a small JPEG) and the cases on it."""
     import base64
     import io
@@ -85,9 +94,9 @@ def plate_doc(rec: dict, width: int = 560) -> dict:
             from PIL import Image
             img = Image.open(pic).convert("RGB")
             if img.width > width:
-                img = img.resize((width, max(1, int(img.height * width / img.width))))
+                img = img.resize((width, max(1, int(img.height * width / img.width))), Image.LANCZOS)
             buf = io.BytesIO()
-            img.save(buf, "JPEG", quality=72)
+            img.save(buf, "JPEG", quality=85)
             doc["jpg"] = base64.b64encode(buf.getvalue()).decode("ascii")
         except Exception:
             pass

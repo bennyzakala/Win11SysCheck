@@ -11022,7 +11022,7 @@ class MainWindow(QMainWindow):
         number. Written on a thread: a slow network share never holds the send."""
         import datetime as _dtm
         import threading
-        from .. import agent, history, layout, zoe
+        from .. import agent, fleet, history, layout, zoe
         from ..scene import plate_area
         from .plate_picture import render
         from .zoe_board import plate_bounds
@@ -11060,9 +11060,11 @@ class MainWindow(QMainWindow):
 
         def work():
             try:
-                picture = render(pic, bounds)
+                picture = render(pic, bounds, scale=3)
             except Exception:
                 picture = b""
+            if via == "formlabs":                  # known by its serial name too: its address differs between computers
+                record["serial"] = fleet.formlabs_serial(host or printer, fleet.formlabs_devices())
             agent.write_plate(folder, key, record, picture)
         self._last_plate_thread = threading.Thread(target=work, name="share-plate", daemon=True)
         self._last_plate_thread.start()
