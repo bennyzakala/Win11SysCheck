@@ -249,12 +249,16 @@ CROWN_CROWD = 0.9          # mm: a point of the pattern this close to such a spo
 CROWN_APART = 1.5          # x the tip's width: tips closer than this leave one big mark (that printer's crowns)
 CROWN_MIN_POINTS = 5       # and a single crown stands on this many there, if there is room under it
 # How much a crown / bridge hangs on its tips: its largest layer (what the film pulls on) over the area of all its
-# tips. The lab, CS+: a plate that came out well stood at 3.6-11; on 30.12, at the spacing of 4 mm alone, a solid
-# bridge stood at 19 and a molar at 18, and parts let go of their tips. A part over the limit gets its supports
+# tips. The lab, CS+ 30.12, at the spacing of 4 mm alone: a solid bridge stood at 19 and a molar at 18, and parts let
+# go of their tips. (The limit alone was not enough: see CROWN_GAP.) A part over the limit gets its supports
 # closer together, no closer than CROWN_LOAD_SPACING; the light ones keep their few.
 CROWN_LOAD = 10.0
 CROWN_LOAD_SPACING = 2.5   # mm
 CROWN_LOAD_STEP = 0.5      # mm between the heights looked at for the largest layer
+# The lab, CS+ 31.12: crowns with these supports let go, and the same ones printed well after Benny had added supports by
+# hand in the gaps, most of them in the middle of the teeth. So no spot to stand on is left further than this from a support.
+# It follows the spacing: one set by hand on the crown is kept.
+CROWN_GAP = 0.5            # x the support spacing (4 mm: 2 mm)
 CROWN_PERSIST = 0.4        # mm: a tooth is a bulge of the outline at least this much wider than its neck
 CROWN_LOW_BAND = 0.3     # mm over a tooth's lowest point: where it starts, held as closely as its ring
 CROWN_MINIMA_NEAR = 1.0  # mm: a cusp tip starting in mid-air further than this from the pattern gets its own point
@@ -403,8 +407,10 @@ def _edge_distance(m: np.ndarray, g: float) -> np.ndarray:
     return out
 
 
-def _crown_points(mesh: Mesh, cfg: Config, spacing: float, report: dict | None = None) -> np.ndarray:
-    """The crown / bridge pattern above: per tooth a ring of points in from its edge, then a few inside."""
+def _crown_points(mesh: Mesh, cfg: Config, spacing: float, report: dict | None = None,
+                  had: np.ndarray | None = None) -> np.ndarray:
+    """The crown / bridge pattern above: per tooth a ring of points in from its edge, then a few inside. With ``had``
+    (the supports there are): only what is missing between them, see CROWN_GAP."""
     from .dental_cad import _memo
 
     def ground():
@@ -432,6 +438,8 @@ def _crown_points(mesh: Mesh, cfg: Config, spacing: float, report: dict | None =
         ring = dist[cells[:, 0], cells[:, 1]] <= CROWN_RING[1]
         got: list = []
         d = np.full(len(cells), np.inf)
+        for p in ([*had, *out] if had is not None else ()):
+            d = np.minimum(d, np.hypot(xy[:, 0] - p[0], xy[:, 1] - p[1]))
         alive = np.ones(len(cells), dtype=bool)
 
         def take(k: int) -> bool:
@@ -451,10 +459,12 @@ def _crown_points(mesh: Mesh, cfg: Config, spacing: float, report: dict | None =
         # what the tooth stands on first (a bridge on its incisal edges: a 1 mm strip) is held as closely as the
         # ring - an edge with a point only here and there printed crooked
         low = zz <= float(zz.min()) + CROWN_LOW_BAND
-        for mask, step in ((low, ring_step), (ring, ring_step), (np.ones(len(cells), dtype=bool), inner_step)):
+        all_of_it = np.ones(len(cells), dtype=bool)
+        for mask, step in (((low, ring_step), (ring, ring_step), (all_of_it, inner_step)) if had is None
+                           else ((all_of_it, CROWN_GAP * spacing),)):
             while True:
                 score = np.where(mask & alive, d, -1.0)
-                if not got:
+                if not got and had is None:
                     score = np.where(mask & alive, -zz, -np.inf)       # the tooth's lowest point first
                     if not np.isfinite(score).any():
                         break
@@ -482,7 +492,14 @@ def auto_support_points(mesh: Mesh, cfg: Config, report: dict | None = None) -> 
     if _is_crown(cfg):
         pts = _crown_points(mesh, cfg, spacing, report)
         if crown_steep(cfg) < CROWN_STEEP:
-            return _crown_enough(mesh, cfg, pts, report, spacing)
+            best = _crown_enough(mesh, cfg, pts, report, spacing)
+            more = _crown_points(mesh, cfg, spacing, had=best) if len(best) else best
+            zone = float(cfg.get("sla_support_zone", 0.0) or 0.0)
+            if zone > 0:                          # above it the user decides: nothing is added there
+                more = more[more[:, 2] - float(mesh.bounds[0][2]) <= zone + 1e-6]
+            if report is not None:
+                report["gap_points"] = len(more)
+            return np.vstack([best, more])
         if len(pts) >= need:
             return _crown_finish(mesh, cfg, pts, report, spacing, need)
     pts = _support_points_at(mesh, cfg, spacing, report)

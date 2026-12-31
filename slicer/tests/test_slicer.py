@@ -10184,6 +10184,33 @@ def test_a_heavy_crown_on_the_cs_plus_gets_more_supports_by_itself():
     assert "load_points" not in report
 
 
+def test_no_gap_is_left_between_a_crowns_supports_on_the_cs_plus(monkeypatch):
+    """The lab 31.12: crowns let go, and the same ones printed well after Benny had added supports by hand in the gaps in
+    their middle. The supports there were stay where they were; the gaps get theirs by themselves."""
+    from unislicer import profiles, sla_supports as ss
+    cfg = profiles.build_config("phrozen_sonic_cs_plus", None, None, {}).update({"sla_model_type": "cb"})
+    monkeypatch.setattr(ss, "CROWN_LOAD", 1000.0)          # a light part, as a hollow crown is
+    part = ss.frustum(4.5, 4.6, 6.0, 64, 4.0, (0.0, 0.0))                 # flat below, 9 mm wide
+    a = np.linspace(-3.4, 3.4, 60)
+    spots = np.array([(x, y) for x in a for y in a if np.hypot(x, y) < 3.4])         # 1 mm in from the edge
+    far = lambda pts: float(np.hypot(spots[:, None, 0] - pts[None, :, 0], spots[:, None, 1] - pts[None, :, 1]).min(1).max())
+    def points(c):
+        report = {}
+        return ss.auto_support_points(part, c, report), report["gap_points"]
+    pts, added = points(cfg)
+    before = pts[:len(pts) - added]
+    assert added >= 1 and far(before) > 2.3 and far(pts) < 2.3
+    d = np.hypot(pts[:, None, 0] - pts[None, :, 0], pts[:, None, 1] - pts[None, :, 1]) + 9 * np.eye(len(pts))
+    assert d[len(before):].min() >= 1.9                                        # none crowds another
+    wide, more = points(cfg.copy().update({"sla_support_spacing": 6.0}))         # set by hand on the crown: kept
+    assert len(wide) < len(pts) and 2.3 < far(wide) < 3.3
+    low, none = points(cfg.copy().update({"sla_support_zone": 1.0}))
+    assert (low[:, 2] <= float(part.bounds[0][2]) + 1.0 + 1e-6).all()
+    report = {}                                                                # other printers: as before
+    ss.auto_support_points(part, cfg.copy().update({"sla_crown_steep": 0.0}), report)
+    assert "gap_points" not in report
+
+
 def test_a_cusp_that_starts_as_a_pinpoint_is_a_start_in_mid_air():
     """The lab 30.12, a molar: its second cusp began with a speck of 0.002 mm2, too small to count, and the 0.7 mm2 over it
     touched the speck: it was taken as held, and printed in the air."""
