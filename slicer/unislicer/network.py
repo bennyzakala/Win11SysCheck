@@ -37,7 +37,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Callable
 
 from . import profiles
@@ -115,6 +115,20 @@ def save_order(ids: list[str], folder: str | None = None) -> bool:
         return False
     save_printers(ordered, folder)
     return True
+
+
+def written_over(before: list[NetPrinter], items: list[NetPrinter]) -> list[tuple[NetPrinter, NetPrinter]]:
+    """(as it was, as it is now) for every printer of the list whose kind or address is now another: a new printer
+    typed in without "Add" first writes over the one that was selected."""
+    was = {p.id: p for p in before}
+    return [(was[p.id], p) for p in items if p.id in was
+            and (p.kind != was[p.id].kind or p.host.strip() != was[p.id].host.strip())]
+
+
+def keep_both(old: NetPrinter, new: NetPrinter, items: list[NetPrinter]) -> list[NetPrinter]:
+    """The old printer back in its place, as it was, and what was typed over it as a printer of its own, last."""
+    fresh = replace(new, id=uuid.uuid4().hex[:12], mainboard_id="", link="")
+    return [replace(old) if p.id == old.id else p for p in items] + [fresh]
 
 
 def save_printers(items: list[NetPrinter], folder: str | None = None) -> None:

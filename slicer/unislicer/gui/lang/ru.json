@@ -2068,5 +2068,9 @@
  "Waste container {:.0f}% full": "Контейнер отходов заполнен на {:.0f}%",
  "The waste container is almost full ({:.0f}%)": "Контейнер отходов почти полон ({:.0f}%)",
  "Stratasys - view only (J5 DentaJet)": "Stratasys — только просмотр (J5 DentaJet)",
- "Stratasys J5 DentaJet: UniSlicer only shows the printer's state, materials and queue in All printers, asked at most once a minute. Nothing is sent to it; print from GrabCAD Print. Address: its IP.": "Stratasys J5 DentaJet: UniSlicer только показывает состояние принтера, материалы и его очередь в окне «Все принтеры», запрос не чаще раза в минуту. На принтер ничего не отправляется; печать — из GrabCAD Print. Адрес: его IP."
+ "Stratasys J5 DentaJet: UniSlicer only shows the printer's state, materials and queue in All printers, asked at most once a minute. Nothing is sent to it; print from GrabCAD Print. Address: its IP.": "Stratasys J5 DentaJet: UniSlicer только показывает состояние принтера, материалы и его очередь в окне «Все принтеры», запрос не чаще раза в минуту. На принтер ничего не отправляется; печать — из GrabCAD Print. Адрес: его IP.",
+ "A printer in the list changes": "Меняется принтер из списка",
+ "You changed a printer that is already in the list.\n\nIt was:\n{}\n\nIt will be:\n{}\n\nIf you meant to add a printer, choose 'Add as new' and the existing one stays as it was.": "Вы изменили принтер, который уже есть в списке.\n\nБыло:\n{}\n\nСтанет:\n{}\n\nЕсли вы хотели добавить принтер, выберите «Добавить как новый», и существующий останется прежним.",
+ "Add as new": "Добавить как новый",
+ "Change the existing one": "Изменить существующий"
 }

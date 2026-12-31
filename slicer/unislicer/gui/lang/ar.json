@@ -2068,5 +2068,9 @@
  "Waste container {:.0f}% full": "حاوية النفايات ممتلئة بنسبة {:.0f}%",
  "The waste container is almost full ({:.0f}%)": "حاوية النفايات شبه ممتلئة ({:.0f}%)",
  "Stratasys - view only (J5 DentaJet)": "Stratasys - للعرض فقط (J5 DentaJet)",
- "Stratasys J5 DentaJet: UniSlicer only shows the printer's state, materials and queue in All printers, asked at most once a minute. Nothing is sent to it; print from GrabCAD Print. Address: its IP.": "Stratasys J5 DentaJet: يعرض UniSlicer فقط حالة الطابعة وموادها وقائمة انتظارها في «كل الطابعات»، ويسألها مرة في الدقيقة على الأكثر. لا يُرسل إليها شيء؛ الطباعة من GrabCAD Print. العنوان: عنوان IP الخاص بها."
+ "Stratasys J5 DentaJet: UniSlicer only shows the printer's state, materials and queue in All printers, asked at most once a minute. Nothing is sent to it; print from GrabCAD Print. Address: its IP.": "Stratasys J5 DentaJet: يعرض UniSlicer فقط حالة الطابعة وموادها وقائمة انتظارها في «كل الطابعات»، ويسألها مرة في الدقيقة على الأكثر. لا يُرسل إليها شيء؛ الطباعة من GrabCAD Print. العنوان: عنوان IP الخاص بها.",
+ "A printer in the list changes": "طابعة في القائمة ستتغيّر",
+ "You changed a printer that is already in the list.\n\nIt was:\n{}\n\nIt will be:\n{}\n\nIf you meant to add a printer, choose 'Add as new' and the existing one stays as it was.": "لقد غيّرت طابعة موجودة بالفعل في القائمة.\n\nكانت:\n{}\n\nستصبح:\n{}\n\nإذا أردت إضافة طابعة، فاختر «إضافة كطابعة جديدة» وستبقى الطابعة الموجودة كما كانت.",
+ "Add as new": "إضافة كطابعة جديدة",
+ "Change the existing one": "تغيير الموجودة"
 }

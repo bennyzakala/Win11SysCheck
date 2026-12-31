@@ -1,4 +1,9 @@
 """The Stratasys J5 on the dashboard: looked at, never sent to."""
+import os
+import subprocess
+import sys
+import textwrap
+
 import pytest
 
 from unislicer import agent, fleet, network, stratasys
@@ -110,3 +115,60 @@ def test_the_servers_cards_get_this_computers_stratasys_added(monkeypatch):
     assert [c.name for c in got] == ["XL", "J5"] and got[1].materials
     assert agent.with_own_stratasys(got, others, fleet.Tracker()) == got          # there already
     assert agent.card_from_dict(agent.card_to_dict(got[1])).materials == got[1].materials
+
+
+def test_a_printer_typed_over_another_is_asked_about(tmp_path):
+    """Benny 31.12: a J5 was typed in without "Add" first, and the XL that was selected was gone from the list."""
+    folder = str(tmp_path / ".unislicer")
+    network.save_printers([network.NetPrinter("XL1", "sdcp", "10.0.0.1", mainboard_id="m1", link="v2", network_jobs=True),
+                           network.NetPrinter("XL2", "sdcp", "10.0.0.2")], folder)
+    code = textwrap.dedent('''
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
+        app = QApplication([])
+        from unislicer import network
+        from unislicer.gui import network_dialog
+        from unislicer.gui.i18n import tr
+        asked, answer = [], ["back"]
+        def run(box):
+            asked.append((box.text(), box.defaultButton().text()))
+            next(b for b in box.buttons() if b.text() == tr("net_over_" + answer[0])).click()
+        QMessageBox.exec = run
+        def window(name, kind, host):
+            d = network_dialog.NetworkDialog("")
+            d.name.setText(name); d.host.setText(host)
+            d.kind.setCurrentIndex(d.kind.findData(kind))
+            d._save_and_close()
+            return d
+        rows = lambda: [(p.name, p.kind, p.host) for p in network.load_printers()]
+        first = network.load_printers()
+        XL1, XL2, J5 = ("XL1", "sdcp", "10.0.0.1"), ("XL2", "sdcp", "10.0.0.2"), ("J5", "stratasys", "10.0.0.9")
+        d = window(*J5)                                          # back: nothing saved, the form as typed
+        assert rows() == [XL1, XL2] and not QDialog.result(d) and d.name.text() == "J5" and len(asked) == 1
+        assert "10.0.0.1" in asked[0][0] and "10.0.0.9" in asked[0][0] and asked[0][1] == tr("net_over_both")
+        d.reject()
+        assert rows() == [XL1, XL2]
+        answer[0] = "both"
+        window(*J5)
+        now = network.load_printers()
+        assert rows() == [XL1, XL2, J5] and now[:2] == first
+        assert now[2].id != first[0].id and not now[2].mainboard_id and not now[2].link and not now[2].network_jobs
+        window("XL one", "sdcp", "10.0.0.1")                          # another name only: not asked
+        assert len(asked) == 2 and rows()[0][0] == "XL one"
+        answer[0] = "change"
+        window("XL one", "sdcp", "10.0.0.7")                          # the same printer at another address
+        assert asked[2][1] == tr("net_over_change")
+        assert rows() == [("XL one", "sdcp", "10.0.0.7"), XL2, J5] and network.load_printers()[0].id == first[0].id
+        d = network_dialog.NetworkDialog("")                          # added as it should be: not asked
+        d._add(info={"name": "Flash", "kind": "asiga_cure", "host": "10.0.0.8"})
+        d._save_and_close()
+        assert len(asked) == 3 and rows()[3] == ("Flash", "asiga_cure", "10.0.0.8")
+        print("ok", flush=True)
+        os._exit(0)
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, HOME=str(tmp_path), USERPROFILE=str(tmp_path), PYTHONPATH=root, UNISLICER_NO_SEED="1",
+               UNISLICER_ISOLATED_SETTINGS="1")
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, cwd=root, env=env, timeout=120)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout + r.stderr

@@ -1,10 +1,12 @@
 """Network printers: add / find / test printers on the network, and the "Send to printer" dialog."""
 from __future__ import annotations
 
+import dataclasses
+
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
-                               QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton,
+                               QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton,
                                QSpinBox, QVBoxLayout, QWidget)
 
 from .. import network, profiles
@@ -54,6 +56,7 @@ class NetworkDialog(QDialog):
         self.setWindowTitle(tr("net_title"))
         self.resize(820, 520)
         self.items = network.load_printers()
+        self.before = [dataclasses.replace(p) for p in self.items]     # as saved: see _asked_about_changes
         self.current_printer = current_printer
         self._task = None
         lay = QHBoxLayout(self)
@@ -356,8 +359,34 @@ class NetworkDialog(QDialog):
             return ("ok", "\n".join(parts))
         self._run(work, self._show_test, tr("net_testing"))
 
+    def _asked_about_changes(self) -> bool:
+        """A saved printer whose kind or address is another now: written over by mistake, or changed on purpose?
+        False = back to the window, nothing saved."""
+        items = list(self.items)
+        side = "\u200f" if i18n.LANG in ("he", "ar") else ""      # Latin names keep to the right there too
+        for old, new in network.written_over(self.before, self.items):
+            what = lambda p: "\n".join(side + line for line in [p.name, p.host] + (
+                [kind_label(p.kind).split(" (")[0]] if old.kind != new.kind else []))
+            box = QMessageBox(QMessageBox.Warning, tr("net_over_title"),
+                              tr("net_over_text").format(what(old), what(new)), parent=self)
+            both = box.addButton(tr("net_over_both"), QMessageBox.AcceptRole)
+            change = box.addButton(tr("net_over_change"), QMessageBox.DestructiveRole)
+            back = box.addButton(tr("net_over_back"), QMessageBox.RejectRole)
+            box.setEscapeButton(back)
+            # the same printer at a new address is most likely meant; another name or kind is not
+            box.setDefaultButton(change if (old.kind, old.name) == (new.kind, new.name) else both)
+            box.exec()
+            if box.clickedButton() is both:
+                items = network.keep_both(old, new, items)
+            elif box.clickedButton() is not change:
+                return False
+        self.items = items
+        return True
+
     def _save_and_close(self):
         self._store_form()
+        if not self._asked_about_changes():
+            return
         try:
             network.save_printers(self.items)
         except OSError as e:
