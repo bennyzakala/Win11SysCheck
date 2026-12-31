@@ -117,6 +117,26 @@ def test_the_servers_cards_get_this_computers_stratasys_added(monkeypatch):
     assert agent.card_from_dict(agent.card_to_dict(got[1])).materials == got[1].materials
 
 
+def test_the_phone_gets_its_materials_and_waste(monkeypatch):
+    """Benny 31.12: the J5 were on the dashboard and not in UniSlicer Go."""
+    import json
+    from unislicer import remote_status
+    monkeypatch.setattr(stratasys, "ask", lambda *a, **k: answer(tanks=TANKS))
+    card = agent.with_own_stratasys([fleet.Card("x", "XL", where="10.0.0.1")], [printer()], fleet.Tracker())[1]
+    row = list(remote_status.rows([card]).values())[0]
+    json.dumps(row)
+    assert row["model"] == "stratasys_j5_dentajet" and row["where"].startswith(".") and row["kind"] == card.kind
+    assert [m["name"] for m in row["materials"]] == [m["name"] for m in card.materials] and len(row["materials"]) >= 2
+    assert [m["g"] for m in row["materials"]] == [round(m["grams"]) for m in card.materials]
+    assert row["waste"] == round(card.waste_percent)
+    other = list(remote_status.rows([fleet.Card("x", "XL", where="10.0.0.1")]).values())[0]
+    assert not {"materials", "waste", "own_queue"} & set(other)
+    root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "remote_web")
+    page = open(os.path.join(root, "index.html"), encoding="utf-8").read()
+    assert os.path.exists(os.path.join(root, "printers", "stratasys_j5_dentajet.png")) and '"stratasys_j5_dentajet"' in page
+    assert "materialBars(p)" in page and "p.waste" in page
+
+
 def test_a_printer_typed_over_another_is_asked_about(tmp_path):
     """Benny 31.12: a J5 was typed in without "Add" first, and the XL that was selected was gone from the list."""
     folder = str(tmp_path / ".unislicer")

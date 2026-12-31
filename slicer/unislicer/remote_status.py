@@ -110,6 +110,13 @@ def card_row(c: fleet.Card, now: float | None = None, plate: dict | None = None)
            "camera": True if getattr(c, "camera", False) else None,     # the phone may ask for its camera
            "plate": {"n": len(plate.get("cases") or []), "at": int(float(plate.get("at", 0) or 0) * 1000)}
            if plate else None}                                       # its last sent plate (plates/<key>)
+    if c.materials:                                             # a Stratasys: its cartridges, as on the dashboard
+        row["materials"] = [{"name": m["name"], "g": int(round(m["grams"])), "full": int(round(m["full"])), "colour": m["colour"],
+                             **({"low": True} if m["low"] else {}), **({"missing": True} if m["missing"] else {})}
+                            for m in c.materials[:12]]
+    if c.waste_percent is not None:
+        row["waste"] = int(round(c.waste_percent))
+    row["own_queue"] = c.own_queue or None                      # jobs waiting in the printer's own queue
     return {k: v for k, v in row.items() if v not in (None, "")}
 
 

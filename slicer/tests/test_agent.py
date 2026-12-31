@@ -205,7 +205,7 @@ def test_a_linked_computer_leaves_the_phone_to_an_agent_that_publishes_and_relay
     from unislicer.gui import main_window
     src = inspect.getsource(main_window.MainWindow.publish_go)
     assert "agent.publishes(agent_file)" in src and "agent.with_own_formlabs(agent.merge_own_sends(got)" in src
-    assert 'pub.publish([c for c in (got if got is not None else collect()) if c.vendor != "Stratasys"])' in src
+    assert "agent.with_own_stratasys(got" in src and "pub.publish(got if got is not None else collect())" in src
 
 
 def test_the_formlabs_printers_of_this_computer_join_the_agents_cards(tmp_path, monkeypatch):

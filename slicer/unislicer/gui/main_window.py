@@ -10560,8 +10560,9 @@ class MainWindow(QMainWindow):
                         self._go_tracker = fleet.Tracker()
                     got = agent.with_own_formlabs(agent.merge_own_sends(got), self._go_tracker,
                                                   self.fleet_formlabs())
-                # the Stratasys printers are shown on this computer only, not on the phone
-                return pub.publish([c for c in (got if got is not None else collect()) if c.vendor != "Stratasys"])
+                    # and its Stratasys printers (looked at from here only, each at most once a minute)
+                    got = agent.with_own_stratasys(got, network.load_printers(), self._go_tracker)
+                return pub.publish(got if got is not None else collect())
             except remote.RemoteError as e:          # offline, not linked: tried again in 30 s
                 return remote.RemoteError(str(e))
 

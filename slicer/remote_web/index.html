@@ -92,6 +92,17 @@ a { color: var(--accent); }
 .bar > div { height: 100%; background: var(--accent); }
 .tm { display: flex; justify-content: space-between; font-size: 12px; }
 
+/* a Stratasys: its cartridges side by side, each filled as far as it is full, and the waste container */
+.mats { display: flex; gap: 5px; margin-top: 8px; direction: ltr; }
+.mat { flex: 1 1 0; min-width: 0; text-align: center; font-size: 10px; color: var(--faint); }
+.mat .tube { height: 44px; width: 24px; margin: 0 auto 2px; border-radius: 5px; border: 1px solid var(--faint); background: var(--bar);
+  display: flex; align-items: flex-end; overflow: hidden; }
+.mat .tube > div { width: 100%; }
+.mat.low .tube { border: 2px solid var(--bad); }
+.mat .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mat b { display: block; font-size: 11.5px; color: var(--text); white-space: nowrap; }
+.warnline { font-size: 12px; color: var(--warn); margin-top: 3px; }
+
 /* a printer's camera (the CS+ / LS+): live pictures from the lab computer */
 .cambtn { font: inherit; font-size: 13px; border: 1px solid var(--line); background: var(--chip); color: var(--text);
   border-radius: 9px; padding: 4px 10px; margin-top: 6px; cursor: pointer; }
@@ -293,6 +304,9 @@ const T = {
   hours: ["{}:{} ש'", "{}:{} h"], minutes: ["{} דק'", "{} min"],
   now: ["עכשיו", "just now"], ago_s: ["לפני {} שנ'", "{} s ago"], ago_m: ["לפני {} דק'", "{} min ago"],
   settings: ["הגדרות התראות", "Notification settings"],
+  m_waste: ["מכל הפסולת מלא ב-{}%", "Waste container {}% full"], m_waste_full: ["⚠ מכל הפסולת כמעט מלא ({}%)", "⚠ Waste container almost full ({}%)"],
+  m_low: ["⚠ {} עומד להיגמר", "⚠ {} is running low"], m_missing: ["⚠ חסרה מחסנית: {}", "⚠ Cartridge missing: {}"],
+  m_queue: ["{} בתור של המדפסת", "{} in the printer's queue"],
   c_camera: ["📷 מצלמה", "📷 Camera"],
   cam_title: ["{} · מצלמה", "{} · Camera"],
   c_plate: ["🧩 הפלטה ({})", "🧩 Plate ({})"],
@@ -540,7 +554,7 @@ const clock = ms => new Date(ms).toLocaleTimeString("he-IL", { hour: "2-digit", 
 const KIND_ORDER = { attention: 0, paused: 1, done: 2, printing: 3, idle: 4, queue: 5, off: 6 };
 const MODELS = new Set(["asiga_max2_50", "asiga_max2_53", "asiga_max2_62", "asiga_pro4k_45", "asiga_pro4k_65", "asiga_pro4k_80",
   "asiga_ultra_32", "asiga_ultra_50", "formlabs_form4b", "formlabs_form4bl", "formlabs_form_cure_l", "phrozen_lumii_2k", "phrozen_sonic_cs_plus",
-  "phrozen_sonic_ls_plus", "phrozen_sonic_xl_4k_plus"]);
+  "phrozen_sonic_ls_plus", "phrozen_sonic_xl_4k_plus", "stratasys_j5_dentajet"]);
 
 // the lab's own names when UniSlicer has no profile for a printer ("CS+/2", "Form 4BL", "MAX 2 62")
 function guessModel(p) {
@@ -549,6 +563,7 @@ function guessModel(p) {
   if (/cure ?l\b/.test(n)) return "formlabs_form_cure_l";   // the curing unit: its own photo, not a printer's
   if (has("cure") || has("wash")) return "";
   if (has("4bl")) return "formlabs_form4bl";
+  if (has("stratasys") || has("dentajet")) return "stratasys_j5_dentajet";
   if (has("form") || has("formlabs")) return "formlabs_form4b";
   if (has("ultra")) return n.includes("32") ? "asiga_ultra_32" : "asiga_ultra_50";
   if (has("max")) return n.includes("50") ? "asiga_max2_50" : n.includes("53") ? "asiga_max2_53" : "asiga_max2_62";
@@ -558,6 +573,20 @@ function guessModel(p) {
   if (has("cs") && has("plus")) return "phrozen_sonic_cs_plus";
   if (has("lumii")) return "phrozen_lumii_2k";
   return "";
+}
+
+const shortMaterial = n => String(n || "").replace(/^(TrueDent(-D)?|TD)\s+/, "");
+function materialBars(p) {
+  const list = Array.isArray(p.materials) ? p.materials : Object.values(p.materials || {});
+  if (!list.length) return null;
+  const colour = c => /^#[0-9a-f]{6}$/i.test(c || "") ? c : "#888888";
+  const bars = list.map(m => el("div", { class: "mat" + (m.low || m.missing ? " low" : "") },
+    el("div", { class: "tube" }, el("div", { style: `height:${Math.max(0, Math.min(100, 100 * m.g / (m.full || 1)))}%;background:${colour(m.colour)}` })),
+    el("div", { class: "n" }, shortMaterial(m.name)), el("b", {}, m.missing ? "-" : `${m.g} g`)));
+  const warn = list.filter(m => m.low || m.missing).map(m => el("div", { class: "warnline" }, t(m.missing ? "m_missing" : "m_low", shortMaterial(m.name))));
+  const waste = typeof p.waste !== "number" ? null : p.waste >= 90 ? el("div", { class: "warnline" }, t("m_waste_full", p.waste))
+    : el("div", { class: "f" }, t("m_waste", p.waste));
+  return [el("div", { class: "mats" }, bars), ...warn, waste];
 }
 
 function printerCard(p) {
@@ -570,6 +599,7 @@ function printerCard(p) {
   if (p.file) sub.push(p.file);
   if (p.layer != null && p.layers) sub.push(t("layer", p.layer, p.layers));
   if (p.resin && k !== "printing") sub.push(p.resin);
+  if (p.own_queue) sub.push(t("m_queue", p.own_queue));
   const model = MODELS.has(p.model) ? p.model : guessModel(p);
   const pic = model ? el("img", { src: `printers/${model}.png`, alt: "", loading: "lazy" })
                                   : (p.vendor || p.name || "?").slice(0, 1).toUpperCase();
@@ -585,6 +615,7 @@ function printerCard(p) {
       sub.length ? el("div", { class: "f", dir: "auto" }, sub.join(" · ")) : null,
       k === "printing" && pct != null ? el("div", { class: "bar" }, el("div", { style: `width:${pct}%` })) : null,
       ends ? el("div", { class: "tm" }, el("span", {}, t("left", dur(Math.max(0, left)))), el("span", {}, t("ends", clock(ends)))) : null,
+      materialBars(p),
       p.camera && p._agent && view !== "camera" ? el("button", { class: "cambtn", type: "button", onclick: e => { e.stopPropagation(); openCam(p); } }, t("c_camera")) : null,
       p.plate && p.plate.n && p._agent && view !== "plate" ? el("button", { class: "cambtn", type: "button", onclick: e => { e.stopPropagation(); openPlate(p); } }, t("c_plate", p.plate.n)) : null));
 }
