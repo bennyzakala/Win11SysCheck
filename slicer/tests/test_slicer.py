@@ -20487,6 +20487,24 @@ def test_a_restart_of_windows_is_no_fault(tmp_path):
     assert run_ends("crash", lambda log: (log.session_ending(), crash(log))) == "hard_crash"
     assert run_ends("crash_later", lambda log: (log.session_ending(), log.session_goes_on(), crash(log))) == "hard_crash"
 
+    # 31.12: errors of Windows' own parts, handled there, had been written into the file (15 times); the restart after them
+    # was called a crash of the graphics driver
+    def passing(log):
+        fd = log._fault_file.fileno()                       # as faulthandler writes: past Python's own buffer
+        _os.write(fd, b'Windows fatal exception: code 0x80070534\n\nThread 0x000082b8 (most recent call first):\n'
+                      b'  File "unislicer\\gui\\viewer.py", line 299 in run\n\nThread 0x00007374 (most recent call first):\n'
+                      b'  File "unislicer\\gui\\main_window.py", line 2028 in open_files\n')
+    def driver(log):
+        log._fault_file.write('Windows fatal exception: access violation\n\n  File "unislicer\\gui\\viewer.py", line 9 in paintGL\n')
+        log._fault_file.flush()
+    twice = lambda log: (passing(log), passing(log))
+    assert run_ends("p_restart", lambda log: (twice(log), log.session_ending(), passing(log))) is None
+    assert run_ends("p_alone", twice) == "silent_exit"
+    assert run_ends("p_cancelled", lambda log: (passing(log), log.session_ending(), log.session_goes_on(), passing(log))) == "silent_exit"
+    assert run_ends("p_crash", lambda log: (twice(log), driver(log))) == "graphics"
+    assert run_ends("p_crash_first", lambda log: (driver(log), passing(log))) == "graphics"
+    assert run_ends("p_crash_after", lambda log: (passing(log), log.session_ending(), driver(log))) == "graphics"
+
 
 def test_the_marker_shows_each_model_where_it_stood_on_the_plate(tmp_path):
     """Benny 27.12: the Marker drew every model of a real plate in one corner; the view file kept them without their place.

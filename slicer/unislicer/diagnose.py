@@ -281,6 +281,18 @@ def diagnose(exc: BaseException, tb_obj=None) -> Diagnosis:
                      f"{exc_type}: {msg}".strip(), details, time.time())
 
 
+# Errors Windows' own parts raise and handle themselves (COM: 0x8001.., 0x8004.., 0x8007..): faulthandler writes them down
+# with every thread, "fatal", and the program goes on.
+_PASSING = re.compile(r"^Windows fatal exception: code 0x800[147][0-9a-f]{4}\b.*?(?=^(?:Windows fatal exception|Fatal Python error|"
+                      + re.escape(SESSION_END) + r")|\Z)", re.M | re.S | re.I)
+
+
+def without_passing(text: str) -> str:
+    """The crash file's text without the errors the program lived through (one that did end it leaves nothing, and is
+    told as an end without a message)."""
+    return _PASSING.sub("", text)
+
+
 def diagnose_hard_crash(text: str) -> Diagnosis | None:
     """A faulthandler dump from the previous run (the program closed without Python seeing an error)."""
     if not text.strip():
@@ -364,6 +376,7 @@ class CrashLog:
         self.folder = folder or profiles.USER_DIR
         self.path = os.path.join(self.folder, LOG_NAME)
         self.fault_path = os.path.join(self.folder, FAULT_NAME.format(os.getpid()))
+        self._noted_at: int | None = None      # where in it the end of the Windows session was noted
         self._fault_file = None
 
     def entries(self, limit: int = 200) -> list[dict]:
@@ -421,12 +434,12 @@ class CrashLog:
             try:
                 if time.time() - os.path.getmtime(path) < 5:      # another copy that is running now
                     continue
-                started = os.path.getmtime(path)
+                started = min(os.path.getmtime(path), os.path.getctime(path))     # passing errors are written later
                 with open(path, "r", encoding="utf-8", errors="replace") as fh:
                     text = fh.read()
-                ended = text.startswith(SESSION_END)      # a restart of the computer is no fault
-                if ended:
-                    text = text[len(SESSION_END):]        # a crash after it still is
+                text = without_passing(text)
+                before, ended, after = text.partition(SESSION_END)      # a restart of the computer is no fault
+                text = after if ended else before                       # a crash after it still is
                 d = diagnose_hard_crash(text)
                 if d is None and not ended and not text.strip() and not _same_process_alive(path):
                     d = diagnose_silent_exit(started)     # closed with no clean exit and no error: say so
@@ -450,9 +463,10 @@ class CrashLog:
         if fh is None:
             return
         try:
-            if os.fstat(fh.fileno()).st_size == 0:
+            if self._noted_at is None:                 # also after passing errors (31.12: a restart was called a crash)
                 self._started = os.path.getmtime(self.fault_path)
-                fh.write(SESSION_END + "\n")
+                self._noted_at = os.fstat(fh.fileno()).st_size
+                fh.write("\n" * bool(self._noted_at) + SESSION_END + "\n")
                 fh.flush()
         except (OSError, ValueError):
             pass
@@ -463,9 +477,11 @@ class CrashLog:
         if fh is None:
             return
         try:
-            if os.fstat(fh.fileno()).st_size:
-                fh.seek(0)
-                fh.truncate()
+            if self._noted_at is not None:
+                fh.flush()
+                os.ftruncate(fh.fileno(), self._noted_at)
+                os.lseek(fh.fileno(), self._noted_at, os.SEEK_SET)
+                self._noted_at = None
                 os.utime(self.fault_path, (self._started, self._started))    # the file's time = the start of the run
         except (OSError, ValueError, AttributeError):
             pass
