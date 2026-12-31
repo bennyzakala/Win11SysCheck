@@ -248,6 +248,13 @@ CROWN_HELD = 0.8           # x the tip's width: or this far, for a wide tip (a p
 CROWN_CROWD = 0.9          # mm: a point of the pattern this close to such a spot's own point is not needed
 CROWN_APART = 1.5          # x the tip's width: tips closer than this leave one big mark (that printer's crowns)
 CROWN_MIN_POINTS = 5       # and a single crown stands on this many there, if there is room under it
+# How much a crown / bridge hangs on its tips: its largest layer (what the film pulls on) over the area of all its
+# tips. The lab, CS+: a plate that came out well stood at 3.6-11; on 30.12, at the spacing of 4 mm alone, a solid
+# bridge stood at 19 and a molar at 18, and parts let go of their tips. A part over the limit gets its supports
+# closer together, no closer than CROWN_LOAD_SPACING; the light ones keep their few.
+CROWN_LOAD = 10.0
+CROWN_LOAD_SPACING = 2.5   # mm
+CROWN_LOAD_STEP = 0.5      # mm between the heights looked at for the largest layer
 CROWN_PERSIST = 0.4        # mm: a tooth is a bulge of the outline at least this much wider than its neck
 CROWN_LOW_BAND = 0.3     # mm over a tooth's lowest point: where it starts, held as closely as its ring
 CROWN_MINIMA_NEAR = 1.0  # mm: a cusp tip starting in mid-air further than this from the pattern gets its own point
@@ -398,15 +405,17 @@ def _edge_distance(m: np.ndarray, g: float) -> np.ndarray:
 
 def _crown_points(mesh: Mesh, cfg: Config, spacing: float, report: dict | None = None) -> np.ndarray:
     """The crown / bridge pattern above: per tooth a ring of points in from its edge, then a few inside."""
-    g = CROWN_CELL
-    z, nz, origin, g = _underside_map(mesh, g)
-    fp = _close(np.isfinite(z))
-    z = np.where(np.isfinite(z), z, np.inf)
-    teeth, count = _teeth(fp, g)
+    from .dental_cad import _memo
+
+    def ground():
+        z, nz, origin, g = _underside_map(mesh, CROWN_CELL)
+        teeth, count = _teeth(_close(np.isfinite(z)), g)
+        return np.where(np.isfinite(z), z, np.inf), nz, origin, g, teeth, count, {}
+
+    z, nz, origin, g, teeth, count, fit_cache = _memo(mesh, "_crown_ground", ground)   # the same at every spacing
     ring_step, inner_step = CROWN_RING_STEP * spacing, CROWN_INNER_STEP * spacing
     avoid_fit = bool(cfg["sla_avoid_fit"])
     steep = crown_steep(cfg)
-    fit_cache: dict = {}
     out = []
     for t in range(count):
         m = teeth == t
@@ -530,7 +539,7 @@ def _crown_enough(mesh: Mesh, cfg: Config, pts: np.ndarray, report: dict | None,
     below stands on fewer: none goes up its sides (Benny 28.12; two canines held well on 4)."""
     best = _crown_finish(mesh, cfg, pts, report, spacing, CROWN_MIN_POINTS)
     if len(best) >= CROWN_MIN_POINTS:
-        return best
+        return _crown_held(mesh, cfg, best, report, spacing)
     least = _crown_apart(cfg) / CROWN_RING_STEP
     s = spacing
     while s > least + 1e-6 and len(best) < CROWN_MIN_POINTS:
@@ -538,6 +547,39 @@ def _crown_enough(mesh: Mesh, cfg: Config, pts: np.ndarray, report: dict | None,
         more = _crown_finish(mesh, cfg, _crown_points(mesh, cfg, s, report), report, s, CROWN_MIN_POINTS)
         if len(more) > len(best):
             best = more
+    return _crown_held(mesh, cfg, best, report, s) if len(best) else best
+
+
+def largest_layer(mesh: Mesh) -> float:
+    """mm2: the largest layer of a part as it stands."""
+    from .slicing import slice_mesh
+    lo, hi = float(mesh.bounds[0][2]), float(mesh.bounds[1][2])
+    planes = list(np.arange(lo + 0.5 * CROWN_LOAD_STEP, hi, CROWN_LOAD_STEP))
+    if not planes:
+        return 0.0
+    try:
+        return max((float(q.area) for q in slice_mesh(mesh, planes)), default=0.0)
+    except Exception:
+        return 0.0
+
+
+def _crown_held(mesh: Mesh, cfg: Config, best: np.ndarray, report: dict | None, spacing: float) -> np.ndarray:
+    """As many supports as the part's own size asks for (CROWN_LOAD): closer together until they hold it."""
+    tip = math.pi * float(cfg["sla_tip_diameter"]) ** 2 / 4.0
+    need = math.ceil(largest_layer(mesh) / (CROWN_LOAD * tip)) if tip > 0 else 0
+    s, used = spacing, spacing
+    while len(best) < need and s > CROWN_LOAD_SPACING + 1e-6:
+        s = max(CROWN_LOAD_SPACING, s - 0.25)
+        seen: dict = {}
+        pts = _crown_points(mesh, cfg, s, seen)
+        more = _crown_finish(mesh, cfg, pts, seen, s, CROWN_MIN_POINTS)
+        if len(more) > len(best):
+            best, used = more, s
+            if report is not None:
+                report.update(seen)
+    if report is not None:
+        report["spacing_used"] = used
+        report["load_points"] = need
     return best
 
 
@@ -747,31 +789,39 @@ def _support_points_at(mesh: Mesh, cfg: Config, spacing: float, report: dict | N
 TIP_AREA = 8.0           # mm2: a region starting in the air at most this big is a tip, edge or cusp
 
 
+def _air_starts(mesh: Mesh, lh: float, specks: bool) -> list:
+    """(height, region) of everything the part starts with in mid-air, its lowest layer too."""
+    from .slicing import slice_mesh
+    from .sla import find_islands
+    lo, hi = mesh.bounds
+    first = (math.floor(lo[2] / lh) + 0.5) * lh                # the print's own cut heights (from z = 0)
+    planes = [z for z in np.arange(first, hi[2], lh) if z > lo[2]]
+    if len(planes) < 2:
+        return []
+    try:
+        layers = slice_mesh(mesh, planes)
+    except Exception:
+        return []
+    low = [(0, p) for p in getattr(layers[0], "geoms", [layers[0]]) if not p.is_empty]
+    return [(planes[i], p) for i, p in low + find_islands(layers, 0.003, specks=specks)]
+
+
 def _island_minima(mesh: Mesh, caster: "_Caster", cfg: Config, pts: np.ndarray, near: float = 0.5) -> np.ndarray:
     """Every place a part starts in mid-air with open space under it (the lowest point of a cusp, of a
     pontic, of an edge), found by slicing the part at the print's layer height: a support right there unless
     one already touches within ``near`` mm. The grid and the tip search could leave a cusp tip a millimetre
     from its support, so its first layers printed in the air (a test print of temporary crowns needed
     supports added by hand). Not for jaw models: their own minima print fine."""
-    from .slicing import slice_mesh
-    from .sla import find_islands
-    lo, hi = mesh.bounds
+    from .dental_cad import _memo
     lh = max(0.03, float(cfg["sla_layer_height"]))
-    first = (math.floor(lo[2] / lh) + 0.5) * lh                # the print's own cut heights (from z = 0)
-    planes = [z for z in np.arange(first, hi[2], lh) if z > lo[2]]
-    if len(planes) < 2:
-        return np.zeros((0, 3))
-    try:
-        layers = slice_mesh(mesh, planes)
-    except Exception:
-        return np.zeros((0, 3))
+    specks = crown_steep(cfg) < CROWN_STEEP
+    starts = _memo(mesh, f"_starts_{lh}_{specks}", lambda: _air_starts(mesh, lh, specks))
     out = []
     have = np.asarray(pts, dtype=np.float64).reshape(-1, 3)
     import shapely
     from shapely.geometry import Point
     verts = np.asarray(mesh.vertices)
-    for i, poly in [(0, p) for p in getattr(layers[0], "geoms", [layers[0]]) if not p.is_empty] + find_islands(layers, 0.003):
-        z = planes[i]
+    for z, poly in starts:
         if poly.area > TIP_AREA:
             continue                                  # a broad flat underside: the grid supports it
         # the region's first layer can hold several low spots (its middle a millimetre from the tip that

@@ -10131,6 +10131,58 @@ def test_crowns_on_the_cs_plus_are_held_from_below_by_few_strong_tips():
     assert 1 <= len(pts) <= 5 and np.hypot(pts[:, 0], pts[:, 1]).max() < 0.8, pts
 
 
+def test_a_heavy_crown_on_the_cs_plus_gets_more_supports_by_itself():
+    """The lab 30.12: parts let go of their tips on the CS+; a solid bridge hung on 11 of them, its largest layer 19 times
+    their area (a plate that came out well: 11 at most). A part over 10 gets its supports closer together, 2.5 mm at
+    the closest; a light one keeps its few."""
+    import math
+    from unislicer import primitives, profiles, sla_supports as ss
+    cfg = profiles.build_config("phrozen_sonic_cs_plus", None, None, {}).update({"sla_model_type": "cb"})
+    tip = math.pi * 0.8 ** 2 / 4
+    def part(top):                                        # 9 mm wide below, wider above
+        return ss.frustum(4.5, top, 6.0, 64, 4.0, (0.0, 0.0))
+    def points(mesh, **kw):
+        report = {}
+        return len(ss.auto_support_points(mesh, cfg.copy().update(kw), report)), report
+    assert ss.largest_layer(part(6.0)) == pytest.approx(math.pi * 36, rel=0.06)
+    light, a = points(part(4.6))
+    heavy, b = points(part(6.5))
+    few = len(ss._crown_finish(part(6.5), cfg, ss._crown_points(part(6.5), cfg, 4.0), None, 4.0, 5))
+    assert ss.largest_layer(part(4.6)) / (light * tip) <= 10 or a["spacing_used"] < 4.0
+    assert ss.largest_layer(part(6.5)) / (few * tip) > 10
+    assert heavy > few and 2.5 <= b["spacing_used"] < 4.0
+    assert ss.largest_layer(part(6.5)) / (heavy * tip) <= 10 or b["spacing_used"] == 2.5
+    # never more than asked for: the step before did not hold it
+    before = len(ss._crown_finish(part(6.5), cfg, ss._crown_points(part(6.5), cfg, b["spacing_used"] + 0.25), None, 3.0, 5))
+    assert before < b["load_points"]
+    # other printers: as before
+    other = profiles.build_config("asiga_max_2", None, None, {}).update({"sla_model_type": "cb"}) \
+        if "asiga_max_2" in profiles.load("printers") else cfg.copy().update({"sla_crown_steep": 0.0})
+    report = {}
+    ss.auto_support_points(part(6.5), other, report)
+    assert "load_points" not in report
+
+
+def test_a_cusp_that_starts_as_a_pinpoint_is_a_start_in_mid_air():
+    """The lab 30.12, a molar: its second cusp began with a speck of 0.002 mm2, too small to count, and the 0.7 mm2 over it
+    touched the speck: it was taken as held, and printed in the air."""
+    from shapely.geometry import MultiPolygon, box
+    from unislicer.sla import find_islands
+    body = box(0, 0, 5, 5)
+    speck, cusp, big = box(8, 1, 8.04, 1.04), box(7.6, 0.6, 8.5, 1.4), box(7, 0, 9, 2)
+    layers = [MultiPolygon([body]), MultiPolygon([body, speck]), MultiPolygon([body, speck.buffer(0.005)]),
+              MultiPolygon([body, cusp]), MultiPolygon([body, big])]
+    assert find_islands(layers, 0.003) == []
+    found = find_islands(layers, 0.003, specks=True)
+    assert [i for i, _ in found] == [3] and found[0][1].equals(cusp)
+    # a speck on the part itself, and one that grows from something held: nothing starts there
+    on = [MultiPolygon([body]), MultiPolygon([box(1, 1, 1.04, 1.04)]), MultiPolygon([box(0.5, 0.5, 2, 2)])]
+    assert find_islands(on, 0.003, specks=True) == []
+    # without specks both ways find the same
+    plain = [MultiPolygon([body]), MultiPolygon([body, cusp]), MultiPolygon([body, big])]
+    assert [i for i, _ in find_islands(plain, 0.003)] == [i for i, _ in find_islands(plain, 0.003, specks=True)] == [1]
+
+
 def _leaning_bridge(units=4, name="XYZ-SOD260000001-044-P-12-22-4-00-_0"):
     """A bridge of crowns in an arch as the CAD exports it (opening down); its front (-y) leans out towards the margin."""
     from unislicer import primitives

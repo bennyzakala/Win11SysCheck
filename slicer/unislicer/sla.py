@@ -738,10 +738,27 @@ def _spread_points(area, count: int) -> list[tuple[float, float]]:
 
 
 # ----------------------------------------------------------------- islands
-def find_islands(layers: list[MultiPolygon], min_area: float = 0.01, only=None) -> list[tuple[int, object]]:
+def find_islands(layers: list[MultiPolygon], min_area: float = 0.01, only=None,
+                 specks: bool = False) -> list[tuple[int, object]]:
     """Regions that start in mid-air: not connected to anything on the layer below.
-    ``only``: check just these layer indices."""
+    ``only``: check just these layer indices. ``specks``: a region that touches nothing below but a speck smaller
+    than ``min_area``, itself in mid-air, starts there too (a cusp whose first layer is a pinpoint)."""
     out = []
+    if specks:
+        below = layers[0] if len(layers) else None        # the layer below, without the specks nothing holds
+        for i in range(1, len(layers)):
+            shapely.prepare(below)
+            parts = polygons_of(layers[i])
+            held = []
+            for poly in parts:
+                if not below.intersects(poly):
+                    if poly.area < min_area:
+                        continue
+                    if only is None or i in only:
+                        out.append((i, poly))
+                held.append(poly)
+            below = layers[i] if len(held) == len(parts) else MultiPolygon(held)
+        return out
     for i in (range(1, len(layers)) if only is None else sorted(k for k in only if 0 < k < len(layers))):
         prev = layers[i - 1]
         if layers[i].is_empty:
