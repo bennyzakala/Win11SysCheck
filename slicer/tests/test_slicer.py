@@ -6355,8 +6355,17 @@ def test_the_xls_print_time_is_the_measured_one():
     cfg = profiles.build_config("phrozen_sonic_xl_4k_plus", "phrozen_ds_phrozen_dental_washable_dental_model", "sla_normal", {"exposure_mode": "fast"})
     for layers, real in ((501, 86.0), (502, 86.4), (531, 91.5), (616, 104.3), (702, 116.9), (733, 122.0), (826, 137.4)):
         assert abs(sla.print_time(layers, cfg) / 60 - real) < 1.0, (layers, sla.print_time(layers, cfg) / 60, real)
-    other = profiles.build_config("phrozen_sonic_cs_plus", None, "sla_normal")
+    other = profiles.build_config("phrozen_sonic_ls_plus", None, "sla_normal")
     assert not other["time_layer_extra"] and not other["time_start_extra"] and sla.print_time(0, cfg) == 0
+
+
+def test_the_cs_plus_print_time_is_the_measured_one():
+    """16 prints of 27-31.12, their layers counted in the print files: about 11 minutes a print more than the CS+'s own
+    settings add up to, whatever the height. (Ten of them within two minutes with it; four took 4-10 minutes longer still, two 3-4 less: not known why.)"""
+    cfg = profiles.build_config("phrozen_sonic_cs_plus", "phrozen_ds_saremco_crowntec", "sla_normal", {"exposure_mode": "fast"})
+    assert cfg["exposure_time"] == 1.8 and not cfg["time_layer_extra"]
+    for layers, real in ((258, 57.8), (292, 63.4), (348, 72.3), (358, 74.1), (381, 76.5), (397, 80.1), (419, 82.8)):
+        assert abs(sla.print_time(layers, cfg) / 60 - real) < 1.5, (layers, sla.print_time(layers, cfg) / 60, real)
 
 
 def test_a_phone_alert_that_failed_is_sent_again(monkeypatch):
@@ -14737,8 +14746,13 @@ def test_printers_dashboard_window(tmp_path):
                  fleet.Card("c", "Form 4BL", "Formlabs", kind=fleet.ATTENTION, resin="Precision Model",
                             resin_left_ml=80, warnings=[("not_enough", 80, 210)])]
         d = FleetDialog(w, collect_fn=lambda printers: cards)
+        told = []
+        w.zoe_watch = told.append
         d.show_cards(cards)
         app.processEvents()
+        # while this window is open UniSlicer does not look itself: what is seen here must reach the main window,
+        # or no print is ever seen to end (the lab 31.12: two XL plates stayed "sent" for ZOE)
+        assert told and {c.name for c in told[-1]} == {"Form 4BL", "CS+", "XL 4K Plus"}, told
         shown = [d.grid.itemAt(i).widget().card.name for i in range(d.grid.count())]
         assert shown == ["Form 4BL", "CS+", "XL 4K Plus"], shown          # worst first
         assert "1" in d.summary.text()

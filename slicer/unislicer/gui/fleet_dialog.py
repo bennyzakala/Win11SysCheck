@@ -310,7 +310,9 @@ class FleetDialog(QDialog):
     def show_cards(self, cards):
         self.cards = sorted(cards or [], key=lambda c: (fleet.ORDER.get(c.kind, 9), c.name.lower()))
         self.cards_at = time.time()
-        watch = getattr(self.parent(), "zoe_watch", None)
+        # asked of the main window itself: this window has no owner, and through parent() nobody was told - with it
+        # open no print was ever seen to end (the lab 31.12)
+        watch = getattr(self.main, "zoe_watch", None)
         if callable(watch):                   # a ZOE plate sent from here and now finished: "printed"
             watch(self.cards)
         while self.grid.count():
