@@ -2,8 +2,8 @@
 
 Straight, with the opening up, the front of the front teeth leans out over the plate: supports stood on it, or little was
 left to hold the part. Leaned back until the front no longer hangs over, the supports go under the teeth's edges and to
-their inner side. Bridges of front teeth (1-3 of each quarter), also with some premolars or round the arch, known by the
-lab's file name; single crowns, bridges of back teeth and screw-retained parts stand straight, and so does a bridge
+their inner side. Bridges of front teeth (1-3 of each quarter), also with some premolars ("43-45" too, Benny 1.1.2027)
+or round the arch, known by the lab's file name; single crowns, bridges of back teeth and screw-retained parts stand straight, and so does a bridge
 whose front is not known for sure. Only on a printer that asks for it (``sla_crown_lean``, the most degrees)."""
 from __future__ import annotations
 
@@ -19,6 +19,8 @@ MIN_LEAN = 9.0         # less than this is not worth turning a part for
 ARCH_WIDTH = 20.0      # mm: a bridge this wide shows the arch's curve, which says where its front is
 ARCH_DEPTH = 1.0       # mm: how far the curve must bulge for that
 POCKETS_SURE = 0.05    # of the outline's hull: how much bigger the gaps between the teeth must be on the inner side
+HOLLOW = 0.5           # mm2: a hole this big in a section near the biting edge is a screw channel, not a groove
+CANINE_SURE = 0.5      # mm: by at least one of the three signs the canine's end must differ this much from the other
 SHORT = 4              # units: up to here half of the teeth in front are enough, in a longer bridge most must be
 
 _FDI = r"[1-4][1-8]"
@@ -55,12 +57,19 @@ def teeth(name: str) -> list[int]:
 
 def front_teeth(name: str) -> bool:
     """Does the name speak of a bridge that stands on front teeth: half of its teeth in a short one ("13-14", "12-14"),
-    most of them in a long one ("44-35"; not "16-26", a whole arch)?"""
+    most of them in a long one ("44-35"; not "16-26", a whole arch); or of a canine with its premolars ("43-45")?"""
     all_ = teeth(name)
     front = sum(t % 10 <= 3 for t in all_)
     if len(all_) < 2 or len({t // 10 in (1, 2) for t in all_}) != 1:
         return False
+    if canine_first(all_):
+        return True
     return 2 * front >= len(all_) if len(all_) <= SHORT else 2 * front > len(all_)
+
+
+def canine_first(all_: list[int]) -> bool:
+    """A canine and the premolars behind it, nothing else ("43-44", "43-45")."""
+    return sorted(t % 10 for t in all_) in ([3, 4], [3, 4, 5]) and len({t // 10 for t in all_}) == 1
 
 
 def _about(front, degrees: float) -> np.ndarray:
@@ -95,6 +104,39 @@ def _front_of(mesh):
             return np.r_[across * np.sign(bulge), 0.0]
     more = _pockets(mesh, mid, along, across, height)
     return np.r_[across * np.sign(more), 0.0] if abs(more) >= POCKETS_SURE else None
+
+
+def _front_by_canine(mesh, all_: list[int]):
+    """The same for a canine with its premolars (``all_``): nearly straight, so neither the curve nor the gaps say it (the
+    gaps often name the wrong side). The canine is the end that reaches lower, is taller and is thinner at its edge than the
+    last premolar; with the quarter from the name that gives the front. None when the three do not all agree or hardly differ, or the part is
+    hollow where it should bite (an implant part the other way up). Right in all 39 of the lab's it answered for (1.1.2027)."""
+    from .slicing import slice_mesh
+    p = np.asarray(mesh.vertices, dtype=float)
+    low, height = float(p[:, 2].min()), float(np.ptp(p[:, 2]))
+    for cut in slice_mesh(mesh, [low + height * f for f in (0.03, 0.05)]):   # a thin crown opens from 0.08
+        for g in getattr(cut, "geoms", [cut]):
+            if g.geom_type == "Polygon" and any(_area(h) > HOLLOW for h in g.interiors):
+                return None
+    flat = p[:, :2] - p[:, :2].mean(axis=0)
+    along = np.r_[np.linalg.svd(flat, full_matrices=False)[2][0], 0.0]
+    across = np.cross([0.0, 0.0, 1.0], along)
+    u, v = p @ along, p @ across
+    tooth = 0.8 * float(np.ptp(u)) / len(all_)
+    ends = []
+    for end in (u < u.min() + tooth, u > u.max() - tooth):
+        z = p[end, 2]
+        edge = v[end][z < z.min() + 0.45 * np.ptp(z)]
+        ends.append((z.min(), -np.ptp(z), np.ptp(edge)))
+    first = {bool(a < b) for a, b in zip(*ends)}         # is the canine the end where ``along`` begins?
+    if len(first) != 1 or max(abs(a - b) for a, b in zip(*ends)) < CANINE_SURE:
+        return None
+    return across * (1 if first.pop() else -1) * (1 if all_[0] // 10 in (1, 3) else -1)
+
+
+def _area(ring) -> float:
+    from shapely.geometry import Polygon
+    return float(Polygon(ring).area)
 
 
 def _pockets(mesh, mid, along, across, height: float) -> float:
@@ -135,7 +177,8 @@ def _find(mesh):
     turn[:3, :3] = up
     stood = mesh.decimated(40000).transform(turn)
     t = np.asarray(stood.triangles, dtype=float)
-    front = _front_of(stood)
+    named = teeth(mesh.name)
+    front = _front_by_canine(stood, named) if canine_first(named) else _front_of(stood)
     if front is None:
         return None
     n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])

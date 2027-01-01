@@ -10297,6 +10297,54 @@ def test_front_bridges_lean_back_on_the_cs_plus():
     assert SceneObject(bridge, bridge.name, rotation=o.rotation.copy()).config(other)["sla_tip_diameter"] == 0.35
 
 
+def _canine_bridge(name, first_right=True, canine=True):
+    """A nearly straight bridge of three as the CAD exports it (opening down), its front (-y) leaning out. The canine reaches
+    lower, is taller and has a thin edge; seen from the front with the biting edges down it is on the right, or the left."""
+    from unislicer import primitives
+    from unislicer.mesh import Mesh
+    parts = []
+    for k in range(3):
+        c = primitives.crown_cap()
+        v = np.asarray(c.vertices).copy()
+        if canine and k == 0:
+            t = np.clip(v[:, 2] / 8.0, 0, 1)
+            v[:, 1] *= 1 - 0.6 * t                       # thin towards the biting edge (up, as exported)
+            v[:, 2] = np.where(v[:, 2] > 4, v[:, 2] + 2.0, v[:, 2] - 1.0)
+        v[:, 0] += (7.0 * (1 - k)) * (1 if first_right else -1)
+        v[:, 1] -= 0.45 * (8.0 - v[:, 2])
+        parts.append(Mesh(v, c.faces, "c"))
+    m = Mesh.merge(parts)
+    return Mesh(m.vertices, m.faces, name)
+
+
+def test_a_canine_with_its_premolars_leans_back_on_the_cs_plus():
+    """Benny 1.1.2027 (43-45, leaned by him no support stood on its front): known by the canine's end and the quarter;
+    not sure = straight. Premolars or molars alone, and a canine with molars, stay straight."""
+    from unislicer import front_lean
+    name = "A-SOD260000001-044-P-%s-00-_0"
+    for span, front in (("43-45-3", True), ("13-15-3", True), ("33-34-2", True), ("25-23-3", True), ("44-45-2", False),
+                        ("43-46-4", False), ("45-47-3", False), ("24-25-2", False)):
+        assert front_lean.front_teeth(name % span) == front, span
+    # the front is -y in every one: exported opening down, so which end the canine is at depends on the quarter
+    sides = {}
+    for span in ("13-15-3", "23-25-3", "33-35-3", "43-45-3"):
+        for right in (True, False):
+            known = front_lean._known(_canine_bridge(name % span, right))
+            assert known is not None, span
+            sides[span[:2], right] = -float(np.sign(known[1][1]))
+            assert abs(known[1][1]) > 0.95
+    assert sides["13", True] == sides["33", True] == -sides["23", True] == -sides["43", True]
+    assert all(sides[q, True] == -sides[q, False] for q in ("13", "23", "33", "43"))
+    good = next(r for r in (True, False) if sides["43", r] > 0)
+    m = _canine_bridge(name % "43-45-3", good)
+    a = front_lean.degrees(m, 35.0)
+    assert 9 <= a <= 35, a
+    up = np.diag([1.0, -1.0, -1.0])
+    placed = front_lean.lean(m, up, 35.0) @ up
+    assert (placed @ [0, -1, 0])[2] == pytest.approx(np.sin(np.radians(a)), abs=0.03)        # the front comes up
+    assert front_lean.degrees(_canine_bridge(name % "43-45-3", canine=False), 35.0) == 0     # no end is the canine
+
+
 def test_front_bridges_lean_back_when_loaded_and_by_auto_orient():
     """The same in the window: after loading and by Auto orient on the CS+, not on another printer, not a single crown."""
     import subprocess, sys, textwrap
