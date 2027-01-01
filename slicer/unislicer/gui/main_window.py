@@ -10076,6 +10076,10 @@ class MainWindow(QMainWindow):
             last = str(self.store.value("last_raft_type", "") or "")
             # the project's models keep their rafts; one added to it takes the raft picked last
             self._new_model_raft = last if "sla_raft_type" not in (state.get("overrides") or {}) else ""
+            if state.get("printer") == self.settings.printer_id:
+                # its models stand where they were saved: not a printer change that brings them along to the new
+                # plate's middle or arranges them anew (Benny 1.1.2027). Another printer than the saved one: as before
+                self._plate = plate_rect(self.settings.config())
         self.objects = objects
         self._release_old_plate()
         self._apply_printer()

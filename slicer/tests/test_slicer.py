@@ -18346,6 +18346,53 @@ def test_chosen_models_and_those_outside_move_to_another_plate():
     assert "OK" in out.stdout, out.stdout + out.stderr[-3000:]
 
 
+def test_a_saved_plate_opens_with_its_models_where_they_stood(tmp_path):
+    """Benny 1.1.2027: a saved plate opened while the window shows another printer moved all its models (to the
+    middle of "the new plate", and arranged anew when that left it). They stay where they were saved."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os, sys, time
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer import primitives, project
+        from unislicer.gui import main_window as mw
+        def wait(s=1.0):
+            t = time.time()
+            while time.time() - t < s:
+                app.processEvents(); time.sleep(0.01)
+        w = mw.MainWindow(); w.show(); app.processEvents()
+        big, small = "phrozen_sonic_xl_4k_plus", "asiga_max2_53"
+        for saved_on, shown_on in ((big, small), (small, big)):
+            state = lambda pid: {"printer": pid, "material": None, "quality": None, "overrides": {}}
+            w.objects.clear(); w.settings.load_state(state(saved_on)); wait()
+            x0, y0, x1, y1 = mw.plate_rect(w.settings.config())
+            # near two corners, 3 mm apart from the edge: any move takes one of them off the plate
+            parts = [w.add_mesh(primitives.box(20, 20, 5)) for _ in range(2)]
+            want = [(x0 + 13.0, y0 + 13.0), (x1 - 13.0, y1 - 13.0)]
+            for o, n, (x, y) in zip(parts, "ab", want):
+                o.name, o.x, o.y = n, x, y
+            path = os.path.join(sys.argv[1], saved_on + ".unislicer")
+            project.save(path, parts, w.settings.state())
+            w2 = mw.MainWindow(); w2.show(); app.processEvents()
+            w2.settings.load_state(state(shown_on)); wait(); assert w2.settings.printer_id == shown_on
+            w2.open_project(path); wait(1.5)
+            assert w2.settings.printer_id == saved_on
+            got = {o.name: (round(o.x, 3), round(o.y, 3)) for o in w2.objects}
+            assert got == {n: (round(x, 3), round(y, 3)) for n, (x, y) in zip("ab", want)}, (saved_on, got, want)
+            # another printer picked by hand afterwards still brings the models along to its plate
+            w2.settings.load_state(state(shown_on)); wait(1.5)
+            a0, b0, a1, b1 = mw.plate_rect(w2.settings.config())
+            assert all(a0 < o.x < a1 and b0 < o.y < b1 for o in w2.objects) and \\
+                {o.name: (round(o.x, 3), round(o.y, 3)) for o in w2.objects} != got
+            w2.close()
+        print("OK", flush=True); sys.path.insert(0, "tests"); import test_slicer; test_slicer._end_now()
+    ''')
+    out = subprocess.run([sys.executable, "-c", code, str(tmp_path)], capture_output=True, text=True, timeout=300,
+                         cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    assert "OK" in out.stdout, out.stdout + out.stderr[-3000:]
+
+
 def test_every_plate_is_saved_in_the_project_and_the_autosave(tmp_path):
     """Benny 14.12: a project (and the autosave) holds every plate of the window, not only the one shown;
     opening it brings the plates back, the one that was shown shown again. An older project: one plate."""
