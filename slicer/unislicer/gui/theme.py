@@ -282,6 +282,11 @@ DEFAULT_LIGHT = {"uKey": (0.72, 0.72, 0.72), "uFill": (0.28, 0.28, 0.28), "uRim"
                  "uAmbLo": (0.14, 0.15, 0.18), "uAmbHi": (0.30, 0.32, 0.36)}
 
 
+# GrabCAD Print's look, the same in every theme: an even white light (a J5 plate is shown as it is seen there)
+GRABCAD_LIGHT = {"uKey": (0.75, 0.75, 0.75), "uFill": (0.35, 0.35, 0.35), "uRim": (0.03, 0.03, 0.03),
+                 "uAmbLo": (0.45, 0.45, 0.45), "uAmbHi": (0.45, 0.45, 0.45)}
+
+
 def light() -> dict:
     return {**DEFAULT_LIGHT, **THEMES.get(CURRENT, {}).get("LIGHT", {})}
 

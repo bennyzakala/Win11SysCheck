@@ -4876,7 +4876,7 @@ class MainWindow(QMainWindow):
     def _zoe_case_colour(self, o) -> str:
         """The screen colour of a part loaded from ZOE (its case's), or "" (its resin's own colour)."""
         case = (self.__dict__.get("_zoe_case") or {}).get(o.uid)
-        if not case or not self.zoe_colour_on():
+        if not case or not self.zoe_colour_on() or self.viewer.own_look:     # a J5 plate: as in GrabCAD Print
             return ""
         return (self.__dict__.get("_zoe_colour") or {}).get(case[0], "")
 
@@ -4904,7 +4904,8 @@ class MainWindow(QMainWindow):
         head = QLabel(tr("zoe_cases_on_plate").format(len(cases)))
         head.setObjectName("Faint")
         lay.addWidget(head)
-        colours = self.__dict__.get("_zoe_colour") or {}
+        own_look = self.viewer.own_look            # a J5 plate has GrabCAD's colours, not the cases'
+        colours = {} if own_look else self.__dict__.get("_zoe_colour") or {}
         for case, teeth, uids in cases:
             b = QToolButton()
             b.setAutoRaise(True)
@@ -4914,6 +4915,8 @@ class MainWindow(QMainWindow):
             b.setToolTip(tr("zoe_legend_tip"))
             b.clicked.connect(lambda _=False, uids=uids: self.select_zoe_case(uids))
             lay.addWidget(b)
+        if own_look:
+            return
         tick = QCheckBox(tr("zoe_colour_by_case"))
         tick.setChecked(self.zoe_colour_on())
         tick.toggled.connect(self._zoe_colour_toggled)
@@ -5321,6 +5324,12 @@ class MainWindow(QMainWindow):
         self._forget_removed(uids)
         colliding = getattr(self, "_colliding", set())
         multi = self._multi_filament_view(cfg)
+        jet = self._is_stratasys()               # the models look as they do in GrabCAD Print, in every theme
+        look = dental_shades.grabcad_rgb("") if jet else None
+        if look != self.viewer.own_look:
+            self.viewer.set_own_look(look)
+            self._fill_zoe_legend()
+        shade_rgb = dental_shades.grabcad_rgb if jet else lambda code, _gum=False: dental_shades.display_rgb(code)
         for o in self.objects:
             state = "cutter" if o.role == "cutter" else (self._outside_state(o, cfg) if o.uid in outside else
                                                          "collision" if o.uid in colliding else "normal")
@@ -5331,8 +5340,8 @@ class MainWindow(QMainWindow):
                                                        for p in o.filament_parts] or None)
             else:
                 own = self._zoe_case_colour(o)
-                self.viewer.set_object_color(o.uid, zoe_rgb(own) if own else dental_shades.display_rgb(o.material))
-                self.viewer.set_object_regions(o.uid, [(r["faces"], dental_shades.display_rgb(r["shade"]))
+                self.viewer.set_object_color(o.uid, zoe_rgb(own) if own else shade_rgb(o.material))
+                self.viewer.set_object_regions(o.uid, [(r["faces"], shade_rgb(r["shade"], r["name"] == "Gingiva"))
                                                        for r in o.regions] or None)
             self.viewer.set_object_supports(o.uid, self._support_preview_async(o, cfg))
             self.viewer.set_object_holes(o.uid, self._hole_preview(o, cfg))
@@ -8492,7 +8501,7 @@ class MainWindow(QMainWindow):
             warnings = plan.warnings
         else:
             _, job, cfg = result
-            extras = [(m, theme.MODEL_COLOR) for m in job.models]
+            extras = [(m, self.viewer.own_look or theme.MODEL_COLOR) for m in job.models]
             if job.supports is not None:
                 extras.append((job.supports, theme.SUPPORT_COLOR))
             if getattr(job, "pillars", None) is not None:      # pillars inside the cavity / under overhangs
@@ -10087,6 +10096,15 @@ class MainWindow(QMainWindow):
     def _opening_grabcad(self) -> bool:
         return _alive(getattr(self, "_grabcad_task", None))
 
+    @staticmethod
+    def _grabcad_printers() -> list:
+        """The J5 printers of GrabCAD Print's own list, called by the names they have in UniSlicer."""
+        from .. import grabcad, network
+        names = {p.host.strip(): p.name for p in network.load_printers() if p.kind == "stratasys"}
+        found = grabcad.printers()
+        return [dict(p, name=names.get(p["host"]) or (p["name"] if len(found) == 1 else f"{p['name']} ({p['host']})"))
+                for p in found]
+
     def open_in_grabcad(self):
         """The plate's models opened in GrabCAD Print, a file for each, with a list of the shades to pick there.
         Nothing is sent to a printer: that is done by a person in GrabCAD Print."""
@@ -10113,18 +10131,27 @@ class MainWindow(QMainWindow):
         cut = any(o.role == "cutter" for o in self.objects)
         left_out = [o.name or "model" for o in models if cut or o.labels or len(o.drain_holes)]
         dental = "truedent" in str(cfg["pj_material"]).lower() or any(o.regions or o.material for o in models)
-        dlg = GrabcadDialog(listed(), dental, left_out, pick, self)
+        exe = grabcad.program()
+        known = self._grabcad_printers() if exe else []
+        now = grabcad.last_printer()
+        open_now = bool(known) and grabcad.running()
+        want = str(self.store.value("grabcad_printer", "") or "")
+        if open_now or want not in [p["id"] for p in known]:
+            want = now
+        dlg = GrabcadDialog(listed(), dental, left_out, pick, self, known, want, now if open_now else None)
         if dlg.exec() != QDialog.Accepted:
             return
+        printer = dlg.printer()
+        if printer:
+            self.store.setValue("grabcad_printer", printer)
         folder = grabcad.new_folder(os.path.join(os.path.expanduser("~"), ".unislicer", "grabcad"))
         ready = [(o.name or "model", parts_of(o)) for o in models]
-        exe = grabcad.program()
         total = len(ready)
         self.status.setText(tr("gc_opening").format(1, total))
 
         def work(progress, cancelled):
             paths = grabcad.write(folder, ready)
-            return (grabcad.open_files(exe, paths, progress, cancelled) if exe else None), folder
+            return (grabcad.open_files(exe, paths, progress, cancelled, printer=printer) if exe else None), folder
 
         def done(res):
             n, where = res
@@ -10135,6 +10162,9 @@ class MainWindow(QMainWindow):
                 QMessageBox.warning(self, tr("gc_title"), tr("gc_some").format(n, total, where))
             else:
                 self.status.setText(tr("gc_opened").format(n))
+            if n and printer and grabcad.last_printer() != printer:
+                name = next((p["name"] for p in known if p["id"] == printer), printer)
+                QMessageBox.warning(self, tr("gc_title"), tr("gc_other_printer").format(name))
 
         task = self._grabcad_task = Task(work, self)
         task.progress.connect(lambda _s, f: self.status.setText(

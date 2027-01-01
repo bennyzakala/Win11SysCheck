@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
+from PySide6.QtWidgets import (QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea,
                                QVBoxLayout, QWidget)
 
 from .. import dental_shades as ds
@@ -14,9 +14,12 @@ ROWS_SHOWN = 420                # px of the list before it scrolls
 
 class GrabcadDialog(QDialog):
     """``models`` = [(name, [(shade, kind)])]; ``left_out`` = names of models with something that is not in the
-    file (cuts, texts, drain holes). ``pick_shades()`` opens the shades window and returns the new ``models``."""
+    file (cuts, texts, drain holes). ``pick_shades()`` opens the shades window and returns the new ``models``.
+    ``printers`` = the J5s GrabCAD Print knows [{"id", "name"}], ``want`` the one to start on, ``open_on`` the one it
+    stands on when it is already open (then only a person can change it there), None = it is closed."""
 
-    def __init__(self, models: list, dental: bool, left_out: list = (), pick_shades=None, parent=None):
+    def __init__(self, models: list, dental: bool, left_out: list = (), pick_shades=None, parent=None,
+                 printers: list = (), want: str = "", open_on: str | None = None):
         super().__init__(parent)
         self.setWindowTitle(tr("gc_title"))
         self.setMinimumWidth(620)
@@ -26,6 +29,25 @@ class GrabcadDialog(QDialog):
         lay.setSpacing(12)
         self.head = QLabel()
         lay.addWidget(self.head)
+        self.printers = QComboBox()
+        for p in printers:
+            self.printers.addItem(p["name"], p["id"])
+        self.printers.setCurrentIndex(self.printers.findData(want))      # -1: not known, nothing is claimed
+        if printers:
+            line = QHBoxLayout()
+            line.addWidget(QLabel(tr("gc_printer")))
+            line.addWidget(self.printers, 1)
+            lay.addLayout(line)
+        self.open_note = QLabel()
+        self.open_note.setWordWrap(True)
+        self.open_note.setStyleSheet(f"color: {theme.WARNING};")
+        lay.addWidget(self.open_note)
+
+        def differs():
+            self.open_note.setText(tr("gc_open_on_other").format(self.printers.currentText()))
+            self.open_note.setVisible(open_on is not None and bool(self.printer()) and self.printer() != open_on)
+        self.printers.currentIndexChanged.connect(differs)
+        differs()
         if dental:
             note = QLabel(tr("gc_shade_note"))
             note.setObjectName("Faint")
@@ -61,6 +83,10 @@ class GrabcadDialog(QDialog):
         row.addWidget(self.open_btn)
         lay.addLayout(row)
         self.set_models(models)
+
+    def printer(self) -> str:
+        """The id of the printer chosen, "" = none (GrabCAD Print then starts on the one it had last)."""
+        return str(self.printers.currentData() or "")
 
     def _shades(self):
         self.set_models(self._pick())

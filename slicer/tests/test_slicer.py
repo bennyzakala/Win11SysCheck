@@ -1751,6 +1751,17 @@ def test_ring_tray_layout_and_bounds():
     rmid = (cfg["bed_x"] / 2 + cfg["bed_inner_diameter"] / 2) / 2
     wedge = placed(primitives.box(20, 20, 10), cfg["bed_x"] / 2 + rmid * math.cos(a), cfg["bed_y"] / 2 + rmid * math.sin(a))
     assert out_of_bounds([wedge], cfg["bed_x"], cfg["bed_y"], cfg["max_z"], plate_rect(cfg), region) == [wedge]
+    # an arch that curves round the hole stands on the tray; pushed into the hole it does not
+    from shapely.geometry import Point, box
+    from unislicer import mesh_tools
+    r = cfg["bed_inner_diameter"] / 2
+    half = Point(0, 0).buffer(r + 14, quad_segs=32).difference(Point(0, 0).buffer(r + 3, quad_segs=32))
+    arch = mesh_tools.extrude(half.intersection(box(-45, -500, 45, 0)), 0, 10, "arch")
+    c = np.array([cfg["bed_x"] / 2, cfg["bed_y"] / 2])
+    mid = (arch.vertices[:, :2].min(axis=0) + arch.vertices[:, :2].max(axis=0)) / 2
+    for up, bad in ((0, False), (8, True)):
+        o = placed(arch, c[0] + mid[0], c[1] + mid[1] + up)
+        assert bool(out_of_bounds([o], cfg["bed_x"], cfg["bed_y"], cfg["max_z"], plate_rect(cfg), region)) is bad
 
 
 def test_dental_shades_regions_import_export(tmp_path):
@@ -12793,12 +12804,63 @@ def test_grabcad_files_and_handing_them_over_one_by_one(tmp_path, monkeypatch):
         def poll(self):
             return 0
     monkeypatch.setattr(grabcad.subprocess, "Popen", Stand)
-    monkeypatch.setattr(grabcad, "_running", lambda: True)
+    monkeypatch.setattr(grabcad, "running", lambda: True)
     assert grabcad.open_files("G.exe", paths, log=str(log), poll=0.01) == 2
     assert calls == [["G.exe", f"--project={p}"] for p in paths]
     state["dead"] = True                                     # nothing seen to open: the rest are not sent
     calls.clear()
     assert grabcad.open_files("G.exe", paths, wait=0.05, log=str(log), poll=0.01) == 0 and len(calls) == 1
+    # refused while a printer is being chosen there (31.12: three of five models never arrived): handed over again;
+    # one it cannot read does not stop the others
+    refused = []
+
+    class Busy(Stand):
+        def __init__(self, args, **_kw):
+            calls.append(args)
+            text = "Finished command in 9ms: open_files\n"
+            if len(calls) == 2:
+                text = "Could not start commands.handle_files.name (read-write), because select_printer is running\n"
+                refused.append(args[-1])
+            elif len(calls) == 4:
+                text = "Could not open files\n"
+            with open(log, "a") as fh:
+                fh.write(text)
+    monkeypatch.setattr(grabcad.subprocess, "Popen", Busy)
+    calls.clear()
+    assert grabcad.open_files("G.exe", paths + paths, log=str(log), poll=0.01, settle=0.02) == 3
+    assert [c[-1] for c in calls] == [f"--project={p}" for p in (paths[0], paths[1], paths[1], paths[0], paths[1])]
+    assert refused == [f"--project={paths[1]}"]
+
+    # closed: started EMPTY on the printer asked for (with a file it chooses none), the files only after that
+    cfg = tmp_path / "user_config.json"
+    was = '{\n  "login": {"x": "1"},\n  "lastSelectedPrinter": "AAA",\n  "lastSelectedPrinterName": "J5"\n}'
+    cfg.write_text(was)
+    monkeypatch.setattr(grabcad, "_config_path", lambda: str(cfg))
+    monkeypatch.setattr(grabcad, "running", lambda: False)
+
+    class Cold(Stand):
+        def __init__(self, args, **_kw):
+            calls.append((args, grabcad.last_printer()))
+            with open(log, "a") as fh:
+                fh.write("Triggering SelectLastPrinter\nFinished command in 9ms: select_last_printer\n" if len(args) == 1
+                         else "Finished command in 9ms: open_files\n")
+    monkeypatch.setattr(grabcad.subprocess, "Popen", Cold)
+    calls.clear()
+    assert grabcad.open_files("G.exe", paths, log=str(log), poll=0.01, printer="BBB") == 2
+    assert calls == [(["G.exe"], "BBB")] + [(["G.exe", f"--project={p}"], "BBB") for p in paths]
+    assert cfg.read_text() == was.replace("AAA", "BBB")                       # nothing else in its settings changed
+    for bad in ('{"login": 1}', '{"lastSelectedPrinter": "AAA",'):            # not as expected: left alone
+        cfg.write_text(bad)
+        assert not grabcad.choose_printer("BBB") and cfg.read_text() == bad
+    assert not grabcad.choose_printer('x"y')
+    (tmp_path / "printers.json").write_text(
+        '{"1": {"model": "Stratasys J55 Dental", "name": "Stratasys J5 DentaJet", "uniqueId": "BBB", "ipAddress": "10.0.0.5"},'
+        ' "2": {"model": "Stratasys J750", "name": "Stratasys J750", "uniqueId": "CCC", "ipAddress": "10.0.0.6"}}')
+    assert grabcad.printers(str(tmp_path / "printers.json")) == [
+        {"id": "BBB", "host": "10.0.0.5", "name": "Stratasys J5 DentaJet"}]
+    # a model without a shade goes as an STL: GrabCAD then shows its own colour for a model
+    plain = grabcad.write(str(tmp_path / "plain"), [("m.stl", grabcad.bodies("m", base, "", []))])
+    assert [os.path.basename(p) for p in plain] == ["m.stl"] and len(load_mesh(plain[0])[0].faces) == n
     # our own old folders go, anything else in there stays
     for name in ("20200101-101010", "mine"):
         (tmp_path / "root" / name).mkdir(parents=True)
@@ -12840,6 +12902,21 @@ def test_stratasys_plate_opens_in_grabcad_with_dentures_joined(tmp_path):
         assert w.send_btn.text() == "GrabCAD" and not w.send_btn.isEnabled()
         w.load_files(files); app.processEvents()
         assert sorted(len(o.regions) for o in w.objects) == [2, 3], [(o.name, len(o.regions)) for o in w.objects]
+        def low_uid(w): return next(o.uid for o in w.objects if len(o.regions) == 3)
+        # the plate looks as in GrabCAD Print in every theme, selected or not; another printer has the theme's colours
+        from unislicer import dental_shades as ds
+        cream = ds.grabcad_rgb("")
+        v = w.viewer
+        assert v.own_look == cream and all(v.objects[o.uid]["color"] == cream for o in w.objects)
+        assert v._while_selected(cream) == cream and ds.grabcad_rgb("TA2") == tuple(c / 255 for c in (211, 194, 160))
+        assert [c for _f, c in v.objects[low_uid(w)]["regions"]] == [
+            ds.grabcad_rgb("", True), cream, cream]                                    # a pink gum, cream teeth
+        o = w.objects[0]; w._zoe_case, w._zoe_colour = {{o.uid: ("C", "")}}, {{"C": "#ff0000"}}
+        assert w._zoe_case_colour(o) == ""
+        w.settings.select_printer("phrozen_sonic_xl_4k_plus"); w._settings_now(); w._objects_changed()
+        assert v.own_look is None and w._zoe_case_colour(o) == "#ff0000" and v.objects[w.objects[1].uid]["color"] is None
+        w._zoe_case, w._zoe_colour = {{}}, {{}}
+        w.settings.select_printer("stratasys_j5_dentajet"); w._settings_now(); w._objects_changed()
         low = next(o for o in w.objects if len(o.regions) == 3)
         assert np.allclose(low.mesh.bounds[1] - low.mesh.bounds[0], [40, 20, 22], atol=0.05)   # teeth in their base
         assert sorted(os.path.basename(f)[-11:-4] for f in w._joined_paths[low.uid]) == ["0_Print", "4_Print", "t_fixed"]
@@ -12854,6 +12931,14 @@ def test_stratasys_plate_opens_in_grabcad_with_dentures_joined(tmp_path):
         grabcad_dialog.GrabcadDialog.set_models = noted
         grabcad_dialog.GrabcadDialog.exec = answer
         grabcad.program = lambda: "G.exe"
+        # the printer to start on: remembered, and when GrabCAD is open on another one this is said
+        two = [{{"id": "A1", "name": "one"}}, {{"id": "B2", "name": "two"}}]
+        D = grabcad_dialog.GrabcadDialog
+        d = D([("m", [])], False, printers=two, want="B2"); assert d.printer() == "B2" and d.open_note.isHidden()
+        d = D([("m", [])], False, printers=two, want="A1", open_on="A1"); assert d.open_note.isHidden()
+        d.printers.setCurrentIndex(1); assert not d.open_note.isHidden() and "two" in d.open_note.text()
+        assert D([("m", [])], False).printer() == ""
+        grabcad.printers = lambda *a: []; grabcad.running = lambda: False; grabcad.last_printer = lambda *a: ""
         grabcad.open_files = lambda exe, paths, *a, **k: seen.extend(paths) or len(paths)
         def opened():
             w.send_btn.click(); end = time.time() + 60
@@ -12889,23 +12974,27 @@ def test_stratasys_plate_opens_in_grabcad_with_dentures_joined(tmp_path):
     assert "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
 
 
-def test_j5_dentajet_printable_area_matches_the_spec():
-    """Lab: the J5 tray. Its usable area must match Stratasys's published printing area (1,174 cm2) - the
-    old 100 deg no-print wedge made it 899 cm2 (24% too small), so valid plates were rejected. A ring tray
-    with a central hub and a small back wedge, max part 140 x 200 x 190 mm fits."""
+def test_j5_dentajet_tray_is_the_one_of_grabcad_print():
+    """Lab 1.1.2027: the J5 tray as GrabCAD Print draws it - 460 mm across, a 120 mm hole, and a no-print wedge
+    that starts at 12 o'clock and opens clockwise, up to 65 degrees when a part stands near the centre (it was a
+    guess from photos: 407 / 85 / 20 degrees). Stratasys's largest part, 140 x 200 mm, fits on it."""
+    import math
     from unislicer import profiles
     from unislicer.scene import plate_region
     cfg = profiles.build_config("stratasys_j5_dentajet", None, None, {})
     assert cfg["bed_shape"] == "ring" and cfg["bed_inner_diameter"] > 0 and cfg["sla_process"] == "polyjet"
     region = plate_region(cfg)
     assert region is not None and not region.is_empty
-    area_cm2 = region.area / 100.0
-    assert abs(area_cm2 - 1174) < 60, area_cm2                       # within ~5% of the official 1,174 cm2
-    assert cfg["bed_dead_sector"] < 45                              # a small wedge, not a quarter of the tray
-    # a hole in the middle (the raised hub) - the centre is not printable
-    from shapely.geometry import Point
+    assert region.area / 100.0 > 1174                               # not less than Stratasys's printing area (cm2)
+    from shapely.geometry import Point, box
     cx, cy = cfg["bed_x"] / 2, cfg["bed_y"] / 2
-    assert not region.contains(Point(cx, cy))
+
+    def at(r, clock_deg):                                           # clockwise from 12 o'clock, seen from above
+        a = math.radians(90 - clock_deg)
+        return region.contains(Point(cx + r * math.cos(a), cy + r * math.sin(a)))
+    assert not at(0, 0) and not at(59, 180) and at(61, 180) and at(229, 180) and not at(231, 180)
+    assert at(150, -1) and not at(150, 1) and not at(150, 64) and at(150, 66)
+    assert region.contains(box(cx - 100, cy - 61 - 140, cx + 100, cy - 61))
     assert cfg["max_z"] >= 190 and cfg["bed_x"] >= 200              # max part height / footprint
 
 

@@ -2009,6 +2009,8 @@
  "Open in GrabCAD Print": "Открыть в GrabCAD Print",
  "{} models will open in GrabCAD Print": "В GrabCAD Print откроется моделей: {}",
  "One model will open in GrabCAD Print": "В GrabCAD Print откроется одна модель",
+ "GrabCAD is already open on another printer. Choose {} there after opening, or close it now and UniSlicer will start it on that one.": "GrabCAD уже открыт на другом принтере. После открытия выберите там {} или закройте его сейчас, и UniSlicer запустит его на нём.",
+ "The models were opened, but GrabCAD is not on {}. Choose it there, at the bottom, before printing.": "Модели открыты, но GrabCAD стоит не на {}. Выберите его там, внизу, перед печатью.",
  "GrabCAD does not take the shade from the file. Pick it there, in Model Settings, by this list:": "GrabCAD не берёт оттенок из файла. Выберите его там, в Model Settings, по этому списку:",
  "GrabCAD lays the models out on the tray by itself. UniSlicer sends nothing to the printer - press Print there, after checking.": "GrabCAD сам размещает модели на лотке. UniSlicer ничего не отправляет на принтер - нажмите Print там, после проверки.",
  "Cuts, texts and drain holes added in UniSlicer do not reach GrabCAD: {}": "Вырезы, тексты и дренажные отверстия, добавленные в UniSlicer, не передаются в GrabCAD: {}",

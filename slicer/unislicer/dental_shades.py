@@ -100,6 +100,27 @@ def display_rgb(code: str) -> tuple | None:
     return (r / 255.0, g / 255.0, b / 255.0)
 
 
+# what GrabCAD Print draws on its own tray (the colours of its material list, read 1.1.2027): the shade chosen for a
+# tooth, and A1's for a model without one; the gum of a denture nothing was chosen for is a pink of its own
+GRABCAD_RGB = {
+    "TBL1": (237, 237, 238), "TBL2": (225, 225, 215), "TA1": (213, 205, 178), "TA2": (211, 194, 160),
+    "TA3": (209, 190, 153), "TA3.5": (201, 177, 136), "TA4": (189, 165, 123), "TB1": (205, 199, 175),
+    "TB2": (210, 198, 165), "TB3": (203, 182, 138), "TB4": (206, 184, 138), "TC1": (198, 188, 163),
+    "TC2": (193, 177, 142), "TC3": (187, 171, 138), "TC4": (175, 153, 116), "TD2": (194, 184, 160),
+    "TD3": (199, 182, 150), "TD4": (194, 180, 142)}
+
+
+GRABCAD_GUM = (211, 162, 167)
+
+
+def grabcad_rgb(code: str, gum: bool = False) -> tuple:
+    """The colour GrabCAD Print shows for a shade; without one, its colour for a model nothing was chosen for."""
+    s = find(code)
+    if s is None:
+        return tuple(c / 255.0 for c in (GRABCAD_GUM if gum else GRABCAD_RGB["TA1"]))
+    return tuple(c / 255.0 for c in GRABCAD_RGB.get(s.code, s.rgb))
+
+
 def hex_color(code: str) -> str:
     s = find(code)
     if s is None:

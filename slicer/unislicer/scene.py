@@ -523,6 +523,11 @@ def out_of_bounds(objects: list[SceneObject], bed_x: float, bed_y: float, max_z:
         elif region is not None:
             from shapely.geometry import MultiPoint
             hull = MultiPoint(o.world_mesh().vertices[:, :2]).convex_hull
-            if not region.buffer(1e-3).contains(hull):
+            if region.buffer(1e-3).contains(hull):
+                continue
+            # an arch that curves round the hole of a ring tray is on the tray, though a line from end to end of it
+            # crosses the hole: its real outline decides, as in the layout
+            from .layout import footprint
+            if not region.buffer(1e-3).contains(footprint(o)):
                 bad.append(o)
     return bad

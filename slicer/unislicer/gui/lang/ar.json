@@ -2009,6 +2009,8 @@
  "Open in GrabCAD Print": "الفتح في GrabCAD Print",
  "{} models will open in GrabCAD Print": "سيُفتح {} نماذج في GrabCAD Print",
  "One model will open in GrabCAD Print": "سيُفتح نموذج واحد في GrabCAD Print",
+ "GrabCAD is already open on another printer. Choose {} there after opening, or close it now and UniSlicer will start it on that one.": "‏GrabCAD مفتوح الآن على طابعة أخرى. بعد الفتح اختر هناك {}، أو أغلقه الآن وسيفتحه UniSlicer عليها.",
+ "The models were opened, but GrabCAD is not on {}. Choose it there, at the bottom, before printing.": "‏فُتحت النماذج، لكن GrabCAD ليس على {}. اخترها هناك في الأسفل قبل الطباعة.",
  "GrabCAD does not take the shade from the file. Pick it there, in Model Settings, by this list:": "لا يأخذ GrabCAD الدرجة اللونية من الملف. اخترها هناك في Model Settings حسب هذه القائمة:",
  "GrabCAD lays the models out on the tray by itself. UniSlicer sends nothing to the printer - press Print there, after checking.": "يرتّب GrabCAD النماذج على الصينية بنفسه. لا يرسل UniSlicer شيئًا إلى الطابعة - اضغط Print هناك بعد التحقق.",
  "Cuts, texts and drain holes added in UniSlicer do not reach GrabCAD: {}": "القصّات والنصوص وثقوب التصريف المضافة في UniSlicer لا تنتقل إلى GrabCAD: {}",

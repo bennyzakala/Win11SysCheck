@@ -499,6 +499,7 @@ class Viewer(QOpenGLWidget):
         self.plain = False                       # only the models: no plate, no build volume (ModelView)
         self.bed = (220.0, 220.0, 250.0)
         self.technology = "fdm"
+        self.own_look = None                     # the models' colour whatever the theme, in an even light (J5)
         self.mode = self.MODE_PREPARE
         self.pick_mode: str | None = None        # None | "add" (one support per click) | "remove" (one per click)
         self.marker = None                       # where a support would be added (add mode hover)
@@ -615,6 +616,16 @@ class Viewer(QOpenGLWidget):
                                  "color": (old or {}).get("color")}
             _prepare_picking(mesh)
         self.update()
+
+    def set_own_look(self, rgb: tuple | None):
+        """Show the models in this colour and an even white light in every theme; None = as the theme has them."""
+        if rgb != self.own_look:
+            self.own_look = rgb
+            self.update()
+
+    def _while_selected(self, rgb: tuple) -> tuple:
+        """A model's own colour while it is selected: a touch of the theme's, or its own with only the box round it."""
+        return rgb if self.own_look else tuple(0.75 * a + 0.25 * b for a, b in zip(rgb, theme.MODEL_SELECTED))
 
     def set_object_color(self, uid, rgb):
         """Draw the model in its own colour (e.g. a dental shade); None = the theme's model colour."""
@@ -1146,11 +1157,10 @@ class Viewer(QOpenGLWidget):
                 # wholly off the plate: the theme's outside colour; partly off: its own colour with only the
                 # part outside painted purple (shader)
                 color = (1.0, 0.16, 0.22) if state == "collision" else theme.MODEL_OUTSIDE if state == "outside" else (
-                    theme.MODEL_SELECTED if uid in self.selection else theme.MODEL_COLOR)
+                    self.own_look or (theme.MODEL_SELECTED if uid in self.selection else theme.MODEL_COLOR))
                 if obj.get("color") is not None and state not in ("collision", "outside"):
                     own = obj["color"]                 # its material / dental shade
-                    color = tuple(0.75 * a + 0.25 * b for a, b in zip(own, theme.MODEL_SELECTED)) \
-                        if uid in self.selection else own
+                    color = self._while_selected(own) if uid in self.selection else own
                 lit = uid if state not in ("collision", "outside") and not preview else None
                 color = self._alert_lit(uid, self._flash_lit(uid, self._hover_lit(lit, color)))
                 sel = uid in self.selection
@@ -1173,7 +1183,7 @@ class Viewer(QOpenGLWidget):
                     if regions and not (self.interacting and len(obj["mesh"].faces) > self.LOD_FACES):
                         for buf, rgb in regions:      # e.g. a denture: gingiva and every tooth in its shade
                             c = color if rgb is None else self._alert_lit(uid, self._flash_lit(uid, self._hover_lit(lit, (
-                                tuple(0.75 * a + 0.25 * b for a, b in zip(rgb, theme.MODEL_SELECTED)) if sel else rgb))))
+                                self._while_selected(rgb) if sel else rgb))))
                             GL.glUniform3f(self._u(p, "uColor"), *c)
                             buf.draw(GL.GL_TRIANGLES)
                     else:
@@ -1264,7 +1274,7 @@ class Viewer(QOpenGLWidget):
             # x-ray after Slice too (it did nothing there: the sliced copies were always drawn solid) - the
             # supports solid first, then the models see-through over them, as before slicing
             see_through = self.xray and preview
-            model_rgb = tuple(theme.MODEL_COLOR)
+            model_rgb = tuple(self.own_look or theme.MODEL_COLOR)
             ordered = sorted(self._extra_buffers, key=lambda bc: see_through and tuple(bc[1]) == model_rgb)
             GL.glUniform1i(self._u(p, "uBound"), 1)                # what is past the plate: purple
             for buf, color, uid in ordered:
@@ -1527,7 +1537,7 @@ class Viewer(QOpenGLWidget):
 
     def _set_light(self, p):
         """The theme's light on the models: key, fill and rim colours and the ambient (below / above)."""
-        light = theme.light()
+        light = theme.GRABCAD_LIGHT if self.own_look else theme.light()
         for name in ("uKey", "uFill", "uRim", "uAmbLo", "uAmbHi"):
             GL.glUniform3f(self._u(p, name), *light[name])
         loc = self._u(p, "uUnder")

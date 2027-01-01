@@ -2,9 +2,12 @@
 
 Seen in GrabCAD Print 1.118 (26.12): it lays each file out on the tray by itself whatever its coordinates, and
 does not take a shade from the file, so each part is written as its own body for the shade to be picked there.
+Started together with a file it chooses no printer at all; started empty it goes to the printer it had last
+(1.1), so it is started empty, on the printer that was asked for, and the files follow.
 Nothing here speaks to a printer; printing is started by a person in GrabCAD Print."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -14,7 +17,7 @@ import time
 import numpy as np
 
 from . import dental_shades
-from .mesh import Mesh
+from .mesh import Mesh, save_stl
 
 KEEP_DAYS = 14
 EXE = "GrabCADPrint.exe"
@@ -71,13 +74,18 @@ def safe_name(name: str, taken: set) -> str:
 
 
 def write(folder: str, models: list) -> list[str]:
-    """One 3MF per model into ``folder``; ``models`` = [(name, bodies)]."""
+    """One file per model into ``folder`` (3MF, or STL for one without a shade); ``models`` = [(name, bodies)]."""
     from .vector_formats import write_3mf
     os.makedirs(folder, exist_ok=True)
     taken: set = set()
     paths = []
     for name, parts in models:
         title = safe_name(name, taken)
+        if len(parts) == 1 and not parts[0][2]:        # no shade: an STL, which it shows in its own colour for a
+            path = os.path.join(folder, title + ".stl")  # model (the same part in a 3MF is light blue there, 1.1)
+            save_stl(parts[0][1], path)
+            paths.append(path)
+            continue
         colors = {s: dental_shades.hex_color(s) for _n, _m, s, _k in parts if dental_shades.find(s)}
         path = os.path.join(folder, title + ".3mf")
         write_3mf(path, [(n, m, s) for n, m, s, _k in parts], colors, {"Title": title})
@@ -104,7 +112,7 @@ def new_folder(root: str) -> str:
     return path
 
 
-def _running() -> bool:
+def running() -> bool:
     try:
         out = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {EXE}", "/NH"], capture_output=True, text=True,
                              timeout=20, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
@@ -117,44 +125,155 @@ def _log_path() -> str:
     return os.path.join(os.environ.get("LOCALAPPDATA", ""), "Stratasys", "logs", "GrabCADPrint", "print.log")
 
 
-def _opened_count(path: str, start: int) -> int:
-    """How many files GrabCAD Print finished opening since ``start`` (bytes into its own log)."""
+def _config_path() -> str:
+    return os.path.join(os.environ.get("APPDATA", ""), "Stratasys", "GrabCADPrint", "GCPrint", "user_config.json")
+
+
+def _printers_path() -> str:
+    return os.path.join(os.environ.get("ProgramData", ""), "Stratasys", "GrabCADPrint", "GCPrintServer",
+                        "PrinterService", "printers.json")
+
+
+def printers(path: str | None = None) -> list[dict]:
+    """The J5 printers GrabCAD Print knows on this computer: [{"id", "host", "name"}] (read from its own list)."""
+    try:
+        with open(path or _printers_path(), encoding="utf-8-sig") as fh:
+            found = json.load(fh)
+        out = [{"id": str(v.get("uniqueId") or ""), "host": str(v.get("ipAddress") or ""),
+                "name": str(v.get("name") or v.get("model") or "")}
+               for v in found.values() if re.search(r"\bJ5", f"{v.get('model')} {v.get('name')}")]
+    except (OSError, ValueError, AttributeError):
+        return []
+    return [p for p in out if p["id"]]
+
+
+_LAST = re.compile(r'("lastSelectedPrinter"\s*:\s*)"([^"\\]*)"')
+
+
+def last_printer(path: str | None = None) -> str:
+    """The id of the printer chosen in GrabCAD Print now (or last, when it is closed); "" = not known."""
+    try:
+        with open(path or _config_path(), encoding="utf-8-sig") as fh:
+            found = _LAST.search(fh.read())
+    except (OSError, ValueError):
+        return ""
+    return found.group(2) if found else ""
+
+
+def choose_printer(printer: str, path: str | None = None) -> bool:
+    """Make ``printer`` the one GrabCAD Print starts on; only while it is closed. Nothing else in its settings is
+    touched, and a file that is not as expected is left alone."""
+    path = path or _config_path()
+    if not re.fullmatch(r"[\w-]+", printer or ""):
+        return False
+    if last_printer(path) == printer:
+        return True
+    tmp = path + ".unislicer"
+    try:
+        with open(path, encoding="utf-8", newline="") as fh:
+            text = fh.read()
+        before = json.loads(text.lstrip("\ufeff"))
+        new, n = _LAST.subn(lambda m: f'{m.group(1)}"{printer}"', text, count=1)
+        if not n or json.loads(new.lstrip("\ufeff")) != {**before, "lastSelectedPrinter": printer}:
+            return False
+        with open(tmp, "w", encoding="utf-8", newline="") as fh:
+            fh.write(new)
+        os.replace(tmp, path)
+    except (OSError, ValueError, TypeError):
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return False
+    return True
+
+
+def _since(path: str, start: int) -> bytes:
+    """What GrabCAD Print wrote in its own log since ``start`` (bytes)."""
     try:
         with open(path, "rb") as fh:
             fh.seek(start if os.path.getsize(path) >= start else 0)       # a new log was started meanwhile
-            text = fh.read()
+            return fh.read()
     except OSError:
-        return 0
-    return len(re.findall(rb"Finished command in \d+ms: open_files", text))
+        return b""
+
+
+_OPENED = re.compile(rb"Finished command in \d+ms: open_files")
+_BUSY = re.compile(rb"Could not start commands\.handle_files")
+_FAILED = re.compile(rb"Could not open files")
+_ON_PRINTER = re.compile(rb"Finished command in \d+ms: select_last_printer")
+_NO_PRINTER = re.compile(rb'Completed "start printer poller')
+
+
+def _call(exe: str, *args):
+    return subprocess.Popen([exe, *args], cwd=os.path.dirname(exe) or None, close_fds=True,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
 
 
 def open_files(exe: str, paths: list[str], progress=None, cancelled=None, wait: float = 60.0,
-               cold_wait: float = 180.0, log: str | None = None, poll: float = 0.25) -> int:
-    """Hand the files to GrabCAD Print one after another and return how many it was seen to open. It takes one
-    file a call, and loses a file handed over while another is still being opened (both tried 26.12), so each
-    waits for the one before; when a file is not seen to open the rest are not sent."""
+               cold_wait: float = 180.0, log: str | None = None, poll: float = 0.25, printer: str = "",
+               settle: float = 2.0) -> int:
+    """Hand the files to GrabCAD Print one after another and return how many it was seen to open. ``printer`` = the
+    one to start on (an open GrabCAD Print keeps the printer chosen in it). It takes one file a call, loses a file
+    handed over while another is still being opened (26.12) and refuses one while a printer is being chosen (31.12:
+    three of five never arrived): each waits for the one before, and a refused one is handed over again. When a
+    file is neither opened nor refused the rest are not sent."""
     log = _log_path() if log is None else log
-    running = _running()
+
+    def size() -> int:
+        return os.path.getsize(log) if os.path.exists(log) else 0
+
+    def pause():
+        if cancelled and cancelled():
+            raise InterruptedError
+        time.sleep(poll)
+    if progress:
+        progress("grabcad", 0.0)
+    if not running():
+        if printer:
+            choose_printer(printer)
+        start = size()
+        _call(exe)
+        end, quiet = time.monotonic() + cold_wait, None
+        while True:
+            text = _since(log, start)
+            if _ON_PRINTER.search(text):
+                break
+            if _NO_PRINTER.search(text) and b"Triggering SelectLastPrinter" not in text:
+                quiet = quiet or time.monotonic() + settle       # it had no printer to go to
+                if time.monotonic() > quiet:
+                    break
+            if time.monotonic() > end:
+                return 0
+            pause()
+    opened = 0
     for n, path in enumerate(paths):
         if cancelled and cancelled():
             raise InterruptedError
         if progress:
             progress("grabcad", n / len(paths))
-        start = os.path.getsize(log) if os.path.exists(log) else 0
-        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-        proc = subprocess.Popen([exe, f"--project={path}"], cwd=os.path.dirname(exe) or None, close_fds=True,
-                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                creationflags=flags)
-        end = time.monotonic() + (wait if running else cold_wait)
-        while not _opened_count(log, start):
-            if cancelled and cancelled():
-                raise InterruptedError
+        end = time.monotonic() + wait
+        start = size()
+        proc = _call(exe, f"--project={path}")
+        while True:
+            text = _since(log, start)
+            if _OPENED.search(text):
+                opened += 1
+                break
+            if _FAILED.search(text):
+                break                                  # this one it cannot read; the others still go
             if time.monotonic() > end:
-                return n
-            time.sleep(poll)
-        while running and proc.poll() is None and time.monotonic() < end:    # the call that handed it over ends
-            time.sleep(poll)
-        running = True
+                return opened
+            if _BUSY.search(text):                     # it was busy: again, when it may be done
+                again = time.monotonic() + settle
+                while time.monotonic() < again:
+                    pause()
+                start = size()
+                proc = _call(exe, f"--project={path}")
+            pause()
+        while proc.poll() is None and time.monotonic() < end:    # the call that handed it over ends
+            pause()
     if progress:
         progress("grabcad", 1.0)
-    return len(paths)
+    return opened
