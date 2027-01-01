@@ -10240,6 +10240,25 @@ def test_a_cusp_that_starts_as_a_pinpoint_is_a_start_in_mid_air():
     assert [i for i, _ in find_islands(plain, 0.003)] == [i for i, _ in find_islands(plain, 0.003, specks=True)] == [1]
 
 
+def test_a_bridge_with_wavy_margins_stands_with_its_opening_up():
+    """Benny 1.1.2027: bridges of the lab stood with the opening on the plate. Near wavy margins at different heights the cuts
+    are open (no hole), so the hollow seemed widest at the biting side; the way out of the hollow says it right."""
+    from unislicer import dental_cad, primitives
+    from unislicer.mesh import Mesh
+    cap, parts = primitives.crown_cap(taper=0.0), []
+    for k, (size, up, x) in enumerate(((0.5, 0.0, 0.0), (1.2, 2.0, 7.0), (1.2, 3.0, 16.0))):
+        v = np.asarray(cap.vertices).copy()
+        wave = 1.25 * (1 + np.cos(2 * np.arctan2(v[:, 1], v[:, 0]))) * (1 - v[:, 2] / 8.0) if k else 0.0
+        v[:, :2] *= size
+        v[:, 0] += x
+        v[:, 2] += up + wave
+        parts.append(Mesh(v, cap.faces, "c"))
+    bridge = Mesh.merge(parts)
+    for r in (np.eye(3), np.diag([1, -1, -1.0]), np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0.0]])):
+        d = dental_cad.opening_direction(Mesh(np.asarray(bridge.vertices) @ r.T, bridge.faces))
+        assert d is not None and np.allclose(d, r @ [0, 0, -1]), d
+
+
 def _leaning_bridge(units=4, name="XYZ-SOD260000001-044-P-12-22-4-00-_0"):
     """A bridge of crowns in an arch as the CAD exports it (opening down); its front (-y) leans out towards the margin."""
     from unislicer import primitives

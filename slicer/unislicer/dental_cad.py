@@ -475,6 +475,10 @@ def _hole_profile(mesh, axis: int, n: int = 20):
     return share, area
 
 
+OUT_SURE = 0.35      # of the ways out of the hollow: by this much more on one side and
+OUT_NONE = 0.12      # no more than this on the other, it opens there
+
+
 def _opening_direction(mesh):
     import numpy as np
     # CAD designs mostly stand along Z: holes in the cuts across Z settle it (a crown lying on its side cut
@@ -501,6 +505,13 @@ def _opening_direction(mesh):
         slopes = [float(np.polyfit(x, v[run] / max(float(v[run].max()), 1e-9), 1)[0]) for v in (prof, area)]
         if all(abs(k) > 0.1 for k in slopes) and slopes[0] * slopes[1] > 0:
             sign = 1.0 if slopes[0] > 0 else -1.0               # wider toward the high end: it opens there
+            # not so where the margins are wavy or the units of a bridge stand at different heights: the cuts near the
+            # opening are open there (no hole), and 5 bridges of the lab stood with the opening on the plate (1.1.2027).
+            # Which way is out of the hollow says it then, when it says so sharply (there 0.5 against 0.05; an implant
+            # bridge, open at both ends by its screw channels, 0.4 against 0.2: left as it was). 467 files looked at
+            up, down = _escape_votes(mesh, axis, samples=200)
+            if (down - up) * sign > OUT_SURE and min(up, down) < OUT_NONE:
+                sign = -sign
     if sign == 0.0:
         up, down = _escape_votes(mesh, axis)
         if max(up, down) < 0.15 or abs(up - down) < 0.15:
