@@ -18203,6 +18203,83 @@ def test_a_wrong_printer_list_in_the_cloud_is_put_right(tmp_path):
     assert lines()[-1]["what"] == "formlabs" and list(lines()[-1]["printers"].values())[0]["plate"] == ""
 
 
+def test_a_printer_gone_for_a_moment_comes_back_in_go_with_its_plate(tmp_path):
+    """Benny 2.1.2027: the Form 4B's plate kept vanishing in Go. Removing a plate sent an empty body, the cloud refused
+    it, and the list just sent was not remembered as sent: when the printer was back half a minute later "nothing had
+    changed" and the cloud stayed without it. A cloud that refuses what Firebase refuses, asked by the real calls."""
+    import http.server
+    import json
+    import threading
+    import urllib.parse
+    from unislicer import agent, fleet, remote, remote_status
+    db, asked = {}, []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_PUT(self):
+            raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            path = urllib.parse.unquote(self.path.split(".json")[0])
+            asked.append((self.command, path))
+            bad = self.command != "DELETE" and not raw            # Firebase: "couldn't parse JSON"
+            if self.command == "DELETE":
+                db.pop(path, None)
+            elif not bad and self.command == "PUT":
+                db[path] = json.loads(raw)
+            self.send_response(400 if bad else 200)
+            self.end_headers()
+            self.wfile.write(b'{"error": "Invalid data; couldn\'t parse JSON"}' if bad else b"null")
+        do_PATCH = do_DELETE = do_PUT
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        fb = remote.Firebase({"databaseURL": f"http://127.0.0.1:{srv.server_port}", "apiKey": "k"})
+        fb.uid, fb.token = "u1", lambda: "t"
+        now, folder = 1_800_000_000.0, str(tmp_path / "plates")
+        dev = {"id": "Form4-TestFawn", "product_name": "Form 4B", "ip_address": "10.0.0.41", "status": "Finished"}
+        card, xl = fleet.formlabs_card(dev, fleet.Tracker(), now), fleet.Card(key="p1", name="Lab XL", kind="idle")
+        agent.write_plate(folder, "10.0.0.41", {"via": "formlabs", "at": now - 60, "cases": [{"sod": "SOD260000000"}]})
+        pub = remote_status.Publisher({"x": 1}, str(tmp_path / "go"), "Lab")
+        pub._firebase = lambda: fb
+        pub.last_owner_check, pub.plates_folder = now + 10 ** 6, folder
+        where, key = "/agents/u1/printers", remote_status.safe_key(card.key)
+        pub.publish([xl, card], now)
+        assert db[where][key]["plate"]["n"] == 1 and f"/agents/u1/plates/{key}" in db
+        pub.publish([xl, fleet.formlabs_note_card("no_printers")], now + 30)      # gone for one look
+        assert key not in db[where] and f"/agents/u1/plates/{key}" not in db
+        assert ("DELETE", f"/agents/u1/plates/{key}") in asked
+        pub.publish([xl, card], now + 60)
+        assert db[where][key]["plate"]["n"] == 1 and f"/agents/u1/plates/{key}" in db
+    finally:
+        srv.shutdown()
+
+
+def test_a_slow_look_for_formlabs_printers_does_not_lose_the_known_ones(monkeypatch):
+    """Benny 2.1.2027: every five minutes UniSlicer looked for Formlabs printers, gave up waiting after 4 of the 8
+    seconds, and showed none of them until the next look."""
+    from unislicer import fleet, formlabs
+
+    class Slow:
+        def __init__(self, *a, **k):
+            pass
+
+        def running(self):
+            return True
+
+        def discover(self, t):
+            raise formlabs.FormlabsError("PreFormServer did not finish in time", "TIMEOUT")
+
+        def request(self, method, path, body=None, timeout=None):
+            return 200, {"devices": [{"id": "F4B-1", "product_name": "Form 4B"}]}
+    monkeypatch.setattr(formlabs, "Client", Slow)
+    monkeypatch.setattr(formlabs, "find_server", lambda saved="": "x.exe")
+    monkeypatch.setattr(fleet, "_dump_devices", lambda r: None)
+    w = fleet.FormlabsWatcher()
+    for now in (0.0, 30.0, w.REDISCOVER_S + 30):
+        assert [d["id"] for d in w.poll(now=now)] == ["F4B-1"] and w.note == ""
+
+
 def test_the_j5_plate_in_go_is_round_and_said_to_be_opened_not_sent(tmp_path):
     """Benny 1.1.2027: the plate opened in GrabCAD for a J5 is shown in Go: the round tray, its hole and, in red, the
     part that takes no models; the page says "opened in GrabCAD" and that the places are not the printer's."""

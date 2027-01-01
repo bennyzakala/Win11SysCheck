@@ -236,6 +236,9 @@ class Firebase:
         return _request(self.url(path))
 
     def put(self, path, value):
+        """``value`` None takes the place away (an empty PUT is refused by Firebase, Benny 2.1.2027)."""
+        if value is None:
+            return self.delete(path)
         return _request(self.url(path), "PUT", value)
 
     def patch(self, path, value):

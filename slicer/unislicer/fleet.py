@@ -524,7 +524,10 @@ class FormlabsWatcher:
             if now - self._last_discover > self.REDISCOVER_S:
                 self.note = "searching"
                 self._last_discover = now
-                self.client.discover(8)
+                try:
+                    self.client.discover(8)
+                except Exception:                  # not done in our 4 seconds: it goes on there; the known ones
+                    pass                           # are read all the same (they were gone until the next look)
             _, r = self.client.request("GET", "/devices/", timeout=4.0)
             _dump_devices(r)
             devs = real_devices((r or {}).get("devices", []) or [])
