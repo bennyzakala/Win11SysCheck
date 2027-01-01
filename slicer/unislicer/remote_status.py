@@ -29,6 +29,8 @@ PUBLISH_EVERY = 30.0               # seconds between looks at the cards (a call 
 HEARTBEAT_EVERY = 60.0             # "UniSlicer is running": the site warns when this stops for 5+ minutes
 SOON_S = 600                       # "ends in 10 minutes"
 OWNER_CHECK_EVERY = 300.0
+CHECK_EVERY = 300.0                # the printers in the cloud are read back and put right when they are not ours
+LOG_FILE, LOG_MAX = "go_log.jsonl", 200_000    # what was found and sent, in this computer's own folder
 NOTIFY_PATH = "/.netlify/functions/notify"
 RETRY_S = (20.0, 60.0, 120.0, 300.0)          # a notification that did not go out: tried again after these waits
 KEEP_S = {"soon": 300.0}                      # ... until it says nothing new any more ("ends in 10 minutes")
@@ -199,6 +201,8 @@ class Publisher:
         self.sent: list[dict] = []                     # the notifications handed to the site (last ones)
         self.plates_folder = ""                        # the lab's shared plates folder (fleet\\plates)
         self.plates_sent: dict = {}                    # card key -> the plate time put in the cloud
+        self.last_check = None                         # when the printers in the cloud were last put or read back
+        self._noted = None                             # the Formlabs plates of the last line in the log
         self.error = ""
         self.waiting: list[tuple[float, dict]] = []    # (since when, notification) not handed over yet
         self.tries, self.next_try = 0, 0.0
@@ -260,6 +264,10 @@ class Publisher:
         evs = events(self.last, cur, soon)
         if cur != self.last:
             fb.put(f"agents/{fb.uid}/printers", cur or None)
+            self.last_check = now
+        elif self.last_check is None or now - self.last_check >= CHECK_EVERY:
+            self._put_right(fb, cur, now)
+        self._note_plates(cards, plates, now)
         for k, rec in plates.items():                  # a plate's picture goes up once, when it is new
             if self.plates_sent.get(k) != rec.get("at"):
                 fb.put(f"agents/{fb.uid}/plates/{k}", plate_doc(rec))
@@ -276,6 +284,56 @@ class Publisher:
         if self.page_url:
             self._notify(fb, evs, now)
         return evs
+
+    def _put_right(self, fb, cur: dict, now: float) -> None:
+        """Nothing changed for some minutes: what the cloud holds is read back, and put again when it is not what
+        this computer sent. A wrong list stayed there for hours on a quiet day, since only a change was sent (the
+        Form 4B's plate was missing on the phone while UniSlicer had it, Benny 1.1.2027)."""
+        try:
+            there = fb.get(f"agents/{fb.uid}/printers")
+        except remote.RemoteError as e:                # not read: put again anyway
+            there, why = None, str(e)
+        else:
+            why = ""
+            if (there or {}) == json.loads(json.dumps(cur)):
+                self.last_check = now
+                return
+        fb.put(f"agents/{fb.uid}/printers", cur or None)
+        self.last_check = now
+        if why:
+            self._log(now, what="not_read", error=why[:120])
+            return
+        there = there if isinstance(there, dict) else {}
+        diff = {}
+        for k in sorted(set(there) | set(cur)):
+            a, b = there.get(k), cur.get(k)
+            if a != b:
+                a, b = (x if isinstance(x, dict) else {} for x in (a, b))
+                diff[k] = sorted(f for f in set(a) | set(b) if a.get(f) != b.get(f))
+        self._log(now, what="put_right", fields=diff)
+
+    def _note_plates(self, cards, plates: dict, now: float) -> None:
+        """One line in the log when the plate found for a Formlabs printer changes (address, found or not)."""
+        mine = {str(c.key): {"address": c.address, "plate": (plates.get(safe_key(c.key)) or {}).get("sent_at", "")}
+                for c in cards or [] if str(c.key).startswith("formlabs:")}
+        if mine != self._noted:
+            self._noted = mine
+            self._log(now, what="formlabs", printers=mine)
+
+    def _log(self, now: float, **line) -> None:
+        """No order numbers and no names of files: printers, fields and times only. Never raises."""
+        try:
+            from . import profiles
+            folder = self.folder or profiles.USER_DIR
+            path = os.path.join(folder, LOG_FILE)
+            os.makedirs(folder, exist_ok=True)
+            if os.path.isfile(path) and os.path.getsize(path) > LOG_MAX:
+                os.replace(path, path + ".old")
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"at": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(now)), **line},
+                                    ensure_ascii=False) + "\n")
+        except (OSError, TypeError, ValueError):
+            pass
 
     def goodbye(self) -> None:
         """UniSlicer closes normally: the page says "closed" instead of warning that the computer vanished."""

@@ -6399,6 +6399,9 @@ def test_a_phone_alert_that_failed_is_sent_again(monkeypatch):
             if self.broken:
                 raise remote.RemoteError("offline: x")
         patch = put
+
+        def get(self, path):                             # read back after some quiet minutes
+            return None
     pub = remote_status.Publisher({}, page_url="https://go.example", post=post)
     base = Base()
     monkeypatch.setattr(pub, "_firebase", lambda: base)
@@ -18120,6 +18123,63 @@ def test_a_formlabs_plate_is_found_for_its_card_in_go(tmp_path):
     assert sorted(r["at"] for r in remote_status.card_plates(cards, folder, now).values()) == [now - 50, now - 10]
     assert fleet.formlabs_serial("10.0.0.49", devs) == fleet.formlabs_serial("Form4L-TestYak", devs) == "Form4L-TestYak"
     assert fleet.formlabs_serial("10.0.0.9", devs) == fleet.formlabs_serial("", devs) == ""
+
+
+def test_a_wrong_printer_list_in_the_cloud_is_put_right(tmp_path):
+    """Benny 1.1.2027: the Form 4B's plate was missing on the phone for hours while UniSlicer had it: the list
+    goes up only when it changes. Now it is read back every few minutes, put right, and the log says what was off."""
+    import copy
+    import json
+    from unislicer import agent, fleet, remote, remote_status
+    now, folder, home = 1_800_000_000.0, str(tmp_path / "plates"), tmp_path / "go"
+    dev = {"id": "Form4-TestFawn", "product_name": "Form 4B", "ip_address": "10.0.0.41", "status": "Finished"}
+    cards = [fleet.formlabs_card(dev, fleet.Tracker(), now), fleet.Card(key="p1", name="Lab XL", kind="idle")]
+    agent.write_plate(folder, "10.0.0.41", {"via": "formlabs", "at": now - 60, "sent_at": "2027-01-01T10:00:00",
+                                            "serial": "Form4-TestFawn", "cases": [{"sod": "SOD260000000"}]})
+    cloud, puts, reads = {}, [], []
+
+    class Fb:
+        uid, broken = "u1", False
+
+        def put(self, path, value):
+            puts.append(path); cloud[path] = copy.deepcopy(value)
+
+        def patch(self, path, value):
+            pass
+
+        def get(self, path):
+            reads.append(path)
+            if self.broken:
+                raise remote.RemoteError("offline")
+            return copy.deepcopy(cloud.get(path))
+    fb, where = Fb(), "agents/u1/printers"
+    pub = remote_status.Publisher({"x": 1}, str(home), "Lab")
+    pub._firebase = lambda: fb
+    pub.last_owner_check, pub.plates_folder = now + 10 ** 6, folder
+    lines = lambda: [json.loads(x) for x in (home / remote_status.LOG_FILE).read_text("utf-8").splitlines()]   # noqa: E731
+    step = remote_status.CHECK_EVERY + 1
+    pub.publish(cards, now)
+    good = copy.deepcopy(cloud[where])
+    key = next(k for k in good if "TestFawn" in k)
+    assert good[key]["plate"]["n"] == 1
+    assert [x["what"] for x in lines()] == ["formlabs"] and "2027-01-01T10:00:00" in json.dumps(lines())
+    puts.clear()
+    pub.publish(cards, now + 30)                       # soon after: nothing read, nothing sent
+    assert not puts and not reads
+    pub.publish(cards, now + step)                     # as it was sent: read, not sent again
+    assert reads == [where] and not puts
+    del cloud[where][key]["plate"]                     # the plate went missing in the cloud
+    pub.publish(cards, now + 2 * step)
+    assert puts == [where] and cloud[where] == good
+    assert lines()[-1]["what"] == "put_right" and lines()[-1]["fields"] == {key: ["plate"]}
+    cloud[where], fb.broken = None, True               # cannot be read: sent again anyway
+    pub.publish(cards, now + 3 * step)
+    assert cloud[where] == good and lines()[-1]["what"] == "not_read"
+    assert "SOD" not in json.dumps(lines())            # no order numbers in the log
+    os.remove(os.path.join(folder, "10.0.0.41.json"))  # UniSlicer itself no longer finds the plate: it says so
+    fb.broken = False
+    pub.publish(cards, now + 3 * step + 30)
+    assert lines()[-1]["what"] == "formlabs" and list(lines()[-1]["printers"].values())[0]["plate"] == ""
 
 
 def test_the_plate_picture_for_the_phone_is_sharp(tmp_path):
