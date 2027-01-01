@@ -86,6 +86,7 @@ def plate_doc(rec: dict, width: int = PLATE_WIDTH) -> dict:
     import io
     doc = {"at": int(float(rec.get("at", 0) or 0) * 1000), "printer": rec.get("printer", ""),
            "file": rec.get("file", ""), "computer": rec.get("computer", ""),
+           "via": rec.get("via", ""),                          # "grabcad": opened there, not sent (the page says so)
            "cases": [{k: v for k, v in {"sod": c.get("sod", ""), "label": c.get("label", ""),
                                          "colour": c.get("colour", ""), "teeth": c.get("teeth", ""),
                                          "models": list(c.get("models") or [])[:40]}.items() if v not in ("", [])}

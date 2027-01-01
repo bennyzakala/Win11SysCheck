@@ -12952,6 +12952,27 @@ def test_stratasys_plate_opens_in_grabcad_with_dentures_joined(tmp_path):
         assert {{tuple(p) for _n, p in asked[0]}} == want, asked
         assert len(seen) == 2 and all(os.path.getsize(p) for p in seen) and seen[0].startswith(home), seen
         assert w.status.text() == tr("gc_opened").format(2) and w.send_btn.isEnabled(), w.status.text()
+        # the plate is kept for UniSlicer Go under the J5 it was opened for - as opened, not as sent
+        import json
+        from unislicer import agent, zoe
+        from unislicer.gui.zoe_dialog import roots
+        os.environ["UNISLICER_AGENT_FILE"] = os.path.join(home, "fleet", "agent.json")
+        folder = agent.plates_dir(agent.file_from_status_root(roots(w.store)[1]))
+        assert folder.startswith(home) and not os.path.exists(folder), folder     # no J5 known above: nothing kept
+        grabcad.printers = lambda *a: [dict(p, host="10.0.0.%d" % k) for k, p in enumerate(two, 1)]
+        grabcad.last_printer = lambda *a: "B2"
+        told = []; zoe.write_status = lambda *a, **k: told.append(a)
+        really = grabcad.open_files; grabcad.open_files = lambda *a, **k: 0
+        from PySide6.QtWidgets import QMessageBox
+        QMessageBox.warning = lambda *a: None
+        opened(); assert not os.path.exists(folder)                               # none was seen to open
+        grabcad.open_files = really; w._zoe_case = {{o.uid: ("SOD260000000", "") for o in w.objects}}
+        seen.clear(); t0 = time.time(); opened(); w._last_plate_thread.join(30); w._zoe_case = {{}}
+        assert sorted(os.listdir(folder)) == ["10.0.0.2.json", "10.0.0.2.png"]
+        rec = json.load(open(os.path.join(folder, "10.0.0.2.json"), encoding="utf-8"))
+        assert rec["via"] == "grabcad" and rec["host"] == "10.0.0.2" and rec["at"] >= t0 and rec["sent_at"]
+        assert [(c["sod"], len(c["models"])) for c in rec["cases"]] == [("SOD260000000", 2)] and not told
+        grabcad.printers = lambda *a: []
         from unislicer.mesh import load_mesh
         def width():
             return max(float(np.ptp(np.vstack([m.bounds for m in load_mesh(p)])[:, 0])) for p in seen)
@@ -18180,6 +18201,56 @@ def test_a_wrong_printer_list_in_the_cloud_is_put_right(tmp_path):
     fb.broken = False
     pub.publish(cards, now + 3 * step + 30)
     assert lines()[-1]["what"] == "formlabs" and list(lines()[-1]["printers"].values())[0]["plate"] == ""
+
+
+def test_the_j5_plate_in_go_is_round_and_said_to_be_opened_not_sent(tmp_path):
+    """Benny 1.1.2027: the plate opened in GrabCAD for a J5 is shown in Go: the round tray, its hole and, in red, the
+    part that takes no models; the page says "opened in GrabCAD" and that the places are not the printer's."""
+    import io
+    import math
+    import re
+    import time
+    from PIL import Image
+    from PySide6.QtGui import QGuiApplication
+    from shapely.geometry import Point, box
+    from unislicer import agent, fleet, network, profiles, remote_status
+    from unislicer.gui import plate_picture as pp
+    from unislicer.scene import plate_rect, plate_region
+    app = QGuiApplication.instance() or QGuiApplication([])
+    cfg = profiles.build_config("stratasys_j5_dentajet", None, None, {})
+    region, rect, hole = plate_region(cfg), plate_rect(cfg), float(cfg["bed_inner_diameter"])
+    part = region.representative_point().buffer(8)
+    png = pp.render([("SOD260000000", "#4F8CFF", [part])], rect, region=region, hole=hole)
+    img = Image.open(io.BytesIO(png)).convert("RGB")
+    s = (720 - 16) / (rect[2] - rect[0])
+    size = int((rect[3] - rect[1]) * s) + 16
+
+    def at(x, y):
+        return "#%02x%02x%02x" % img.getpixel((int(8 + (x - rect[0]) * s), int(size - 8 - (y - rect[1]) * s)))
+    cx, cy, r = (rect[0] + rect[2]) / 2, (rect[1] + rect[3]) / 2, (rect[2] - rect[0]) / 2
+    seen = {}
+    for k in range(360):                                    # round the tray, half way out: printable or not
+        x, y = (c + (r + hole / 2) / 2 * f(math.radians(k)) for c, f in ((cx, math.cos), (cy, math.sin)))
+        if part.distance(Point(x, y)) < 12 or region.boundary.distance(Point(x, y)) < 3:
+            continue
+        seen.setdefault(region.contains(Point(x, y)), set()).add(at(x, y))
+    assert seen == {True: {pp.PLATE}, False: {pp.NO_PRINT}}, seen
+    assert at(cx, cy) == at(rect[0] + 1, rect[1] + 1) == pp.BACK                     # the hole and the corner
+    square = pp.render([("a", "#4F8CFF", [box(10, 10, 60, 50)])], (0, 0, 200, 125))
+    assert Image.open(io.BytesIO(square)).convert("RGB").getpixel((20, 20)) == (0x22, 0x28, 0x34)
+    # the record is found for the J5's own card, and the phone is told how it came to be
+    now, folder = time.time(), str(tmp_path / "plates")
+    agent.write_plate(folder, agent.plate_key("10.0.0.2", "J5"), {"via": "grabcad", "host": "10.0.0.2", "at": now,
+                                                                 "cases": [{"sod": "SOD260000000"}]}, png)
+    card = fleet.network_card(network.NetPrinter(id="j", name="J5", kind="stratasys", host="10.0.0.2"),
+                              {"state": "idle"}, "", fleet.Tracker())
+    got = remote_status.card_plates([card], folder, now)
+    assert list(got) == ["j"] and remote_status.rows([card], now, got)["j"]["plate"]["n"] == 1
+    assert remote_status.plate_doc(got["j"])["via"] == "grabcad"
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    page = open(os.path.join(root, "remote_web", "index.html"), encoding="utf-8").read()
+    assert 'v.via === "grabcad"' in page and len(re.findall(r'id="plate_note"', page)) == 1
+    assert "המקומות בתמונה הם לא המקומות במדפסת" in page and app is not None
 
 
 def test_the_plate_picture_for_the_phone_is_sharp(tmp_path):

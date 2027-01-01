@@ -10151,6 +10151,12 @@ class MainWindow(QMainWindow):
         folder = grabcad.new_folder(os.path.join(os.path.expanduser("~"), ".unislicer", "grabcad"))
         ready = [(o.name or "model", parts_of(o)) for o in models]
         total = len(ready)
+        # the plate for UniSlicer Go: under the J5 it was opened for (Benny 1.1.2027); it was opened, not sent
+        j5 = next((p for p in known if p["id"] == (printer or now) and p.get("host")), None)
+        try:
+            share = self._plate_to_share("grabcad", j5["name"], j5["host"].strip(), models, "", 0.0, cfg) if j5 else None
+        except Exception:                                # only the phone's picture: never in the way of opening
+            share = None
         self.status.setText(tr("gc_opening").format(1, total))
 
         def work(progress, cancelled):
@@ -10159,6 +10165,8 @@ class MainWindow(QMainWindow):
 
         def done(res):
             n, where = res
+            if n and share:
+                share()
             self.status.setText("")
             if n is None:
                 QMessageBox.warning(self, tr("gc_title"), tr("gc_missing").format(where))
@@ -11054,12 +11062,16 @@ class MainWindow(QMainWindow):
         """The plate just sent, for ZOE's and UniSlicer Go's printer cards: <fleet folder>\\plates\\<printer>.json
         - its cases (order number, models, teeth) - and a picture from above, each case in its colour with its
         number. Written on a thread: a slow network share never holds the send."""
+        self._plate_to_share(via, printer, host, objs, file, time_s, cfg)()
+
+    def _plate_to_share(self, via: str, printer: str, host: str, objs, file: str, time_s: float, cfg=None):
+        """``_share_plate`` in two steps: the plate as it is now, and a call that writes it (opening in GrabCAD
+        takes a while, and the plate may be changed meanwhile)."""
         import datetime as _dtm
         import threading
         from .. import agent, fleet, history, layout, zoe
-        from ..scene import plate_area
+        from ..scene import plate_rect, plate_region
         from .plate_picture import render
-        from .zoe_board import plate_bounds
         from .zoe_dialog import roots
         known = self.__dict__.get("_zoe_case", {})
         colours = self.__dict__.get("_zoe_colour", {})
@@ -11078,13 +11090,13 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
         if not groups:
-            return
+            return lambda: None
         for i, (label, g) in enumerate(groups.items()):
             g["colour"] = colours.get(label) or zoe.case_colour(i)
-        bounds = plate_bounds(plate_area(cfg or self.settings.config()))
-        now = time.time()
-        record = {"version": 1, "printer": printer, "host": host, "via": via, "file": file,
-                  "at": now, "sent_at": _dtm.datetime.now().isoformat(timespec="seconds"), "time_s": time_s,
+        cfg = cfg or self.settings.config()
+        bounds, region = plate_rect(cfg), plate_region(cfg)      # the whole tray, also where nothing may be printed
+        hole = float(cfg.get("bed_inner_diameter", 0) or 0) if region is not None else 0.0
+        record = {"version": 1, "printer": printer, "host": host, "via": via, "file": file, "time_s": time_s,
                   "computer": history.computer(), "user": history.user(),
                   "cases": [{"sod": g["sod"], "label": label, "colour": g["colour"], "teeth": g["teeth"],
                              "models": g["models"]} for label, g in groups.items()]}
@@ -11094,14 +11106,18 @@ class MainWindow(QMainWindow):
 
         def work():
             try:
-                picture = render(pic, bounds, scale=3)
+                picture = render(pic, bounds, scale=3, region=region, hole=hole)
             except Exception:
                 picture = b""
             if via == "formlabs":                  # known by its serial name too: its address differs between computers
                 record["serial"] = fleet.formlabs_serial(host or printer, fleet.formlabs_devices())
             agent.write_plate(folder, key, record, picture)
-        self._last_plate_thread = threading.Thread(target=work, name="share-plate", daemon=True)
-        self._last_plate_thread.start()
+
+        def share():
+            record.update(at=time.time(), sent_at=_dtm.datetime.now().isoformat(timespec="seconds"))
+            self._last_plate_thread = threading.Thread(target=work, name="share-plate", daemon=True)
+            self._last_plate_thread.start()
+        return share
 
     def _zoe_sent(self, objs, rows, via: str, printer: str, host: str = "", file: str = "", est_s: float = 0.0) -> None:
         """Cases that came from ZOE's list and just reached a printer (or a print file): "sent" in this

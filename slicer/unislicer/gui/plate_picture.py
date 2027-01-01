@@ -8,14 +8,18 @@ from PySide6.QtGui import QBrush, QColor, QFont, QImage, QPainter, QPainterPath,
 BACK = "#161a22"
 PLATE = "#222834"
 EDGE = "#3a4252"
+NO_PRINT, NO_PRINT_EDGE = "#3a2328", "#7a3c45"       # where a round tray takes no models (the J5)
 
 
 def render(groups: list, bounds: tuple, width: int = 720, fmt: str = "PNG", quality: int = -1,
-           legend: bool = True, colours: tuple | None = None, scale: float = 1.0) -> bytes:
+           legend: bool = True, colours: tuple | None = None, scale: float = 1.0, region=None,
+           hole: float = 0.0) -> bytes:
     """``groups`` = [(label, colour, [shapely polygons in plate mm])], ``bounds`` = (x0, y0, x1, y1) of the
     plate. The plate's front is at the bottom (as on the board). ``colours`` = (behind the plate, the plate, its
     edge): the window's card gives its theme's; the picture sent to ZOE and Go keeps the dark ones. ``scale``: the same picture with that
-    many times the pixels each way (Go on a phone: 720 pixels were blurred, Benny 31.12)."""
+    many times the pixels each way (Go on a phone: 720 pixels were blurred, Benny 31.12). ``region`` = a round
+    tray's printable area (``scene.plate_region``), ``hole`` = the diameter of the hole in its middle: the tray is
+    drawn round, the part that takes no models in red."""
     back, face, edge = colours or (BACK, PLATE, EDGE)
     x0, y0, x1, y1 = (float(v) for v in bounds)
     pad = 8
@@ -35,10 +39,32 @@ def render(groups: list, bounds: tuple, width: int = 720, fmt: str = "PNG", qual
     p.setRenderHint(QPainter.Antialiasing)
     p.setPen(QPen(QColor(edge), 2))
     p.setBrush(QBrush(QColor(face)))
-    p.drawRoundedRect(QRectF(pad, pad, width - 2 * pad, plate_h - 2 * pad), 8, 8)
+    whole = QRectF(pad, pad, width - 2 * pad, plate_h - 2 * pad)
+    if region is None:
+        p.drawRoundedRect(whole, 8, 8)
 
     def pt(x, y):
         return QPointF(pad + (x - x0) * s, plate_h - pad - (y - y0) * s)
+
+    if region is not None:
+        p.setPen(QPen(QColor(NO_PRINT_EDGE), 1))
+        p.setBrush(QBrush(QColor(NO_PRINT)))
+        p.drawEllipse(whole)
+        path = QPainterPath()
+        path.setFillRule(Qt.OddEvenFill)
+        for poly in getattr(region, "geoms", [region]):
+            for ring in (poly.exterior, *poly.interiors):
+                pts = list(ring.coords)
+                path.moveTo(pt(*pts[0][:2]))
+                for q in pts[1:]:
+                    path.lineTo(pt(*q[:2]))
+                path.closeSubpath()
+        p.setPen(QPen(QColor(edge), 2))
+        p.setBrush(QBrush(QColor(face)))
+        p.drawPath(path)
+        if hole > 0:
+            p.setBrush(QBrush(QColor(back)))
+            p.drawEllipse(whole.center(), hole / 2 * s, hole / 2 * s)
 
     labels = []
     for label, colour, shapes in groups:

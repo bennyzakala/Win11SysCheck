@@ -189,7 +189,7 @@ a { color: var(--accent); }
     <div class="plateview"><img id="plate_img" alt="" class="hidden"><div id="plate_msg"></div></div>
     <div id="plate_info" class="faint" style="text-align:center"></div>
     <div id="plate_list" class="card" style="margin-top:12px;padding:0"></div>
-    <div class="note" data-t="plate_note"></div>
+    <div id="plate_note" class="note"></div>
   </div>
 
   <div id="settings" class="sheet hidden">
@@ -314,6 +314,8 @@ const T = {
   plate_wait: ["טוען את הפלטה…", "Loading the plate…"],
   plate_none: ["אין פלטה שמורה למדפסת הזו.", "No plate kept for this printer."],
   plate_info: ["נשלחה {} · מהמחשב {}", "Sent {} · from {}"],
+  plate_info_gc: ["נפתחה ב-GrabCAD {} · מהמחשב {}", "Opened in GrabCAD {} · from {}"],
+  plate_note_gc: ["הפלטה האחרונה שנפתחה מ-UniSlicer ב-GrabCAD למדפסת הזו. GrabCAD מסדר את המודלים בעצמו: המקומות בתמונה הם לא המקומות במדפסת.", "The last plate opened from UniSlicer in GrabCAD for this printer. GrabCAD lays the models out by itself: the places in the picture are not the places in the printer."],
   plate_teeth: ["שיניים {}", "Teeth {}"],
   plate_note: ["הפלטה האחרונה שנשלחה למדפסת הזו מ-UniSlicer: כל תיק בצבע שלו, עם מספר ההזמנה והמודלים.", "The last plate sent to this printer from UniSlicer: each case in its colour, with its order number and models."],
   cam_wait: ["מבקש מהמחשב במעבדה להפעיל את המצלמה…", "Asking the lab computer to turn the camera on…"],
@@ -760,7 +762,7 @@ function plateMsg(text) { $("plate_msg").textContent = text || ""; $("plate_msg"
 function openPlate(p) {
   plate = { agent: p._agent, key: p._key, name: p.name || "" };
   show("plate");
-  $("plate_img").classList.add("hidden"); $("plate_list").replaceChildren(); $("plate_info").textContent = "";
+  $("plate_img").classList.add("hidden"); $("plate_list").replaceChildren(); $("plate_info").textContent = ""; $("plate_note").textContent = "";
   plateMsg(t("plate_wait"));
   plate.unsub = D.onValue(D.ref(db, `agents/${plate.agent}/plates/${plate.key}`), s => {
     const v = s.val();
@@ -768,7 +770,9 @@ function openPlate(p) {
     if (!v) { plateMsg(t("plate_none")); return; }
     if (v.jpg) { $("plate_img").src = "data:image/jpeg;base64," + v.jpg; $("plate_img").classList.remove("hidden"); plateMsg(""); }
     else plateMsg("");
-    $("plate_info").textContent = t("plate_info", v.at ? ago(v.at) : "", v.computer || "");
+    const gc = v.via === "grabcad";           // a J5: opened in GrabCAD, which prints it and lays it out by itself
+    $("plate_note").textContent = t(gc ? "plate_note_gc" : "plate_note");
+    $("plate_info").textContent = t(gc ? "plate_info_gc" : "plate_info", v.at ? ago(v.at) : "", v.computer || "");
     $("plate_list").replaceChildren(...(v.cases || []).map(c => el("div", { class: "pcase" },
       el("span", { class: "sw2", style: `background:${/^#[0-9a-fA-F]{3,8}$/.test(c.colour || "") ? c.colour : "#888"}` }),
       el("div", { class: "grow" },
