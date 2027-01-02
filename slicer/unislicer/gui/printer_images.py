@@ -22,7 +22,8 @@ MATERIAL_LARGE_DIR = os.path.join(BRAND, "materials_large")     # the same bottl
 
 # the cover / accent colour of each maker's machines (Phrozen and Formlabs: amber and orange UV covers)
 VENDOR_COLOURS = {"phrozen": "#f0a12c", "formlabs": "#f26b21", "elegoo": "#e8432f", "anycubic": "#2f7de8",
-                  "asiga": "#4aa3df", "prusa": "#fa6831", "stratasys": "#8b8f99", "creality": "#2bb673"}
+                  "asiga": "#4aa3df", "prusa": "#fa6831", "stratasys": "#8b8f99", "creality": "#2bb673",
+                  "piocreat": "#1f4fb5"}
 _cache: dict = {}
 
 
@@ -53,7 +54,13 @@ def _shipped_ids(pid: str, kind: str) -> list:
             if key in pid:
                 out.append(photo)
                 break
+    if kind == "materials" and pid in _SAME_BOTTLE:
+        out.append(_SAME_BOTTLE[pid])
     return out
+
+
+_SAME_BOTTLE = {"pionext_keystone_keysplint_hard": "phrozen_ds_keystone_keyprint_keysplint_hard",
+                "pionext_keystone_keysplint_soft": "phrozen_ds_keystone_keyprint_keysplint_soft"}
 
 
 _ASIGA_OPEN_PHOTOS = (("asiga_dentamodel_multirange", "asiga_dentamodel"),        # the same DentaMODEL bottle

@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog
 from .. import profiles
 from ..gcode import default_end_gcode, default_start_gcode
 from ..settings import (CATEGORIES, MODEL_TYPE_KEYS, SCHEMA_BY_KEY, SIMPLE_KEYS, SUPPORT_PRESETS, Config,
-                        applies_to_process, visible_settings)
+                        applies_to_format, applies_to_process, visible_settings)
 
 PRINTER_PICTURE = 44           # px: each printer's picture in the printer menu (and on its button)
 MATERIAL_PICTURE = 44          # px: each resin's bottle in the resin list
@@ -1868,7 +1868,7 @@ class SettingsPanel(QWidget):
             items = [x for x in visible_settings(cat[0], self.technology, True) if x.key != "technology"]
             if self.technology == "sla":
                 items = [x for x in items if applies_to_process(x, cfg["sla_process"])
-                         and (not x.key.startswith("asiga_") or cfg["sla_format"] == "asiga")]
+                         and applies_to_format(x, cfg["sla_format"])]
             text = search.text().strip().lower()
             if text:
                 items = [x for x in items if text in label(x).lower() or text in x.key or text in x.en.lower()]
@@ -1987,7 +1987,7 @@ class SettingsPanel(QWidget):
             items = [s for s in items if s.key != "technology"]
             if tech == "sla":
                 items = [s for s in items if applies_to_process(s, cfg["sla_process"])
-                         and (not s.key.startswith("asiga_") or cfg["sla_format"] == "asiga")]
+                         and applies_to_format(s, cfg["sla_format"])]
             if self.filter_text:
                 items = [s for s in items if self.filter_text in label(s).lower() or self.filter_text in s.key
                          or self.filter_text in s.en.lower()]

@@ -678,6 +678,45 @@
    }
   ]
  },
+ "piocreat_pionext_mini": {
+  "name": "PioCreat PioNext Mini (dental)",
+  "vendor": "PioCreat",
+  "note": "LCD with two light sources, 385 and 405 nm (set by the resin), 18 µm XY. Build area 80 x 70 x 80 mm, 4448 x 3890 px, mirrored in X: read from PioNext Box 1.1 and its print files. Writes .cxdlpv4 for the printer's USB port; no sending over the network. Times are by PioNext Box's own estimate. NOT YET PROVEN BY A PRINT: print a small test part first. Crown supports as on the Phrozen CS+.",
+  "values": {
+   "technology": "sla",
+   "bed_x": 80.064,
+   "bed_y": 70.02,
+   "max_z": 80.0,
+   "resolution_x": 4448,
+   "resolution_y": 3890,
+   "sla_format": "cxdlpv4",
+   "sla_layer_height": 0.05,
+   "bottom_layers": 2,
+   "material_name": "PioNext Ceramic Crown",
+   "sla_support_spacing": 8.0,
+   "sla_support_type": "pillar",
+   "sla_internal_spacing": 8.0,
+   "sla_model_spacing": 7.0,
+   "support_enable": true,
+   "sla_elevation": 4.0,
+   "sla_crown_height": 3.0,
+   "sla_crown_steep": 50.0,
+   "sla_head_style": "adaptive",
+   "sla_head_tilt": 45.0,
+   "mirror_x": true,
+   "time_start_extra": 9.6,
+   "time_layer_extra": 1.6
+  },
+  "plates": [
+   {
+    "name": "Standard plate",
+    "width": 80.0,
+    "depth": 70.0,
+    "offset_x": 0.0,
+    "offset_y": 0.0
+   }
+  ]
+ },
  "asiga_max2_62": {
   "name": "Asiga MAX 2 (62 µm)",
   "vendor": "Asiga",

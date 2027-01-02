@@ -2049,6 +2049,8 @@ def _rle_chunk(layers: list, values: dict, fmt: str) -> list[bytes]:
     """Run-length layer data in the printer's format, for a run of layers (process-pool entry point)."""
     if fmt == "goo":
         from .goo import encode_layer
+    elif fmt == "cxdlpv4":
+        from .cxdlpv4 import encode_layer
     else:
         from .ctb import encode_layer
     cfg = Config(dict(values))
@@ -2106,9 +2108,9 @@ def _export_file(job: SlaJob, cfg: Config, path: str, job_name: str = "print",
         # printer's own mirror settings).
         values["mirror_y"] = not values.get("mirror_y", False)
     args = [(job.layers[a:b], values) for a, b in ranges]
-    if fmt in ("ctb", "goo", "prz"):
-        from . import ctb, goo
-        chunks = parallel.run_chunks(_rle_chunk, [a + ("ctb" if fmt == "ctb" else "goo",) for a in args],
+    if fmt in ("ctb", "goo", "prz", "cxdlpv4"):
+        from . import ctb, cxdlpv4, goo
+        chunks = parallel.run_chunks(_rle_chunk, [a + ("goo" if fmt == "prz" else fmt,) for a in args],
                                      lambda f: progress(f * 0.9) if progress else None,
                                      cancelled, [b - a for a, b in ranges])
         rle = ((i, data) for i, data in enumerate(d for chunk in chunks for d in chunk))
@@ -2118,6 +2120,11 @@ def _export_file(job: SlaJob, cfg: Config, path: str, job_name: str = "print",
         if fmt == "ctb":
             ctb.write(path, rle, n, cfg, preview_layers=job.layers, preview_models=job.models,
                       preview_supports=job.supports, **common)
+        elif fmt == "cxdlpv4":
+            boxes = np.array([g.bounds for g in job.layers if not g.is_empty] or [(0.0,) * 4])
+            size = boxes[:, 2:].max(axis=0) - boxes[:, :2].min(axis=0)
+            cxdlpv4.write(path, rle, n, cfg, areas=[g.area for g in job.layers], size_xy=(float(size[0]), float(size[1])),
+                          preview_layers=job.layers, preview_models=job.models, preview_supports=job.supports, **common)
         else:
             goo.write(path, rle, n, cfg, preview=ctb.make_preview(job.layers, cfg, (290, 290), job.models, job.supports),
                       **common)

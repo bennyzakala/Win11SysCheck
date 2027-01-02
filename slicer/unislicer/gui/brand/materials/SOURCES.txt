@@ -185,3 +185,10 @@ formlabs_draft_v2: https://www.dynamism.com/formlabs/formlabs-resin-draft-v2.htm
 deltamed_3delta_gingiva_mask: DeltaMed's product photo, sent by the lab (2026-12-01)
 deltamed_3delta_tray_rose: DeltaMed's product photo, sent by the lab (2026-12-01)
 phrozen_ds_bjm_lab_uni_p_crown: BJM LAB's product photo of UNI-P Crown, sent by the lab (2026-12-07)
+pionext_ceramic_crown, _crown_bridge, _temporary_crown, _removable_die_model, _denture_base, _flexible_denture_base, _surgical_guide, _surgical_guide_pro, _ortho_model_2_0: https://www.piocreat3d.com/materials/dental-resin
+pionext_prizma_*: https://www.makertechlabs.com.br/resinas-3d-biocompativeis (the maker's own shop)
+pionext_keystone_keydentur_base: https://keyprint.keystoneindustries.com/wp-content/uploads/2025/04/ss_keydenturebase_2025-6.pdf
+pionext_bego_varseosmile_crown: https://3dental.co/resina-bego-varseosmile-crown-plus (BEGO's product photo of VarseoSmile Crown plus)
+pionext_bego_triniq: https://3dental.co/resina-bego-varseosmile-triniq (BEGO's product photo)
+pionext_sr_onx, pionext_splint: no photo (which bottle is meant is not certain), drawn
+printers/piocreat_pionext_mini: https://www.piocreat3d.com/3d-printers

@@ -10462,7 +10462,7 @@ class MainWindow(QMainWindow):
         res = self._exportable()
         if res[0] == "fdm":
             return ".gcode"
-        return {"sl1": ".sl1", "ctb": ".ctb", "goo": ".goo", "prz": ".prz", "slc": ".slc", "cli": ".cli",
+        return {"sl1": ".sl1", "ctb": ".ctb", "goo": ".goo", "prz": ".prz", "cxdlpv4": ".cxdlpv4", "slc": ".slc", "cli": ".cli",
                 "3mf": ".3mf"}.get(res[2]["sla_format"], ".zip")
 
     def export(self, ask: bool = False):
@@ -11579,7 +11579,7 @@ class MainWindow(QMainWindow):
             if res[0] == "fdm":
                 ext = ".gcode"
             else:
-                ext = {"sl1": ".sl1", "ctb": ".ctb", "goo": ".goo", "prz": ".prz", "slc": ".slc", "cli": ".cli",
+                ext = {"sl1": ".sl1", "ctb": ".ctb", "goo": ".goo", "prz": ".prz", "cxdlpv4": ".cxdlpv4", "slc": ".slc", "cli": ".cli",
                        "3mf": ".3mf"}.get(res[2]["sla_format"], ".zip")
             no_cure = ""
             if res[0] != "fdm":

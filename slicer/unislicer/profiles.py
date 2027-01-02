@@ -265,6 +265,9 @@ def hidden_on(printer_id: str | None, material: dict, printer: dict | None = Non
     if printer and str(printer.get("vendor") or "").lower() == "formlabs":
         # a Formlabs printer takes only Formlabs' own cartridges (PreForm prepares the job): only those
         return str(material.get("vendor") or "").lower() != "formlabs"
+    if printer and str(printer.get("vendor") or "").lower() == "piocreat":
+        # its two light sources and short exposures are set resin by resin: only the ones with values for it
+        return printer_id not in material.get("printers", [])
     if not (is_dental_printer(printer) and str(printer.get("vendor") or "").lower().startswith("phrozen")):
         return False
     return material.get("vendor") in NON_DENTAL_VENDORS or printer_id not in material.get("printers", [])

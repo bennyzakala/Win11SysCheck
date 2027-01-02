@@ -1,0 +1,2203 @@
+{
+ "pionext_prizma_bio_adapt_flex": {
+  "name": "BIO ADAPT FLEX",
+  "vendor": "Prizma",
+  "technology": "sla",
+  "family": "dental",
+  "processes": [
+   "lcd"
+  ],
+  "printers": [
+   "piocreat_pionext_mini"
+  ],
+  "printers_only": true,
+  "resin_type": "denture",
+  "note": "Prizma: the values PioNext Box 1.1 ships for the PioNext Mini, at 0.05 mm and 0.1 mm. STARTING VALUES: not yet printed from UniSlicer, so print a test part and measure it before work goes to a patient.",
+  "values": {
+   "sla_layer_height": 0.05,
+   "exposure_time": 3.6,
+   "bottom_exposure_time": 25.0,
+   "bottom_layers": 2,
+   "transition_layers": 0,
+   "lift_height": 5.0,
+   "bottom_lift_height": 5.0,
+   "lift_speed": 300.0,
+   "bottom_lift_speed": 300.0,
+   "retract_speed": 300.0,
+   "bottom_retract_speed": 300.0,
+   "light_pwm": 255,
+   "light_pwm_bottom": 255,
+   "wait_mode": "rest",
+   "rest_before_lift": 0.0,
+   "bottom_rest_before_lift": 0.0,
+   "rest_after_lift": 0.0,
+   "bottom_rest_after_lift": 0.0,
+   "rest_after_retract": 2.0,
+   "bottom_rest_after_retract": 2.0,
+   "light_source": "405",
+   "shrink_xy": 0.0,
+   "shrink_z": 0.0,
+   "xy_compensation": 0.0,
+   "technology": "sla",
+   "material_name": "Prizma BIO ADAPT FLEX"
+  },
+  "layer_table": {
+   "piocreat_pionext_mini": {
+    "0.050": {
+     "stable": {
+      "sla_layer_height": 0.05,
+      "exposure_time": 3.6,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 300.0,
+      "bottom_lift_speed": 300.0,
+      "retract_speed": 300.0,
+      "bottom_retract_speed": 300.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 2.0,
+      "bottom_rest_after_retract": 2.0,
+      "light_source": "405",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    },
+    "0.100": {
+     "stable": {
+      "sla_layer_height": 0.1,
+      "exposure_time": 4.6,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 300.0,
+      "bottom_lift_speed": 300.0,
+      "retract_speed": 300.0,
+      "bottom_retract_speed": 300.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 2.0,
+      "bottom_rest_after_retract": 2.0,
+      "light_source": "405",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    }
+   }
+  }
+ },
+ "pionext_prizma_bio_guide": {
+  "name": "BIO GUIDE",
+  "vendor": "Prizma",
+  "technology": "sla",
+  "family": "dental",
+  "processes": [
+   "lcd"
+  ],
+  "printers": [
+   "piocreat_pionext_mini"
+  ],
+  "printers_only": true,
+  "resin_type": "guide",
+  "note": "Prizma: the values PioNext Box 1.1 ships for the PioNext Mini, at 0.05 mm and 0.1 mm. STARTING VALUES: not yet printed from UniSlicer, so print a test part and measure it before work goes to a patient.",
+  "values": {
+   "sla_layer_height": 0.05,
+   "exposure_time": 3.2,
+   "bottom_exposure_time": 25.0,
+   "bottom_layers": 2,
+   "transition_layers": 0,
+   "lift_height": 5.0,
+   "bottom_lift_height": 5.0,
+   "lift_speed": 300.0,
+   "bottom_lift_speed": 300.0,
+   "retract_speed": 300.0,
+   "bottom_retract_speed": 300.0,
+   "light_pwm": 255,
+   "light_pwm_bottom": 255,
+   "wait_mode": "rest",
+   "rest_before_lift": 0.0,
+   "bottom_rest_before_lift": 0.0,
+   "rest_after_lift": 0.0,
+   "bottom_rest_after_lift": 0.0,
+   "rest_after_retract": 2.0,
+   "bottom_rest_after_retract": 2.0,
+   "light_source": "405",
+   "shrink_xy": 0.0,
+   "shrink_z": 0.0,
+   "xy_compensation": 0.0,
+   "technology": "sla",
+   "material_name": "Prizma BIO GUIDE"
+  },
+  "layer_table": {
+   "piocreat_pionext_mini": {
+    "0.050": {
+     "stable": {
+      "sla_layer_height": 0.05,
+      "exposure_time": 3.2,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 300.0,
+      "bottom_lift_speed": 300.0,
+      "retract_speed": 300.0,
+      "bottom_retract_speed": 300.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 2.0,
+      "bottom_rest_after_retract": 2.0,
+      "light_source": "405",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    },
+    "0.100": {
+     "stable": {
+      "sla_layer_height": 0.1,
+      "exposure_time": 4.2,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 300.0,
+      "bottom_lift_speed": 300.0,
+      "retract_speed": 300.0,
+      "bottom_retract_speed": 300.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 2.0,
+      "bottom_rest_after_retract": 2.0,
+      "light_source": "405",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    }
+   }
+  }
+ },
+ "pionext_prizma_bio_splint_soft": {
+  "name": "BIO SPLINT SOFT",
+  "vendor": "Prizma",
+  "technology": "sla",
+  "family": "dental",
+  "processes": [
+   "lcd"
+  ],
+  "printers": [
+   "piocreat_pionext_mini"
+  ],
+  "printers_only": true,
+  "resin_type": "splint",
+  "note": "Prizma: the values PioNext Box 1.1 ships for the PioNext Mini, at 0.05 mm and 0.1 mm. STARTING VALUES: not yet printed from UniSlicer, so print a test part and measure it before work goes to a patient.",
+  "values": {
+   "sla_layer_height": 0.05,
+   "exposure_time": 3.5,
+   "bottom_exposure_time": 25.0,
+   "bottom_layers": 2,
+   "transition_layers": 0,
+   "lift_height": 5.0,
+   "bottom_lift_height": 5.0,
+   "lift_speed": 300.0,
+   "bottom_lift_speed": 300.0,
+   "retract_speed": 300.0,
+   "bottom_retract_speed": 300.0,
+   "light_pwm": 255,
+   "light_pwm_bottom": 255,
+   "wait_mode": "rest",
+   "rest_before_lift": 0.0,
+   "bottom_rest_before_lift": 0.0,
+   "rest_after_lift": 0.0,
+   "bottom_rest_after_lift": 0.0,
+   "rest_after_retract": 2.0,
+   "bottom_rest_after_retract": 2.0,
+   "light_source": "405",
+   "shrink_xy": 0.0,
+   "shrink_z": 0.0,
+   "xy_compensation": 0.0,
+   "technology": "sla",
+   "material_name": "Prizma BIO SPLINT SOFT"
+  },
+  "layer_table": {
+   "piocreat_pionext_mini": {
+    "0.050": {
+     "stable": {
+      "sla_layer_height": 0.05,
+      "exposure_time": 3.5,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 300.0,
+      "bottom_lift_speed": 300.0,
+      "retract_speed": 300.0,
+      "bottom_retract_speed": 300.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 2.0,
+      "bottom_rest_after_retract": 2.0,
+      "light_source": "405",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    },
+    "0.100": {
+     "stable": {
+      "sla_layer_height": 0.1,
+      "exposure_time": 4.5,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 300.0,
+      "bottom_lift_speed": 300.0,
+      "retract_speed": 300.0,
+      "bottom_retract_speed": 300.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 2.0,
+      "bottom_rest_after_retract": 2.0,
+      "light_source": "405",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    }
+   }
+  }
+ },
+ "pionext_prizma_bio_splint": {
+  "name": "BIO SPLINT",
+  "vendor": "Prizma",
+  "technology": "sla",
+  "family": "dental",
+  "processes": [
+   "lcd"
+  ],
+  "printers": [
+   "piocreat_pionext_mini"
+  ],
+  "printers_only": true,
+  "resin_type": "splint",
+  "note": "Prizma: the values PioNext Box 1.1 ships for the PioNext Mini, at 0.05 mm and 0.1 mm. STARTING VALUES: not yet printed from UniSlicer, so print a test part and measure it before work goes to a patient.",
+  "values": {
+   "sla_layer_height": 0.05,
+   "exposure_time": 3.5,
+   "bottom_exposure_time": 25.0,
+   "bottom_layers": 2,
+   "transition_layers": 0,
+   "lift_height": 5.0,
+   "bottom_lift_height": 5.0,
+   "lift_speed": 300.0,
+   "bottom_lift_speed": 300.0,
+   "retract_speed": 300.0,
+   "bottom_retract_speed": 300.0,
+   "light_pwm": 255,
+   "light_pwm_bottom": 255,
+   "wait_mode": "rest",
+   "rest_before_lift": 0.0,
+   "bottom_rest_before_lift": 0.0,
+   "rest_after_lift": 0.0,
+   "bottom_rest_after_lift": 0.0,
+   "rest_after_retract": 2.0,
+   "bottom_rest_after_retract": 2.0,
+   "light_source": "405",
+   "shrink_xy": 0.0,
+   "shrink_z": 0.0,
+   "xy_compensation": 0.0,
+   "technology": "sla",
+   "material_name": "Prizma BIO SPLINT"
+  },
+  "layer_table": {
+   "piocreat_pionext_mini": {
+    "0.050": {
+     "stable": {
+      "sla_layer_height": 0.05,
+      "exposure_time": 3.5,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 300.0,
+      "bottom_lift_speed": 300.0,
+      "retract_speed": 300.0,
+      "bottom_retract_speed": 300.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 2.0,
+      "bottom_rest_after_retract": 2.0,
+      "light_source": "405",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    },
+    "0.100": {
+     "stable": {
+      "sla_layer_height": 0.1,
+      "exposure_time": 4.5,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 300.0,
+      "bottom_lift_speed": 300.0,
+      "retract_speed": 300.0,
+      "bottom_retract_speed": 300.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 2.0,
+      "bottom_rest_after_retract": 2.0,
+      "light_source": "405",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    }
+   }
+  }
+ },
+ "pionext_prizma_biocrown_diamond": {
+  "name": "BIOCrown Diamond",
+  "vendor": "Prizma",
+  "technology": "sla",
+  "family": "dental",
+  "processes": [
+   "lcd"
+  ],
+  "printers": [
+   "piocreat_pionext_mini"
+  ],
+  "printers_only": true,
+  "resin_type": "crown",
+  "note": "Prizma: the values PioNext Box 1.1 ships for the PioNext Mini, at 0.05 mm and 0.1 mm. STARTING VALUES: not yet printed from UniSlicer, so print a test part and measure it before work goes to a patient.",
+  "values": {
+   "sla_layer_height": 0.05,
+   "exposure_time": 1.6,
+   "bottom_exposure_time": 25.0,
+   "bottom_layers": 3,
+   "transition_layers": 0,
+   "lift_height": 8.0,
+   "bottom_lift_height": 8.0,
+   "lift_speed": 240.0,
+   "bottom_lift_speed": 240.0,
+   "retract_speed": 240.0,
+   "bottom_retract_speed": 240.0,
+   "light_pwm": 255,
+   "light_pwm_bottom": 255,
+   "wait_mode": "rest",
+   "rest_before_lift": 0.0,
+   "bottom_rest_before_lift": 0.0,
+   "rest_after_lift": 0.0,
+   "bottom_rest_after_lift": 0.0,
+   "rest_after_retract": 3.0,
+   "bottom_rest_after_retract": 3.0,
+   "light_source": "405",
+   "shrink_xy": 0.0,
+   "shrink_z": 0.0,
+   "xy_compensation": 0.0,
+   "technology": "sla",
+   "material_name": "Prizma BIOCrown Diamond"
+  },
+  "layer_table": {
+   "piocreat_pionext_mini": {
+    "0.050": {
+     "stable": {
+      "sla_layer_height": 0.05,
+      "exposure_time": 1.6,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 3,
+      "transition_layers": 0,
+      "lift_height": 8.0,
+      "bottom_lift_height": 8.0,
+      "lift_speed": 240.0,
+      "bottom_lift_speed": 240.0,
+      "retract_speed": 240.0,
+      "bottom_retract_speed": 240.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 3.0,
+      "bottom_rest_after_retract": 3.0,
+      "light_source": "405",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    },
+    "0.100": {
+     "stable": {
+      "sla_layer_height": 0.1,
+      "exposure_time": 2.5,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 3,
+      "transition_layers": 0,
+      "lift_height": 8.0,
+      "bottom_lift_height": 8.0,
+      "lift_speed": 240.0,
+      "bottom_lift_speed": 240.0,
+      "retract_speed": 240.0,
+      "bottom_retract_speed": 240.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 3.0,
+      "bottom_rest_after_retract": 3.0,
+      "light_source": "405",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    }
+   }
+  }
+ },
+ "pionext_prizma_biocrown": {
+  "name": "BIOCrown",
+  "vendor": "Prizma",
+  "technology": "sla",
+  "family": "dental",
+  "processes": [
+   "lcd"
+  ],
+  "printers": [
+   "piocreat_pionext_mini"
+  ],
+  "printers_only": true,
+  "resin_type": "crown",
+  "note": "Prizma: the values PioNext Box 1.1 ships for the PioNext Mini, at 0.05 mm and 0.1 mm. STARTING VALUES: not yet printed from UniSlicer, so print a test part and measure it before work goes to a patient.",
+  "values": {
+   "sla_layer_height": 0.05,
+   "exposure_time": 4.0,
+   "bottom_exposure_time": 25.0,
+   "bottom_layers": 2,
+   "transition_layers": 0,
+   "lift_height": 8.0,
+   "bottom_lift_height": 8.0,
+   "lift_speed": 300.0,
+   "bottom_lift_speed": 300.0,
+   "retract_speed": 300.0,
+   "bottom_retract_speed": 300.0,
+   "light_pwm": 255,
+   "light_pwm_bottom": 255,
+   "wait_mode": "rest",
+   "rest_before_lift": 0.0,
+   "bottom_rest_before_lift": 0.0,
+   "rest_after_lift": 0.0,
+   "bottom_rest_after_lift": 0.0,
+   "rest_after_retract": 2.0,
+   "bottom_rest_after_retract": 2.0,
+   "light_source": "405",
+   "shrink_xy": 0.0,
+   "shrink_z": 0.0,
+   "xy_compensation": 0.0,
+   "technology": "sla",
+   "material_name": "Prizma BIOCrown"
+  },
+  "layer_table": {
+   "piocreat_pionext_mini": {
+    "0.050": {
+     "stable": {
+      "sla_layer_height": 0.05,
+      "exposure_time": 4.0,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 8.0,
+      "bottom_lift_height": 8.0,
+      "lift_speed": 300.0,
+      "bottom_lift_speed": 300.0,
+      "retract_speed": 300.0,
+      "bottom_retract_speed": 300.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 2.0,
+      "bottom_rest_after_retract": 2.0,
+      "light_source": "405",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    },
+    "0.100": {
+     "stable": {
+      "sla_layer_height": 0.1,
+      "exposure_time": 6.5,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 8.0,
+      "bottom_lift_height": 8.0,
+      "lift_speed": 300.0,
+      "bottom_lift_speed": 300.0,
+      "retract_speed": 300.0,
+      "bottom_retract_speed": 300.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 2.0,
+      "bottom_rest_after_retract": 2.0,
+      "light_source": "405",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    }
+   }
+  }
+ },
+ "pionext_prizma_bioprov": {
+  "name": "BIOPROV",
+  "vendor": "Prizma",
+  "technology": "sla",
+  "family": "dental",
+  "processes": [
+   "lcd"
+  ],
+  "printers": [
+   "piocreat_pionext_mini"
+  ],
+  "printers_only": true,
+  "resin_type": "crown",
+  "note": "Prizma: the values PioNext Box 1.1 ships for the PioNext Mini, at 0.05 mm and 0.1 mm. STARTING VALUES: not yet printed from UniSlicer, so print a test part and measure it before work goes to a patient.",
+  "values": {
+   "sla_layer_height": 0.05,
+   "exposure_time": 3.3,
+   "bottom_exposure_time": 25.0,
+   "bottom_layers": 2,
+   "transition_layers": 0,
+   "lift_height": 8.0,
+   "bottom_lift_height": 8.0,
+   "lift_speed": 300.0,
+   "bottom_lift_speed": 300.0,
+   "retract_speed": 300.0,
+   "bottom_retract_speed": 300.0,
+   "light_pwm": 255,
+   "light_pwm_bottom": 255,
+   "wait_mode": "rest",
+   "rest_before_lift": 0.0,
+   "bottom_rest_before_lift": 0.0,
+   "rest_after_lift": 0.0,
+   "bottom_rest_after_lift": 0.0,
+   "rest_after_retract": 2.0,
+   "bottom_rest_after_retract": 2.0,
+   "light_source": "405",
+   "shrink_xy": 0.0,
+   "shrink_z": 0.0,
+   "xy_compensation": 0.0,
+   "technology": "sla",
+   "material_name": "Prizma BIOPROV"
+  },
+  "layer_table": {
+   "piocreat_pionext_mini": {
+    "0.050": {
+     "stable": {
+      "sla_layer_height": 0.05,
+      "exposure_time": 3.3,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 8.0,
+      "bottom_lift_height": 8.0,
+      "lift_speed": 300.0,
+      "bottom_lift_speed": 300.0,
+      "retract_speed": 300.0,
+      "bottom_retract_speed": 300.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 2.0,
+      "bottom_rest_after_retract": 2.0,
+      "light_source": "405",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    },
+    "0.100": {
+     "stable": {
+      "sla_layer_height": 0.1,
+      "exposure_time": 5.4,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 8.0,
+      "bottom_lift_height": 8.0,
+      "lift_speed": 300.0,
+      "bottom_lift_speed": 300.0,
+      "retract_speed": 300.0,
+      "bottom_retract_speed": 300.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 2.0,
+      "bottom_rest_after_retract": 2.0,
+      "light_source": "405",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    }
+   }
+  }
+ },
+ "pionext_keystone_keydentur_base": {
+  "name": "KeyDentur Base",
+  "vendor": "Keystone",
+  "technology": "sla",
+  "family": "dental",
+  "processes": [
+   "lcd"
+  ],
+  "printers": [
+   "piocreat_pionext_mini"
+  ],
+  "printers_only": true,
+  "resin_type": "denture",
+  "note": "Keystone: the values PioNext Box 1.1 ships for the PioNext Mini, at 0.05 mm. STARTING VALUES: not yet printed from UniSlicer, so print a test part and measure it before work goes to a patient.",
+  "values": {
+   "sla_layer_height": 0.05,
+   "exposure_time": 3.0,
+   "bottom_exposure_time": 25.0,
+   "bottom_layers": 3,
+   "transition_layers": 0,
+   "lift_height": 8.0,
+   "bottom_lift_height": 8.0,
+   "lift_speed": 300.0,
+   "bottom_lift_speed": 300.0,
+   "retract_speed": 300.0,
+   "bottom_retract_speed": 300.0,
+   "light_pwm": 255,
+   "light_pwm_bottom": 255,
+   "wait_mode": "rest",
+   "rest_before_lift": 0.0,
+   "bottom_rest_before_lift": 0.0,
+   "rest_after_lift": 0.0,
+   "bottom_rest_after_lift": 0.0,
+   "rest_after_retract": 2.0,
+   "bottom_rest_after_retract": 2.0,
+   "light_source": "405",
+   "shrink_xy": 0.0,
+   "shrink_z": 0.0,
+   "xy_compensation": 0.0,
+   "technology": "sla",
+   "material_name": "Keystone KeyDentur Base"
+  },
+  "layer_table": {
+   "piocreat_pionext_mini": {
+    "0.050": {
+     "stable": {
+      "sla_layer_height": 0.05,
+      "exposure_time": 3.0,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 3,
+      "transition_layers": 0,
+      "lift_height": 8.0,
+      "bottom_lift_height": 8.0,
+      "lift_speed": 300.0,
+      "bottom_lift_speed": 300.0,
+      "retract_speed": 300.0,
+      "bottom_retract_speed": 300.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 2.0,
+      "bottom_rest_after_retract": 2.0,
+      "light_source": "405",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    }
+   }
+  }
+ },
+ "pionext_keystone_keysplint_hard": {
+  "name": "KeySplint Hard",
+  "vendor": "Keystone",
+  "technology": "sla",
+  "family": "dental",
+  "processes": [
+   "lcd"
+  ],
+  "printers": [
+   "piocreat_pionext_mini"
+  ],
+  "printers_only": true,
+  "resin_type": "splint",
+  "note": "Keystone: the values PioNext Box 1.1 ships for the PioNext Mini, at 0.05 mm. STARTING VALUES: not yet printed from UniSlicer, so print a test part and measure it before work goes to a patient.",
+  "values": {
+   "sla_layer_height": 0.05,
+   "exposure_time": 2.5,
+   "bottom_exposure_time": 25.0,
+   "bottom_layers": 2,
+   "transition_layers": 0,
+   "lift_height": 8.0,
+   "bottom_lift_height": 8.0,
+   "lift_speed": 300.0,
+   "bottom_lift_speed": 300.0,
+   "retract_speed": 300.0,
+   "bottom_retract_speed": 300.0,
+   "light_pwm": 255,
+   "light_pwm_bottom": 255,
+   "wait_mode": "rest",
+   "rest_before_lift": 0.0,
+   "bottom_rest_before_lift": 0.0,
+   "rest_after_lift": 0.0,
+   "bottom_rest_after_lift": 0.0,
+   "rest_after_retract": 5.0,
+   "bottom_rest_after_retract": 5.0,
+   "light_source": "405",
+   "shrink_xy": 0.0,
+   "shrink_z": 0.0,
+   "xy_compensation": 0.0,
+   "technology": "sla",
+   "material_name": "Keystone KeySplint Hard"
+  },
+  "layer_table": {
+   "piocreat_pionext_mini": {
+    "0.050": {
+     "stable": {
+      "sla_layer_height": 0.05,
+      "exposure_time": 2.5,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 8.0,
+      "bottom_lift_height": 8.0,
+      "lift_speed": 300.0,
+      "bottom_lift_speed": 300.0,
+      "retract_speed": 300.0,
+      "bottom_retract_speed": 300.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 5.0,
+      "bottom_rest_after_retract": 5.0,
+      "light_source": "405",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    }
+   }
+  }
+ },
+ "pionext_keystone_keysplint_soft": {
+  "name": "KeySplint Soft",
+  "vendor": "Keystone",
+  "technology": "sla",
+  "family": "dental",
+  "processes": [
+   "lcd"
+  ],
+  "printers": [
+   "piocreat_pionext_mini"
+  ],
+  "printers_only": true,
+  "resin_type": "splint",
+  "note": "Keystone: the values PioNext Box 1.1 ships for the PioNext Mini, at 0.05 mm. STARTING VALUES: not yet printed from UniSlicer, so print a test part and measure it before work goes to a patient.",
+  "values": {
+   "sla_layer_height": 0.05,
+   "exposure_time": 5.0,
+   "bottom_exposure_time": 25.0,
+   "bottom_layers": 3,
+   "transition_layers": 0,
+   "lift_height": 8.0,
+   "bottom_lift_height": 8.0,
+   "lift_speed": 300.0,
+   "bottom_lift_speed": 300.0,
+   "retract_speed": 300.0,
+   "bottom_retract_speed": 300.0,
+   "light_pwm": 255,
+   "light_pwm_bottom": 255,
+   "wait_mode": "rest",
+   "rest_before_lift": 0.0,
+   "bottom_rest_before_lift": 0.0,
+   "rest_after_lift": 0.0,
+   "bottom_rest_after_lift": 0.0,
+   "rest_after_retract": 2.0,
+   "bottom_rest_after_retract": 2.0,
+   "light_source": "405",
+   "shrink_xy": 0.0,
+   "shrink_z": 0.0,
+   "xy_compensation": 0.0,
+   "technology": "sla",
+   "material_name": "Keystone KeySplint Soft"
+  },
+  "layer_table": {
+   "piocreat_pionext_mini": {
+    "0.050": {
+     "stable": {
+      "sla_layer_height": 0.05,
+      "exposure_time": 5.0,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 3,
+      "transition_layers": 0,
+      "lift_height": 8.0,
+      "bottom_lift_height": 8.0,
+      "lift_speed": 300.0,
+      "bottom_lift_speed": 300.0,
+      "retract_speed": 300.0,
+      "bottom_retract_speed": 300.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 2.0,
+      "bottom_rest_after_retract": 2.0,
+      "light_source": "405",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    }
+   }
+  }
+ },
+ "pionext_sr_onx": {
+  "name": "SR-ONX",
+  "vendor": "PioNext",
+  "technology": "sla",
+  "family": "dental",
+  "processes": [
+   "lcd"
+  ],
+  "printers": [
+   "piocreat_pionext_mini"
+  ],
+  "printers_only": true,
+  "resin_type": "crown",
+  "note": "PioNext: the values PioNext Box 1.1 ships for the PioNext Mini, at 0.1 mm. STARTING VALUES: not yet printed from UniSlicer, so print a test part and measure it before work goes to a patient. PioNext Box also corrects walls by -0.07 mm and lifts the first 2 mm slowly for this resin; those two are not carried over.",
+  "values": {
+   "sla_layer_height": 0.1,
+   "exposure_time": 2.2,
+   "bottom_exposure_time": 25.0,
+   "bottom_layers": 2,
+   "transition_layers": 0,
+   "lift_height": 5.0,
+   "bottom_lift_height": 5.0,
+   "lift_speed": 600.0,
+   "bottom_lift_speed": 600.0,
+   "retract_speed": 600.0,
+   "bottom_retract_speed": 600.0,
+   "light_pwm": 255,
+   "light_pwm_bottom": 255,
+   "wait_mode": "rest",
+   "rest_before_lift": 0.0,
+   "bottom_rest_before_lift": 0.0,
+   "rest_after_lift": 0.0,
+   "bottom_rest_after_lift": 0.0,
+   "rest_after_retract": 1.0,
+   "bottom_rest_after_retract": 1.0,
+   "light_source": "385",
+   "shrink_xy": 0.24,
+   "shrink_z": 0.0,
+   "xy_compensation": 0.0,
+   "technology": "sla",
+   "material_name": "PioNext SR-ONX"
+  },
+  "layer_table": {
+   "piocreat_pionext_mini": {
+    "0.100": {
+     "stable": {
+      "sla_layer_height": 0.1,
+      "exposure_time": 2.2,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 600.0,
+      "bottom_lift_speed": 600.0,
+      "retract_speed": 600.0,
+      "bottom_retract_speed": 600.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 1.0,
+      "bottom_rest_after_retract": 1.0,
+      "light_source": "385",
+      "shrink_xy": 0.24,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    }
+   }
+  }
+ },
+ "pionext_bego_triniq": {
+  "name": "TriniQ",
+  "vendor": "Bego",
+  "technology": "sla",
+  "family": "dental",
+  "processes": [
+   "lcd"
+  ],
+  "printers": [
+   "piocreat_pionext_mini"
+  ],
+  "printers_only": true,
+  "resin_type": "crown",
+  "note": "Bego: the values PioNext Box 1.1 ships for the PioNext Mini, at 0.05 mm and 0.1 mm. STARTING VALUES: not yet printed from UniSlicer, so print a test part and measure it before work goes to a patient.",
+  "values": {
+   "sla_layer_height": 0.05,
+   "exposure_time": 3.0,
+   "bottom_exposure_time": 25.0,
+   "bottom_layers": 2,
+   "transition_layers": 0,
+   "lift_height": 8.0,
+   "bottom_lift_height": 8.0,
+   "lift_speed": 300.0,
+   "bottom_lift_speed": 300.0,
+   "retract_speed": 300.0,
+   "bottom_retract_speed": 300.0,
+   "light_pwm": 255,
+   "light_pwm_bottom": 255,
+   "wait_mode": "rest",
+   "rest_before_lift": 0.0,
+   "bottom_rest_before_lift": 0.0,
+   "rest_after_lift": 0.0,
+   "bottom_rest_after_lift": 0.0,
+   "rest_after_retract": 2.0,
+   "bottom_rest_after_retract": 2.0,
+   "light_source": "405",
+   "shrink_xy": 0.0,
+   "shrink_z": 0.0,
+   "xy_compensation": 0.0,
+   "technology": "sla",
+   "material_name": "Bego TriniQ"
+  },
+  "layer_table": {
+   "piocreat_pionext_mini": {
+    "0.050": {
+     "stable": {
+      "sla_layer_height": 0.05,
+      "exposure_time": 3.0,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 8.0,
+      "bottom_lift_height": 8.0,
+      "lift_speed": 300.0,
+      "bottom_lift_speed": 300.0,
+      "retract_speed": 300.0,
+      "bottom_retract_speed": 300.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 2.0,
+      "bottom_rest_after_retract": 2.0,
+      "light_source": "405",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    },
+    "0.100": {
+     "stable": {
+      "sla_layer_height": 0.1,
+      "exposure_time": 3.7,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 8.0,
+      "bottom_lift_height": 8.0,
+      "lift_speed": 240.0,
+      "bottom_lift_speed": 240.0,
+      "retract_speed": 240.0,
+      "bottom_retract_speed": 240.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 3.0,
+      "bottom_rest_after_retract": 3.0,
+      "light_source": "405",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    }
+   }
+  }
+ },
+ "pionext_bego_varseosmile_crown": {
+  "name": "VarseoSmile Crown",
+  "vendor": "Bego",
+  "technology": "sla",
+  "family": "dental",
+  "processes": [
+   "lcd"
+  ],
+  "printers": [
+   "piocreat_pionext_mini"
+  ],
+  "printers_only": true,
+  "resin_type": "crown",
+  "note": "Bego: the values PioNext Box 1.1 ships for the PioNext Mini, at 0.05 mm and 0.1 mm. STARTING VALUES: not yet printed from UniSlicer, so print a test part and measure it before work goes to a patient.",
+  "values": {
+   "sla_layer_height": 0.05,
+   "exposure_time": 1.9,
+   "bottom_exposure_time": 25.0,
+   "bottom_layers": 2,
+   "transition_layers": 0,
+   "lift_height": 8.0,
+   "bottom_lift_height": 8.0,
+   "lift_speed": 300.0,
+   "bottom_lift_speed": 300.0,
+   "retract_speed": 300.0,
+   "bottom_retract_speed": 300.0,
+   "light_pwm": 255,
+   "light_pwm_bottom": 255,
+   "wait_mode": "rest",
+   "rest_before_lift": 0.0,
+   "bottom_rest_before_lift": 0.0,
+   "rest_after_lift": 0.0,
+   "bottom_rest_after_lift": 0.0,
+   "rest_after_retract": 2.0,
+   "bottom_rest_after_retract": 2.0,
+   "light_source": "405",
+   "shrink_xy": 0.0,
+   "shrink_z": 0.0,
+   "xy_compensation": 0.0,
+   "technology": "sla",
+   "material_name": "Bego VarseoSmile Crown"
+  },
+  "layer_table": {
+   "piocreat_pionext_mini": {
+    "0.050": {
+     "stable": {
+      "sla_layer_height": 0.05,
+      "exposure_time": 1.9,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 8.0,
+      "bottom_lift_height": 8.0,
+      "lift_speed": 300.0,
+      "bottom_lift_speed": 300.0,
+      "retract_speed": 300.0,
+      "bottom_retract_speed": 300.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 2.0,
+      "bottom_rest_after_retract": 2.0,
+      "light_source": "405",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    },
+    "0.100": {
+     "stable": {
+      "sla_layer_height": 0.1,
+      "exposure_time": 2.8,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 8.0,
+      "bottom_lift_height": 8.0,
+      "lift_speed": 300.0,
+      "bottom_lift_speed": 300.0,
+      "retract_speed": 300.0,
+      "bottom_retract_speed": 300.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 2.0,
+      "bottom_rest_after_retract": 2.0,
+      "light_source": "405",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    }
+   }
+  }
+ },
+ "pionext_temporary_crown": {
+  "name": "Temporary crown",
+  "vendor": "PioNext",
+  "technology": "sla",
+  "family": "dental",
+  "processes": [
+   "lcd"
+  ],
+  "printers": [
+   "piocreat_pionext_mini"
+  ],
+  "printers_only": true,
+  "resin_type": "crown",
+  "note": "PioNext: the values PioNext Box 1.1 ships for the PioNext Mini, at 0.05 mm and 0.1 mm. STARTING VALUES: not yet printed from UniSlicer, so print a test part and measure it before work goes to a patient.",
+  "values": {
+   "sla_layer_height": 0.05,
+   "exposure_time": 1.8,
+   "bottom_exposure_time": 25.0,
+   "bottom_layers": 2,
+   "transition_layers": 0,
+   "lift_height": 5.0,
+   "bottom_lift_height": 5.0,
+   "lift_speed": 600.0,
+   "bottom_lift_speed": 600.0,
+   "retract_speed": 600.0,
+   "bottom_retract_speed": 600.0,
+   "light_pwm": 255,
+   "light_pwm_bottom": 255,
+   "wait_mode": "rest",
+   "rest_before_lift": 0.0,
+   "bottom_rest_before_lift": 0.0,
+   "rest_after_lift": 0.0,
+   "bottom_rest_after_lift": 0.0,
+   "rest_after_retract": 1.0,
+   "bottom_rest_after_retract": 1.0,
+   "light_source": "405",
+   "shrink_xy": 0.3,
+   "shrink_z": 0.0,
+   "xy_compensation": 0.0,
+   "technology": "sla",
+   "material_name": "PioNext Temporary crown"
+  },
+  "layer_table": {
+   "piocreat_pionext_mini": {
+    "0.050": {
+     "stable": {
+      "sla_layer_height": 0.05,
+      "exposure_time": 1.8,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 600.0,
+      "bottom_lift_speed": 600.0,
+      "retract_speed": 600.0,
+      "bottom_retract_speed": 600.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 1.0,
+      "bottom_rest_after_retract": 1.0,
+      "light_source": "405",
+      "shrink_xy": 0.3,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    },
+    "0.100": {
+     "stable": {
+      "sla_layer_height": 0.1,
+      "exposure_time": 3.0,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 600.0,
+      "bottom_lift_speed": 600.0,
+      "retract_speed": 600.0,
+      "bottom_retract_speed": 600.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 1.0,
+      "bottom_rest_after_retract": 1.0,
+      "light_source": "405",
+      "shrink_xy": 0.3,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    }
+   }
+  }
+ },
+ "pionext_removable_die_model": {
+  "name": "Removable Die Model",
+  "vendor": "PioNext",
+  "technology": "sla",
+  "family": "dental",
+  "processes": [
+   "lcd"
+  ],
+  "printers": [
+   "piocreat_pionext_mini"
+  ],
+  "printers_only": true,
+  "resin_type": "model",
+  "note": "PioNext: the values PioNext Box 1.1 ships for the PioNext Mini, at 0.05 mm and 0.1 mm. STARTING VALUES: not yet printed from UniSlicer, so print a test part and measure it before work goes to a patient.",
+  "values": {
+   "sla_layer_height": 0.05,
+   "exposure_time": 1.2,
+   "bottom_exposure_time": 25.0,
+   "bottom_layers": 2,
+   "transition_layers": 0,
+   "lift_height": 5.0,
+   "bottom_lift_height": 5.0,
+   "lift_speed": 600.0,
+   "bottom_lift_speed": 600.0,
+   "retract_speed": 600.0,
+   "bottom_retract_speed": 600.0,
+   "light_pwm": 255,
+   "light_pwm_bottom": 255,
+   "wait_mode": "rest",
+   "rest_before_lift": 0.0,
+   "bottom_rest_before_lift": 0.0,
+   "rest_after_lift": 0.0,
+   "bottom_rest_after_lift": 0.0,
+   "rest_after_retract": 1.0,
+   "bottom_rest_after_retract": 1.0,
+   "light_source": "405",
+   "shrink_xy": 0.0,
+   "shrink_z": 0.0,
+   "xy_compensation": -0.01,
+   "technology": "sla",
+   "material_name": "PioNext Removable Die Model"
+  },
+  "layer_table": {
+   "piocreat_pionext_mini": {
+    "0.050": {
+     "stable": {
+      "sla_layer_height": 0.05,
+      "exposure_time": 1.2,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 600.0,
+      "bottom_lift_speed": 600.0,
+      "retract_speed": 600.0,
+      "bottom_retract_speed": 600.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 1.0,
+      "bottom_rest_after_retract": 1.0,
+      "light_source": "405",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": -0.01
+     }
+    },
+    "0.100": {
+     "stable": {
+      "sla_layer_height": 0.1,
+      "exposure_time": 2.0,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 600.0,
+      "bottom_lift_speed": 600.0,
+      "retract_speed": 600.0,
+      "bottom_retract_speed": 600.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 1.0,
+      "bottom_rest_after_retract": 1.0,
+      "light_source": "405",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    }
+   }
+  }
+ },
+ "pionext_crown_bridge": {
+  "name": "Crown Bridge",
+  "vendor": "PioNext",
+  "technology": "sla",
+  "family": "dental",
+  "processes": [
+   "lcd"
+  ],
+  "printers": [
+   "piocreat_pionext_mini"
+  ],
+  "printers_only": true,
+  "resin_type": "crown",
+  "note": "PioNext: the values PioNext Box 1.1 ships for the PioNext Mini, at 0.05 mm and 0.1 mm. STARTING VALUES: not yet printed from UniSlicer, so print a test part and measure it before work goes to a patient.",
+  "values": {
+   "sla_layer_height": 0.05,
+   "exposure_time": 1.6,
+   "bottom_exposure_time": 25.0,
+   "bottom_layers": 2,
+   "transition_layers": 0,
+   "lift_height": 5.0,
+   "bottom_lift_height": 5.0,
+   "lift_speed": 600.0,
+   "bottom_lift_speed": 600.0,
+   "retract_speed": 600.0,
+   "bottom_retract_speed": 600.0,
+   "light_pwm": 255,
+   "light_pwm_bottom": 255,
+   "wait_mode": "rest",
+   "rest_before_lift": 0.0,
+   "bottom_rest_before_lift": 0.0,
+   "rest_after_lift": 0.0,
+   "bottom_rest_after_lift": 0.0,
+   "rest_after_retract": 1.0,
+   "bottom_rest_after_retract": 1.0,
+   "light_source": "405",
+   "shrink_xy": 0.3,
+   "shrink_z": 0.0,
+   "xy_compensation": 0.0,
+   "technology": "sla",
+   "material_name": "PioNext Crown Bridge"
+  },
+  "layer_table": {
+   "piocreat_pionext_mini": {
+    "0.050": {
+     "stable": {
+      "sla_layer_height": 0.05,
+      "exposure_time": 1.6,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 600.0,
+      "bottom_lift_speed": 600.0,
+      "retract_speed": 600.0,
+      "bottom_retract_speed": 600.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 1.0,
+      "bottom_rest_after_retract": 1.0,
+      "light_source": "405",
+      "shrink_xy": 0.3,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    },
+    "0.100": {
+     "stable": {
+      "sla_layer_height": 0.1,
+      "exposure_time": 3.0,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 600.0,
+      "bottom_lift_speed": 600.0,
+      "retract_speed": 600.0,
+      "bottom_retract_speed": 600.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 1.0,
+      "bottom_rest_after_retract": 1.0,
+      "light_source": "405",
+      "shrink_xy": 0.3,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    }
+   }
+  }
+ },
+ "pionext_denture_base": {
+  "name": "Denture Base",
+  "vendor": "PioNext",
+  "technology": "sla",
+  "family": "dental",
+  "processes": [
+   "lcd"
+  ],
+  "printers": [
+   "piocreat_pionext_mini"
+  ],
+  "printers_only": true,
+  "resin_type": "denture",
+  "note": "PioNext: the values PioNext Box 1.1 ships for the PioNext Mini, at 0.05 mm and 0.1 mm. STARTING VALUES: not yet printed from UniSlicer, so print a test part and measure it before work goes to a patient.",
+  "values": {
+   "sla_layer_height": 0.05,
+   "exposure_time": 1.7,
+   "bottom_exposure_time": 40.0,
+   "bottom_layers": 2,
+   "transition_layers": 0,
+   "lift_height": 5.0,
+   "bottom_lift_height": 5.0,
+   "lift_speed": 600.0,
+   "bottom_lift_speed": 600.0,
+   "retract_speed": 600.0,
+   "bottom_retract_speed": 600.0,
+   "light_pwm": 255,
+   "light_pwm_bottom": 255,
+   "wait_mode": "rest",
+   "rest_before_lift": 0.0,
+   "bottom_rest_before_lift": 0.0,
+   "rest_after_lift": 0.0,
+   "bottom_rest_after_lift": 0.0,
+   "rest_after_retract": 1.0,
+   "bottom_rest_after_retract": 1.0,
+   "light_source": "385",
+   "shrink_xy": 0.0,
+   "shrink_z": 0.0,
+   "xy_compensation": 0.0,
+   "technology": "sla",
+   "material_name": "PioNext Denture Base"
+  },
+  "layer_table": {
+   "piocreat_pionext_mini": {
+    "0.050": {
+     "stable": {
+      "sla_layer_height": 0.05,
+      "exposure_time": 1.7,
+      "bottom_exposure_time": 40.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 600.0,
+      "bottom_lift_speed": 600.0,
+      "retract_speed": 600.0,
+      "bottom_retract_speed": 600.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 1.0,
+      "bottom_rest_after_retract": 1.0,
+      "light_source": "385",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    },
+    "0.100": {
+     "stable": {
+      "sla_layer_height": 0.1,
+      "exposure_time": 2.8,
+      "bottom_exposure_time": 40.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 600.0,
+      "bottom_lift_speed": 600.0,
+      "retract_speed": 600.0,
+      "bottom_retract_speed": 600.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 1.0,
+      "bottom_rest_after_retract": 1.0,
+      "light_source": "385",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    }
+   }
+  }
+ },
+ "pionext_surgical_guide_pro": {
+  "name": "Surgical Guide pro",
+  "vendor": "PioNext",
+  "technology": "sla",
+  "family": "dental",
+  "processes": [
+   "lcd"
+  ],
+  "printers": [
+   "piocreat_pionext_mini"
+  ],
+  "printers_only": true,
+  "resin_type": "guide",
+  "note": "PioNext: the values PioNext Box 1.1 ships for the PioNext Mini, at 0.05 mm and 0.1 mm. STARTING VALUES: not yet printed from UniSlicer, so print a test part and measure it before work goes to a patient.",
+  "values": {
+   "sla_layer_height": 0.05,
+   "exposure_time": 2.5,
+   "bottom_exposure_time": 25.0,
+   "bottom_layers": 2,
+   "transition_layers": 0,
+   "lift_height": 5.0,
+   "bottom_lift_height": 5.0,
+   "lift_speed": 600.0,
+   "bottom_lift_speed": 600.0,
+   "retract_speed": 600.0,
+   "bottom_retract_speed": 600.0,
+   "light_pwm": 255,
+   "light_pwm_bottom": 255,
+   "wait_mode": "rest",
+   "rest_before_lift": 0.0,
+   "bottom_rest_before_lift": 0.0,
+   "rest_after_lift": 0.0,
+   "bottom_rest_after_lift": 0.0,
+   "rest_after_retract": 1.0,
+   "bottom_rest_after_retract": 1.0,
+   "light_source": "385",
+   "shrink_xy": 0.4,
+   "shrink_z": 0.0,
+   "xy_compensation": -0.04,
+   "technology": "sla",
+   "material_name": "PioNext Surgical Guide pro"
+  },
+  "layer_table": {
+   "piocreat_pionext_mini": {
+    "0.050": {
+     "stable": {
+      "sla_layer_height": 0.05,
+      "exposure_time": 2.5,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 600.0,
+      "bottom_lift_speed": 600.0,
+      "retract_speed": 600.0,
+      "bottom_retract_speed": 600.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 1.0,
+      "bottom_rest_after_retract": 1.0,
+      "light_source": "385",
+      "shrink_xy": 0.4,
+      "shrink_z": 0.0,
+      "xy_compensation": -0.04
+     }
+    },
+    "0.100": {
+     "stable": {
+      "sla_layer_height": 0.1,
+      "exposure_time": 3.0,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 600.0,
+      "bottom_lift_speed": 600.0,
+      "retract_speed": 600.0,
+      "bottom_retract_speed": 600.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 1.0,
+      "bottom_rest_after_retract": 1.0,
+      "light_source": "385",
+      "shrink_xy": 0.4,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    }
+   }
+  }
+ },
+ "pionext_surgical_guide": {
+  "name": "Surgical Guide",
+  "vendor": "PioNext",
+  "technology": "sla",
+  "family": "dental",
+  "processes": [
+   "lcd"
+  ],
+  "printers": [
+   "piocreat_pionext_mini"
+  ],
+  "printers_only": true,
+  "resin_type": "guide",
+  "note": "PioNext: the values PioNext Box 1.1 ships for the PioNext Mini, at 0.05 mm and 0.1 mm. STARTING VALUES: not yet printed from UniSlicer, so print a test part and measure it before work goes to a patient.",
+  "values": {
+   "sla_layer_height": 0.05,
+   "exposure_time": 2.5,
+   "bottom_exposure_time": 25.0,
+   "bottom_layers": 2,
+   "transition_layers": 0,
+   "lift_height": 5.0,
+   "bottom_lift_height": 5.0,
+   "lift_speed": 300.0,
+   "bottom_lift_speed": 300.0,
+   "retract_speed": 300.0,
+   "bottom_retract_speed": 300.0,
+   "light_pwm": 255,
+   "light_pwm_bottom": 255,
+   "wait_mode": "rest",
+   "rest_before_lift": 0.0,
+   "bottom_rest_before_lift": 0.0,
+   "rest_after_lift": 0.0,
+   "bottom_rest_after_lift": 0.0,
+   "rest_after_retract": 1.0,
+   "bottom_rest_after_retract": 1.0,
+   "light_source": "385",
+   "shrink_xy": 0.3,
+   "shrink_z": 0.0,
+   "xy_compensation": -0.04,
+   "technology": "sla",
+   "material_name": "PioNext Surgical Guide"
+  },
+  "layer_table": {
+   "piocreat_pionext_mini": {
+    "0.050": {
+     "stable": {
+      "sla_layer_height": 0.05,
+      "exposure_time": 2.5,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 300.0,
+      "bottom_lift_speed": 300.0,
+      "retract_speed": 300.0,
+      "bottom_retract_speed": 300.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 1.0,
+      "bottom_rest_after_retract": 1.0,
+      "light_source": "385",
+      "shrink_xy": 0.3,
+      "shrink_z": 0.0,
+      "xy_compensation": -0.04
+     }
+    },
+    "0.100": {
+     "stable": {
+      "sla_layer_height": 0.1,
+      "exposure_time": 4.6,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 300.0,
+      "bottom_lift_speed": 300.0,
+      "retract_speed": 300.0,
+      "bottom_retract_speed": 300.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 1.0,
+      "bottom_rest_after_retract": 1.0,
+      "light_source": "385",
+      "shrink_xy": 0.3,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    }
+   }
+  }
+ },
+ "pionext_flexible_denture_base": {
+  "name": "Flexible denture Base",
+  "vendor": "PioNext",
+  "technology": "sla",
+  "family": "dental",
+  "processes": [
+   "lcd"
+  ],
+  "printers": [
+   "piocreat_pionext_mini"
+  ],
+  "printers_only": true,
+  "resin_type": "denture",
+  "note": "PioNext: the values PioNext Box 1.1 ships for the PioNext Mini, at 0.05 mm and 0.1 mm. STARTING VALUES: not yet printed from UniSlicer, so print a test part and measure it before work goes to a patient.",
+  "values": {
+   "sla_layer_height": 0.05,
+   "exposure_time": 3.1,
+   "bottom_exposure_time": 25.0,
+   "bottom_layers": 2,
+   "transition_layers": 0,
+   "lift_height": 5.0,
+   "bottom_lift_height": 5.0,
+   "lift_speed": 600.0,
+   "bottom_lift_speed": 600.0,
+   "retract_speed": 600.0,
+   "bottom_retract_speed": 600.0,
+   "light_pwm": 255,
+   "light_pwm_bottom": 255,
+   "wait_mode": "rest",
+   "rest_before_lift": 0.0,
+   "bottom_rest_before_lift": 0.0,
+   "rest_after_lift": 0.0,
+   "bottom_rest_after_lift": 0.0,
+   "rest_after_retract": 1.0,
+   "bottom_rest_after_retract": 1.0,
+   "light_source": "385",
+   "shrink_xy": 0.0,
+   "shrink_z": 0.0,
+   "xy_compensation": 0.0,
+   "technology": "sla",
+   "material_name": "PioNext Flexible denture Base"
+  },
+  "layer_table": {
+   "piocreat_pionext_mini": {
+    "0.050": {
+     "stable": {
+      "sla_layer_height": 0.05,
+      "exposure_time": 3.1,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 600.0,
+      "bottom_lift_speed": 600.0,
+      "retract_speed": 600.0,
+      "bottom_retract_speed": 600.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 1.0,
+      "bottom_rest_after_retract": 1.0,
+      "light_source": "385",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    },
+    "0.100": {
+     "stable": {
+      "sla_layer_height": 0.1,
+      "exposure_time": 4.8,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 600.0,
+      "bottom_lift_speed": 600.0,
+      "retract_speed": 600.0,
+      "bottom_retract_speed": 600.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 1.0,
+      "bottom_rest_after_retract": 1.0,
+      "light_source": "385",
+      "shrink_xy": 0.0,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    }
+   }
+  }
+ },
+ "pionext_ortho_model_2_0": {
+  "name": "Ortho Model 2.0",
+  "vendor": "PioNext",
+  "technology": "sla",
+  "family": "dental",
+  "processes": [
+   "lcd"
+  ],
+  "printers": [
+   "piocreat_pionext_mini"
+  ],
+  "printers_only": true,
+  "resin_type": "model",
+  "note": "PioNext: the values PioNext Box 1.1 ships for the PioNext Mini, at 0.1 mm. STARTING VALUES: not yet printed from UniSlicer, so print a test part and measure it before work goes to a patient.",
+  "values": {
+   "sla_layer_height": 0.1,
+   "exposure_time": 1.6,
+   "bottom_exposure_time": 25.0,
+   "bottom_layers": 2,
+   "transition_layers": 0,
+   "lift_height": 5.0,
+   "bottom_lift_height": 5.0,
+   "lift_speed": 600.0,
+   "bottom_lift_speed": 600.0,
+   "retract_speed": 600.0,
+   "bottom_retract_speed": 600.0,
+   "light_pwm": 255,
+   "light_pwm_bottom": 255,
+   "wait_mode": "rest",
+   "rest_before_lift": 0.0,
+   "bottom_rest_before_lift": 0.0,
+   "rest_after_lift": 0.0,
+   "bottom_rest_after_lift": 0.0,
+   "rest_after_retract": 1.0,
+   "bottom_rest_after_retract": 1.0,
+   "light_source": "405",
+   "shrink_xy": 0.7,
+   "shrink_z": 0.0,
+   "xy_compensation": 0.0,
+   "technology": "sla",
+   "material_name": "PioNext Ortho Model 2.0"
+  },
+  "layer_table": {
+   "piocreat_pionext_mini": {
+    "0.100": {
+     "stable": {
+      "sla_layer_height": 0.1,
+      "exposure_time": 1.6,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 600.0,
+      "bottom_lift_speed": 600.0,
+      "retract_speed": 600.0,
+      "bottom_retract_speed": 600.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 1.0,
+      "bottom_rest_after_retract": 1.0,
+      "light_source": "405",
+      "shrink_xy": 0.7,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    }
+   }
+  }
+ },
+ "pionext_ceramic_crown": {
+  "name": "Ceramic Crown",
+  "vendor": "PioNext",
+  "technology": "sla",
+  "family": "dental",
+  "processes": [
+   "lcd"
+  ],
+  "printers": [
+   "piocreat_pionext_mini"
+  ],
+  "printers_only": true,
+  "resin_type": "crown",
+  "note": "PioNext: the values PioNext Box 1.1 ships for the PioNext Mini, at 0.05 mm and 0.1 mm. STARTING VALUES: not yet printed from UniSlicer, so print a test part and measure it before work goes to a patient.",
+  "values": {
+   "sla_layer_height": 0.05,
+   "exposure_time": 1.7,
+   "bottom_exposure_time": 25.0,
+   "bottom_layers": 2,
+   "transition_layers": 0,
+   "lift_height": 5.0,
+   "bottom_lift_height": 5.0,
+   "lift_speed": 600.0,
+   "bottom_lift_speed": 600.0,
+   "retract_speed": 600.0,
+   "bottom_retract_speed": 600.0,
+   "light_pwm": 255,
+   "light_pwm_bottom": 255,
+   "wait_mode": "rest",
+   "rest_before_lift": 0.0,
+   "bottom_rest_before_lift": 0.0,
+   "rest_after_lift": 0.0,
+   "bottom_rest_after_lift": 0.0,
+   "rest_after_retract": 1.0,
+   "bottom_rest_after_retract": 1.0,
+   "light_source": "405",
+   "shrink_xy": 0.3,
+   "shrink_z": 0.0,
+   "xy_compensation": 0.0,
+   "technology": "sla",
+   "material_name": "PioNext Ceramic Crown"
+  },
+  "layer_table": {
+   "piocreat_pionext_mini": {
+    "0.050": {
+     "stable": {
+      "sla_layer_height": 0.05,
+      "exposure_time": 1.7,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 600.0,
+      "bottom_lift_speed": 600.0,
+      "retract_speed": 600.0,
+      "bottom_retract_speed": 600.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 1.0,
+      "bottom_rest_after_retract": 1.0,
+      "light_source": "405",
+      "shrink_xy": 0.3,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    },
+    "0.100": {
+     "stable": {
+      "sla_layer_height": 0.1,
+      "exposure_time": 2.0,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 600.0,
+      "bottom_lift_speed": 600.0,
+      "retract_speed": 600.0,
+      "bottom_retract_speed": 600.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 1.0,
+      "bottom_rest_after_retract": 1.0,
+      "light_source": "405",
+      "shrink_xy": 0.3,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    }
+   }
+  }
+ },
+ "pionext_splint": {
+  "name": "Splint",
+  "vendor": "PioNext",
+  "technology": "sla",
+  "family": "dental",
+  "processes": [
+   "lcd"
+  ],
+  "printers": [
+   "piocreat_pionext_mini"
+  ],
+  "printers_only": true,
+  "resin_type": "splint",
+  "note": "PioNext: the values PioNext Box 1.1 ships for the PioNext Mini, at 0.1 mm. STARTING VALUES: not yet printed from UniSlicer, so print a test part and measure it before work goes to a patient.",
+  "values": {
+   "sla_layer_height": 0.1,
+   "exposure_time": 3.8,
+   "bottom_exposure_time": 25.0,
+   "bottom_layers": 2,
+   "transition_layers": 0,
+   "lift_height": 5.0,
+   "bottom_lift_height": 5.0,
+   "lift_speed": 600.0,
+   "bottom_lift_speed": 600.0,
+   "retract_speed": 600.0,
+   "bottom_retract_speed": 600.0,
+   "light_pwm": 255,
+   "light_pwm_bottom": 255,
+   "wait_mode": "rest",
+   "rest_before_lift": 0.0,
+   "bottom_rest_before_lift": 0.0,
+   "rest_after_lift": 0.0,
+   "bottom_rest_after_lift": 0.0,
+   "rest_after_retract": 1.0,
+   "bottom_rest_after_retract": 1.0,
+   "light_source": "385",
+   "shrink_xy": 0.3,
+   "shrink_z": 0.0,
+   "xy_compensation": 0.0,
+   "technology": "sla",
+   "material_name": "PioNext Splint"
+  },
+  "layer_table": {
+   "piocreat_pionext_mini": {
+    "0.100": {
+     "stable": {
+      "sla_layer_height": 0.1,
+      "exposure_time": 3.8,
+      "bottom_exposure_time": 25.0,
+      "bottom_layers": 2,
+      "transition_layers": 0,
+      "lift_height": 5.0,
+      "bottom_lift_height": 5.0,
+      "lift_speed": 600.0,
+      "bottom_lift_speed": 600.0,
+      "retract_speed": 600.0,
+      "bottom_retract_speed": 600.0,
+      "light_pwm": 255,
+      "light_pwm_bottom": 255,
+      "wait_mode": "rest",
+      "rest_before_lift": 0.0,
+      "bottom_rest_before_lift": 0.0,
+      "rest_after_lift": 0.0,
+      "bottom_rest_after_lift": 0.0,
+      "rest_after_retract": 1.0,
+      "bottom_rest_after_retract": 1.0,
+      "light_source": "385",
+      "shrink_xy": 0.3,
+      "shrink_z": 0.0,
+      "xy_compensation": 0.0
+     }
+    }
+   }
+  }
+ }
+}

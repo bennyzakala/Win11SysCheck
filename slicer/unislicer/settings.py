@@ -105,6 +105,7 @@ SCHEMA: list[Setting] = [
     S("sla_format", "enum", "sl1", "printer", "sla", "פורמט קובץ פלט", "Output format",
       options=(("ctb", "CTB (Chitubox v4)", "CTB (Chitubox v4)"), ("goo", "GOO (Elegoo)", "GOO (Elegoo)"),
                ("prz", "PRZ (Phrozen Sonic Mini 8K S)", "PRZ (Phrozen Sonic Mini 8K S)"), ("sl1", "SL1 (Prusa / UVtools)", "SL1 (Prusa / UVtools)"),
+               ("cxdlpv4", "CXDLPV4 (PioCreat PioNext Mini)", "CXDLPV4 (PioCreat PioNext Mini)"),
                ("zip", "ZIP של CHITUBOX (Phrozen Sonic XL ומדפסות ChiTu)", "CHITUBOX ZIP (Phrozen Sonic XL, ChiTu boards)"),
                ("png_zip", "ZIP של תמונות PNG", "ZIP of PNG images"),
                ("slc", "SLC (קווי מתאר: Asiga Composer, SLA תעשייתי)", "SLC (contours: Asiga Composer, industrial SLA)"),
@@ -424,6 +425,9 @@ SCHEMA: list[Setting] = [
       tip_he="שרפים עם טבלה מהיצרן (למשל Phrozen): ערכי החשיפה והתנועה של מצב יציב או מהיר, לפי המדפסת ועובי השכבה",
       tip_en="Resins with a maker's table (e.g. Phrozen): the Stable or Fast exposure and motion values for the printer and layer height"),
     S("exposure_time", "float", 2.5, "exposure", "sla", "זמן חשיפה", "Exposure time", "s", 0.1, 120, 0.1),
+    S("light_source", "enum", "405", "exposure", "sla", "אורך גל האור", "Light wavelength",
+      options=(("405", "405 nm", "405 nm"), ("385", "385 nm", "385 nm")),
+      tip_he="במדפסת עם שני מקורות אור: לפי השרף, כפי שקבע היצרן", tip_en="On a printer with two light sources: by the resin, as its maker set it"),
     S("bottom_exposure_time", "float", 30.0, "exposure", "sla", "זמן חשיפה לשכבות תחתונות", "Bottom exposure time", "s", 1, 600, 1),
     S("bottom_layers", "int", 5, "exposure", "sla", "מספר שכבות תחתונות", "Bottom layer count", "", 0, 100, 1),
     S("lift_height", "float", 6.0, "exposure", "sla", "גובה הרמה", "Lift height", "mm", 0.5, 30, 0.5),
@@ -699,6 +703,13 @@ def raft_key_applies(key: str, cfg) -> bool:
 # set by the printer and resin chosen, never typed: kept out of the settings window
 INTERNAL_KEYS = {"asiga_model", "asiga_material",
                  "asiga_mode"}              # chosen in the mode list under the quality, as Stable / Fast elsewhere
+
+
+def applies_to_format(setting: Setting, fmt: str) -> bool:
+    """False for a setting only one kind of print file has, when this printer's is another."""
+    if setting.key == "light_source":
+        return fmt == "cxdlpv4"
+    return fmt == "asiga" or not setting.key.startswith("asiga_")
 
 
 def visible_settings(category: str, technology: str, show_advanced: bool) -> list[Setting]:

@@ -1008,7 +1008,8 @@ def test_fast_mode_uses_the_makers_values_up_to_the_print_file(tmp_path):
             for lh, modes in layers.items():
                 for mode in ("stable", "fast"):
                     cfg = profiles.build_config(pr, mid, None, {"exposure_mode": mode, "sla_layer_height": float(lh)})
-                    wrong += [(mid, pr, lh, mode, k) for k, v in modes[mode].items()
+                    row = modes.get(mode) or modes["stable"]        # PioCreat gives one table, with no Fast
+                    wrong += [(mid, pr, lh, mode, k) for k, v in row.items()
                               if k != "sla_layer_height" and k in cfg.values and cfg[k] != v]
     assert not wrong, wrong[:5]
     times = {}
@@ -10093,7 +10094,7 @@ def test_crowns_on_the_cs_plus_get_a_1_mm_raft_3_mm_height_and_straight_supports
         if cfg["technology"] != "sla" or cfg["sla_process"] == "polyjet":
             continue
         cb = cfg.copy().update({"sla_model_type": "cb"})
-        if pid == "phrozen_sonic_cs_plus":
+        if pid in ("phrozen_sonic_cs_plus", "piocreat_pionext_mini"):       # the PioNext Mini was given the same (Benny 2.1)
             assert get(cfg) == (1.0, 4.0, "pillar") and get(cb) == (1.0, 3.0, "pillar")
             for other in ("model", "die", "gingiva", "splint_h"):
                 c = cfg.copy().update({"sla_model_type": other})
@@ -10124,7 +10125,7 @@ def test_crowns_on_the_cs_plus_are_held_from_below_by_few_strong_tips():
         if cfg["technology"] != "sla" or cfg["sla_process"] == "polyjet":
             continue
         cb = cfg.copy().update({"sla_model_type": "cb"})
-        if pid == "phrozen_sonic_cs_plus":
+        if pid in ("phrozen_sonic_cs_plus", "piocreat_pionext_mini"):       # the PioNext Mini was given the same (Benny 2.1)
             assert get(cb) == (0.8, 0.3, 4.0) and ss.crown_steep(cb) == pytest.approx(-math.cos(math.radians(50)))
             for other in ("die", "gingiva", "splint_h"):
                 assert get(cb.copy().update({"sla_model_type": other})) == preset(other)
@@ -21883,3 +21884,99 @@ def test_rayform_resins_for_the_cs_plus_and_their_ds_slicer_files(tmp_path):
     # second stage: bottom lift, lift, bottom retract, retract
     assert struct.pack(">8f", 4, 90, 4, 120, 2, 60, 2, 60) in raw[:goo.HEADER_SIZE]
     assert ctb.second_speeds is second_speeds
+
+
+def test_pionext_mini_print_file(tmp_path):
+    """The .cxdlpv4 file against what PioNext Box 1.1 wrote for the same part (an L, 20 x 10 x 3 mm, Ceramic Crown
+    at 0.1 mm; its file was read on 2.1.2027): the numbers, where the part lies and which way it is mirrored."""
+    import struct
+    from unislicer import cxdlpv4, sent_plates
+    cfg = profiles.build_config("piocreat_pionext_mini", "pionext_ceramic_crown", None,
+                                {"sla_layer_height": 0.1, "support_enable": False, "sla_raft_type": "none",
+                                 "bottom_xy_auto": False})
+    assert cfg["sla_format"] == "cxdlpv4" and cfg["light_source"] == "405" and "cxdlpv4" in sent_plates.PRINT_FILES
+    outline = np.array([(0, 0), (20, 0), (20, 5), (5, 5), (5, 10), (0, 10)], dtype=float)
+    job = sla.prepare([placed(primitives.prism(outline, 0.0, 3.0), 40.032, 35.01).world_mesh()], cfg)
+    path = tmp_path / "l.cxdlpv4"
+    sla.export(job, cfg, str(path), "l")
+    f = cxdlpv4.read(str(path))
+    h = f["header"]
+    assert f["checksum_ok"] and f["version"] == 4 and f["model"] == "R018"
+    assert (h["res_x"], h["res_y"], h["layer_count"], h["bottom_layers"]) == (4448, 3890, 30, 2)
+    assert (h["bed_x"], h["bed_y"], h["bed_z"]) == pytest.approx((80.064, 70.02, 80.0))
+    assert (h["height"], h["layer_height"], h["size_z"]) == pytest.approx((3.0, 0.1, 3.0))
+    assert (h["size_x"], h["size_y"]) == pytest.approx((20.06, 10.03), abs=0.01)
+    assert h["print_time"] == pytest.approx(224, abs=3)                     # its own estimate for this part
+    assert f["params"][:5] == (5.0, 600.0, 5.0, 600.0, 600.0) and f["params"][8:11] == (1.0, 1.0, 2)
+    assert f["slicer"][-1] == 2
+    for i, layer in enumerate(f["layers"]):
+        assert layer["exposure"] == pytest.approx(25.0 if i < 2 else 2.0) and layer["light_off"] == 1.0
+        assert layer["move"] == (5.0, 600.0, 0.0, 0.0, 600.0, 0.0, 0.0, 0.0, 0.0, 0.0, 255.0)
+        assert layer["area"] == pytest.approx(125.751, abs=0.01)
+    assert f["moves_again"] == [layer["move"] for layer in f["layers"]]
+    px = cxdlpv4.decode_layer(f["layers"][10]["data"], 4448, 3890)
+    ys, xs = np.nonzero(px)
+    assert set(np.unique(px)) == {0, 127}
+    for mine, theirs in zip((xs.min(), xs.max(), ys.min(), ys.max()), (1667, 2780, 1666, 2223)):
+        assert abs(int(mine) - theirs) <= 1
+    assert len(xs) == pytest.approx(388368, rel=0.003)
+    # the long arm at the front of the plate is in the last rows, the short arm at the plate's left on the right
+    assert px[2200].sum() > 3 * px[1700].sum() and px[1700, 2700] and not px[1700, 1750]
+    # the other light source, and a file that was changed on the way
+    cfg.update({"light_source": "385"})
+    sla.export(job, cfg, str(path), "l")
+    assert cxdlpv4.read(str(path))["slicer"][-1] == 1
+    data = bytearray(path.read_bytes())
+    data[5000] ^= 1
+    path.write_bytes(data)
+    assert not cxdlpv4.read(str(path))["checksum_ok"]
+    assert struct.unpack_from(">I", data)[0] == 9
+
+
+def test_cxdlpv4_layer_data():
+    """A run ends with its row; a grey pixel is lit from half up (what grey means to the printer was not settled)."""
+    from unislicer import cxdlpv4
+    assert cxdlpv4.encode_layer(np.zeros((2, 4448), dtype=np.uint8)) == bytes((0x80, 0x22, 0x5F)) * 2
+    assert cxdlpv4.encode_layer(np.array([[255, 0, 0]], dtype=np.uint8)) == bytes((0xFF, 0x80, 1))
+    img = np.random.default_rng(1).integers(0, 256, (40, 300), dtype=np.uint8)
+    img[7:20] = 255
+    img[20:33, 5:290] = 0
+    assert np.array_equal(cxdlpv4.decode_layer(cxdlpv4.encode_layer(img), 300, 40), np.where(img > 127, 127, 0))
+    wide = np.zeros((1, 40000), dtype=np.uint8)
+    assert np.array_equal(cxdlpv4.decode_layer(cxdlpv4.encode_layer(wide), 40000, 1), wide)
+
+
+def test_pionext_mini_resins():
+    """All the makers in PioNext Box are offered for it and only for it, each with its light source and values."""
+    from unislicer.settings import SCHEMA_BY_KEY, applies_to_format
+    pid = "piocreat_pionext_mini"
+    printer, mats = profiles.load("printers")[pid], profiles.load("materials")
+    own = {k: m for k, m in mats.items() if pid in m.get("printers", [])}
+    shown = {k for k, m in mats.items() if not m.get("user") and not profiles.hidden_on(pid, m, printer)}
+    assert len(own) == 23 and shown == set(own)
+    assert {m["vendor"] for m in own.values()} == {"PioNext", "Keystone", "Bego", "Prizma"}
+    cs = profiles.load("printers")["phrozen_sonic_cs_plus"]
+    for k, m in own.items():
+        assert profiles.hidden_on("phrozen_sonic_cs_plus", m, cs), k
+        assert "STARTING VALUES" in m["note"] and len(m["values"]["material_name"]) < 32
+        for height in m["layer_table"][pid]:
+            cfg = profiles.build_config(pid, k, None, {"sla_layer_height": float(height)})
+            assert 1.0 < cfg["exposure_time"] < 7.0 and cfg["light_source"] in ("385", "405")
+    both = [profiles.build_config(pid, "pionext_denture_base", None, {"sla_layer_height": h}) for h in (0.05, 0.1)]
+    assert [(c["exposure_time"], c["bottom_exposure_time"], c["light_source"]) for c in both] == [
+        (1.7, 40.0, "385"), (2.8, 40.0, "385")]
+    assert own["pionext_prizma_bio_adapt_flex"]["resin_type"] == "denture"      # flexible partial dentures, no splint
+    light = SCHEMA_BY_KEY["light_source"]
+    assert applies_to_format(light, "cxdlpv4") and not applies_to_format(light, "prz")
+
+
+def test_pionext_mini_pictures():
+    """The printer and its resins have their makers' pictures; only the two whose bottle is not certain are drawn."""
+    from unislicer.gui import printer_images as pi
+    pid = "piocreat_pionext_mini"
+    assert pi.photo_path(pid, "printers")
+    own = {k for k, m in profiles.load("materials").items() if pid in m.get("printers", [])}
+    without = {k for k in own if not pi.photo_path(k, "materials")}
+    assert without == {"pionext_sr_onx", "pionext_splint"}
+    for k in own - without:
+        assert pi.large_photo_path(k) != pi.photo_path(k, "materials"), k

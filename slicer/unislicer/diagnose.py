@@ -41,6 +41,7 @@ AREAS = {
     "gcode": ("כתיבת G-code", "G-code output"),
     "ctb": ("ייצוא קובץ CTB", "CTB export"),
     "goo": ("ייצוא קובץ GOO", "GOO export"),
+    "cxdlpv4": ("ייצוא קובץ CXDLPV4", "CXDLPV4 export"),
     "vector_formats": ("ייצוא SLC/CLI/3MF", "SLC/CLI/3MF export"),
     "layout": ("סידור אוטומטי על המשטח", "Auto layout"),
     "collision": ("בדיקת התנגשויות", "Collision check"),
