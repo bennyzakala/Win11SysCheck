@@ -94,6 +94,7 @@ from . import theme
 from . import i18n
 from .i18n import category_label, label, option_label, tip, tr
 
+FIRST_MATERIAL = "phrozen_ds_phrozen_dental_washable_dental_model"    # a Phrozen dental printer with nothing chosen on it yet
 PLATE_KEYS = ("plate_width", "plate_depth", "plate_offset_x", "plate_offset_y")
 # the machine's own values: changed on one printer, they are its own (and its resin's) - the lab changed the
 # exposure on the LS+ and every other printer took it. Kept per printer + material, the rest stays shared
@@ -1290,7 +1291,8 @@ class SettingsPanel(QWidget):
                 name = profiles.display_name(available[current])
                 same = [k for k in shown_order if linked(available[k]) and profiles.display_name(available[k]) == name]
                 firsts = [k for k in shown_order if linked(available[k])]       # the list's first, not any
-                current = (same or firsts or [combo.itemData(0)])[0]
+                own = self._own_material(shown_order, firsts) if kind == "materials" else ""
+                current = (same or ([own] if own else firsts) or [combo.itemData(0)])[0]
                 setattr(self, attr, current)
             if current not in available:
                 # the first resin made for this printer among those LISTED: one linked but hidden here (the
@@ -1299,12 +1301,41 @@ class SettingsPanel(QWidget):
                 linked_ids = [k for k, v in available.items() if self.printer_id in v.get("printers", [])
                               and (k in shown or not shown)]
                 current = linked_ids[0] if linked_ids else next(iter(available), None)
+                if kind == "materials":
+                    current = self._own_material(shown_order, linked_ids) or current
                 if kind == "qualities":
                     current = "standard" if "standard" in available else ("sla_normal" if "sla_normal" in available else current)
                 setattr(self, attr, current)
             combo.setCurrentIndex(max(0, combo.findData(current)))
         self._building = False
         self._sync_material_button()
+
+    # ---- the material each printer was last used with
+    def _last_materials(self) -> dict:
+        import json as _json
+        try:
+            d = _json.loads(str(self._prefs().value("material_per_printer", "{}") or "{}"))
+        except (TypeError, ValueError):
+            d = {}
+        return d if isinstance(d, dict) else {}
+
+    def _remember_material(self):
+        """The material the user chose is this printer's from now on (Benny 2.1: the XL came up with the generic
+        "Dental model resin", the first in its list, when the resin of the printer before is not made for it)."""
+        if self.printer_id and self.material_id:
+            import json as _json
+            d = self._last_materials()
+            if d.get(self.printer_id) != self.material_id:
+                d[self.printer_id] = self.material_id
+                self._prefs().setValue("material_per_printer", _json.dumps(d))
+
+    def _own_material(self, listed, linked) -> str:
+        """What a printer starts on: the material last chosen on it, else the lab's model resin when it is made
+        for it (never the generic one, whose exposure is not the printer's); "" when there is neither."""
+        last = self._last_materials().get(self.printer_id)
+        if last in listed:
+            return last
+        return FIRST_MATERIAL if FIRST_MATERIAL in linked else ""
 
     # ---- values kept per printer + material (exposure and motion, the machine's own)
     def _machine_store(self) -> dict:
@@ -1398,9 +1429,13 @@ class SettingsPanel(QWidget):
         printer = profiles.load("printers")[pid]
         mats = profiles.for_technology("materials", profiles.technology_of(printer), profiles.process_of(printer))
         linked = [m for m, prof in mats.items() if pid in prof.get("printers", []) and not profiles.hidden_on(pid, prof, printer)]
-        if linked and self.material_id not in linked:
-            # the same resin made for this printer when there is one (Phrozen · Washable Dental Model on the XL ->
-            # Phrozen Dental · Washable Dental Model on the LS+), not just the first in the list
+        listed = [m for m, prof in mats.items() if (m in linked or not prof.get("printers_only"))
+                  and not profiles.hidden_on(pid, prof, printer)]
+        first = self._own_material(listed, linked)
+        if first:
+            self.material_id = first
+        elif linked and self.material_id not in linked:
+            # the same resin made for this printer when there is one, not just the first in the list
             name = profiles.display_name(mats[self.material_id]) if self.material_id in mats else None
             same = [m for m in linked if name and profiles.display_name(mats[m]) == name]
             self.material_id = (same or linked)[0]
@@ -1417,6 +1452,7 @@ class SettingsPanel(QWidget):
             return
         self._stash_machine()                   # the exposure set for the old resin stays with it
         self.material_id = self.material_combo.itemData(index)
+        self._remember_material()
         self._drop_overrides_for("materials", self.material_id)
         self._unstash_machine()
         self.rebuild()
@@ -1483,6 +1519,7 @@ class SettingsPanel(QWidget):
                 self._drop_overrides_for("printers", self.printer_id)
             else:
                 self.material_id = dlg.selected_id
+                self._remember_material()
                 self._drop_overrides_for("materials", self.material_id)
         if not offered(self.printer_id):
             self.printer_id = default_printer()
@@ -1513,6 +1550,7 @@ class SettingsPanel(QWidget):
             self._fill_printers()
         else:
             self.material_id = pid
+            self._remember_material()
             self._fill_dependent()
         self.rebuild()
         self.changed.emit()

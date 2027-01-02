@@ -6319,6 +6319,63 @@ def test_a_resin_for_other_printers_is_not_kept_hidden_in_use():
     assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
 
 
+def test_each_printer_comes_back_to_the_material_last_chosen_on_it():
+    """Benny 2.1: the XL came up with the generic "Dental model resin" (2.3 s, the lab prints at 3.0 s) whenever
+    the resin of the printer before is not made for it: the first in its list was taken. Each printer now comes
+    back to the material last chosen on it; the first time a Phrozen dental printer starts on Washable Dental Model."""
+    import subprocess, sys, textwrap
+    code = textwrap.dedent('''
+        import os
+        os.environ["QT_QPA_PLATFORM"] = "offscreen"
+        from PySide6.QtWidgets import QApplication
+        app = QApplication([])
+        from unislicer.gui.settings_panel import SettingsPanel
+        washable = "phrozen_ds_phrozen_dental_washable_dental_model"
+        crowntec = "phrozen_ds_saremco_crowntec"
+        xl, cs, j5 = "phrozen_sonic_xl_4k_plus", "phrozen_sonic_cs_plus", "stratasys_j5_dentajet"
+        def pick(p, mid):
+            i = p.material_combo.findData(mid)
+            assert i >= 0, mid
+            p.material_combo.setCurrentIndex(i)
+        p = SettingsPanel(j5, None, None, {}, False)
+        p._prefs().remove("material_per_printer")
+        for pid in (xl, cs, "phrozen_sonic_ls_plus"):        # nothing chosen on them yet
+            assert p.select_printer(j5) and p.select_printer(pid)
+            assert p.material_id == washable == p.material_combo.currentData(), (pid, p.material_id)
+        assert p.select_printer(xl) and p.config()["exposure_time"] == 3.0
+        # Crowntec chosen on the CS+ is the CS+'s: the XL keeps its own, also by way of the J5 and in a new window
+        assert p.select_printer(cs)
+        pick(p, crowntec)
+        assert p.select_printer(xl) and p.material_id == washable
+        assert p.select_printer(cs) and p.material_id == crowntec == p.material_combo.currentData()
+        p.select_printer(j5)
+        q = SettingsPanel(j5, None, None, {}, False)
+        assert q.select_printer(cs) and q.material_id == crowntec
+        # the generic one only when it was chosen by hand
+        q.select_printer(xl)
+        pick(q, "dental_model")
+        q.select_printer(cs)
+        assert q.select_printer(xl) and q.material_id == "dental_model"
+        pick(q, washable)
+        # a plate opened with its own material keeps it, and does not change what the printer remembers
+        q.load_state({"printer": xl, "material": crowntec, "quality": None, "overrides": {}})
+        assert q.material_id == crowntec
+        q.select_printer(cs)
+        assert q.select_printer(xl) and q.material_id == washable
+        # a remembered material that is gone is passed over
+        q._prefs().setValue("material_per_printer", '{"%s": "user_gone"}' % xl)
+        q.select_printer(j5)
+        assert q.select_printer(xl) and q.material_id == washable
+        q._prefs().remove("material_per_printer")
+        print("ok")
+    ''')
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _home = str(__import__("tempfile").mkdtemp())
+    env = dict(os.environ, HOME=_home, USERPROFILE=_home, UNISLICER_ISOLATED_SETTINGS="1")
+    r = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, timeout=180, env=env)
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-3000:]
+
+
 def test_the_profile_library_opens_after_the_gear_click_unwinds():
     """The gear by Printer / Material opens the profile library, and closing it rebuilds the settings panel -
     both gear buttons included. Opening the dialog straight from the gear's own clicked signal rebuilt (and so
@@ -8645,6 +8702,8 @@ def test_duplicates_take_over_supports_instead_of_rebuilding(tmp_path):
         w = MainWindow(); w.show(); app.processEvents()
         w.store.setValue("preslice", "false")
         w.settings.select_printer("phrozen_sonic_ls_plus"); app.processEvents()
+        # a resin with no shrink compensation: with one the slicer builds the supports itself
+        c = w.settings.material_combo; c.setCurrentIndex(c.findData("dental_model")); app.processEvents()
         w.settings.set_value("sla_raft_type", "raft_label")
         for k in range(3):
             o = w.add_mesh(primitives.crown_cap(9.0 + k, 8.0, name=f"C{k}-SOD26001234{k}-044-P-1{k}.stl"))
@@ -8862,6 +8921,8 @@ def test_support_reuse_follows_height_mesh_and_the_slice_survives_a_switch(tmp_p
         w = MainWindow(); w.show(); app.processEvents()
         w.store.setValue("preslice", "false")
         w.settings.select_printer("phrozen_sonic_ls_plus"); app.processEvents()
+        # a resin with no shrink compensation: with one the slicer builds the supports itself
+        c = w.settings.material_combo; c.setCurrentIndex(c.findData("dental_model")); app.processEvents()
         o = w.add_mesh(primitives.crown_cap(9.0, 8.0, name="C-SOD260012345-044-P-16.stl")); app.processEvents()
         w._select_uid(None); w.generate_supports(); w.wait_supports(); app.processEvents(); w.wait_supports()
         cfg = w.settings.config()
